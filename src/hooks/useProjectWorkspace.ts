@@ -19,6 +19,8 @@ import {
   saveProjectRecord,
 } from '../utils/projectStorage.ts';
 
+import { IncomingMediaInput } from './useConversionQueue.ts';
+
 export interface ProjectWorkspaceOptions {
   autosaveProjects: boolean;
   cacheSmallMediaThresholdMb: number;
@@ -26,7 +28,7 @@ export interface ProjectWorkspaceOptions {
   filenameTemplate: string;
   queue: QueueItem[];
   setQueue: React.Dispatch<React.SetStateAction<QueueItem[]>>;
-  onFilesSelected: (files: File[], openSingleInspector?: boolean) => QueueItem[];
+  onFilesSelected: (files: IncomingMediaInput[], openSingleInspector?: boolean) => QueueItem[];
   onClearEditHistory: () => void;
   onToast: (msg: string) => void;
 }
@@ -259,7 +261,7 @@ export function useProjectWorkspace(opts: ProjectWorkspaceOptions) {
   );
 
   const openFilesInSmartProject = useCallback(
-    async (files: File[], preferredType?: ProjectType): Promise<ProjectRecord> => {
+    async (files: IncomingMediaInput[], preferredType?: ProjectType): Promise<ProjectRecord> => {
       if (activeProjectId && queue.length === 0 && activeProject) {
         const staged = onFilesSelected(files, true);
         if (!preferredType && activeProject.type === 'blank' && staged.length > 0) {

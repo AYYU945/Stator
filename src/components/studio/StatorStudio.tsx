@@ -23,6 +23,7 @@ import {
   Video as VideoIcon,
   Music,
   Minimize2,
+  FileText,
 } from 'lucide-react';
 import {
   CompressionGoal,
@@ -39,10 +40,16 @@ import { STATOR_TRANSITION } from '../../lib/motion.ts';
 import { applyCompressionGoalToPreset } from '../../utils/compressionEngine.ts';
 import { ffmpegManager } from '../../utils/ffmpegManager.ts';
 import { generateIconPackZip, generateSpriteSheet } from '../../utils/converter.ts';
+import { buildCanvasFilterString } from '../../utils/imageEncoder.ts';
+import { hasActiveWatermark } from '../../utils/watermarkRenderer.ts';
 import { BeforeAfterSlider } from '../inspector/BeforeAfterSlider.tsx';
 import { CropOverlayCanvas } from './CropOverlayCanvas.tsx';
 import { AudioWaveformBar } from './AudioWaveformBar.tsx';
 import { StudioInspector } from './StudioInspector.tsx';
+import { VideoTrimTimeline } from './VideoTrimTimeline.tsx';
+import { ImagesToPdfModal } from './ImagesToPdfModal.tsx';
+
+import { DroppedMediaFile, extractFilesFromDataTransfer } from '../../utils/folderDrop.ts';
 
 export interface StatorStudioProps {
   activeTool: NavToolId;
@@ -50,7 +57,7 @@ export interface StatorStudioProps {
   queue: QueueItem[];
   activeItemId: string | null;
   onSelectActiveItem: (id: string) => void;
-  onFilesDropped: (files: File[]) => void;
+  onFilesDropped: (files: Array<File | DroppedMediaFile>) => void;
   onAddFilesClick: () => void;
   onLoadSamples: () => void;
   onRemoveItem: (id: string) => void;
@@ -58,6 +65,9 @@ export interface StatorStudioProps {
   onUpdateTargetFormat: (id: string, fmt: string) => void;
   onBatchUpdateFormat: (category: FileTypeCategory, fmt: string) => void;
   onUpdatePresetSettings: (id: string, settings: PresetSettings, label?: string) => void;
+  onPreviewPresetSettings?: (id: string, settings: PresetSettings) => void;
+  onCommitPresetGesture?: (id: string, settings: PresetSettings, label?: string) => void;
+  onApplyPresetToCategory?: (sourceItemId: string) => void;
   onStartConversion: (id: string) => void;
   onCancelConversion: (id: string) => void;
   onConvertAll: () => void;
@@ -91,6 +101,9 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   onUpdateTargetFormat,
   onBatchUpdateFormat,
   onUpdatePresetSettings,
+  onPreviewPresetSettings,
+  onCommitPresetGesture,
+  onApplyPresetToCategory,
   onStartConversion,
   onCancelConversion,
   onConvertAll,
@@ -115,8 +128,10 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   const [compareMode, setCompareMode] = useState<'edit' | 'split'>('split');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [mediaCurrentSec, setMediaCurrentSec] = useState(0);
+  const [videoPlaying, setVideoPlaying] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [showSnapshots, setShowSnapshots] = useState(false);
+  const [showPdfModal, setShowPdfModal] = useState(false);
 
   useEffect(() => {
     setShowCheckerboard(showCheckerboardDefault);
@@ -157,6 +172,72 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
 
   const activePreset = activeItem?.presetSettings || DEFAULT_PRESET_SETTINGS;
 
+  // Sync HTML5 video playbackRate with active preset playbackSpeed
+  useEffect(() => {
+    if (videoRef.current && activeItem?.typeCategory === 'video') {
+      const rate = Math.max(0.25, Math.min(2, activePreset.playbackSpeed || 1));
+      if (Math.abs(videoRef.current.playbackRate - rate) > 0.01) {
+        videoRef.current.playbackRate = rate;
+      }
+    }
+  }, [activePreset.playbackSpeed, activeItem?.id, activeItem?.typeCategory]);
+
+  // Scoped video editor hotkeys (Space, J/K/L, I/O, S) when no text input is focused
+  useEffect(() => {
+    if (activeItem?.typeCategory !== 'video' || !mediaObjectUrl) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const vid = videoRef.current;
+      if (!vid) return;
+
+      const key = e.key.toLowerCase();
+      if (key === ' ' || key === 'k') {
+        e.preventDefault();
+        if (vid.paused) void vid.play();
+        else vid.pause();
+      } else if (key === 'j') {
+        e.preventDefault();
+        vid.currentTime = Math.max(0, vid.currentTime - 2);
+      } else if (key === 'l') {
+        e.preventDefault();
+        vid.currentTime = Math.min(vid.duration || activeItem.durationSeconds || 0, vid.currentTime + 2);
+      } else if (key === 'i') {
+        e.preventDefault();
+        const cur = Number(vid.currentTime.toFixed(2));
+        const end = activePreset.trimEnd || activeItem.durationSeconds || cur + 1;
+        onUpdatePresetSettings(
+          activeItem.id,
+          { ...activePreset, trimStart: Math.min(cur, Math.max(0, end - 0.2)) },
+          'Set In trim (I)'
+        );
+      } else if (key === 'o') {
+        e.preventDefault();
+        const cur = Number(vid.currentTime.toFixed(2));
+        const start = activePreset.trimStart || 0;
+        onUpdatePresetSettings(
+          activeItem.id,
+          { ...activePreset, trimEnd: Math.max(cur, start + 0.2) },
+          'Set Out trim (O)'
+        );
+      } else if (key === 's') {
+        e.preventDefault();
+        onSplitClip(activeItem.id, vid.currentTime);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeItem, activePreset, mediaObjectUrl, onUpdatePresetSettings, onSplitClip]);
+
   // Compute active subtitle cue matching video playhead
   const activeSubtitleCue = useMemo(() => {
     if (!activePreset.subtitleCues?.length) return null;
@@ -166,6 +247,11 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
       ) || null
     );
   }, [activePreset.subtitleCues, mediaCurrentSec]);
+
+  const queuedImageItems = useMemo(
+    () => queue.filter((i) => i.typeCategory === 'image' && i.file),
+    [queue]
+  );
 
   const handleDragResizeLeft = (e: React.PointerEvent<HTMLDivElement>) => {
     if (leftCollapsed) return;
@@ -270,9 +356,9 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
       onDrop={(e) => {
         e.preventDefault();
         setIsDragOver(false);
-        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-          onFilesDropped(Array.from(e.dataTransfer.files));
-        }
+        void extractFilesFromDataTransfer(e.dataTransfer).then((dropped) => {
+          if (dropped.length > 0) onFilesDropped(dropped);
+        });
       }}
       className="flex-1 flex flex-col lg:flex-row min-h-[calc(100vh-3.5rem)] w-full overflow-hidden relative"
     >
@@ -418,8 +504,8 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
             )}
           </div>
 
-          {/* Multi-select contextual actions (Merge / Sprite Sheet) */}
-          {(canMergeSelected || canSpriteSheet || (project?.snapshots.length || 0) > 0) && (
+          {/* Multi-select contextual actions (Merge / Sprite Sheet / Images to PDF) */}
+          {(canMergeSelected || canSpriteSheet || queuedImageItems.length >= 1 || (project?.snapshots.length || 0) > 0) && (
             <div className="p-2.5 border-t border-[var(--stator-border)] space-y-1.5">
               {canMergeSelected && (
                 <button
@@ -446,6 +532,16 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                 >
                   <Grid className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
                   <span>Sprite Sheet ({selectedItems.length})</span>
+                </button>
+              )}
+              {queuedImageItems.length >= 1 && (
+                <button
+                  type="button"
+                  onClick={() => setShowPdfModal(true)}
+                  className="w-full h-8 px-2.5 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
+                  <span>Images → PDF ({queuedImageItems.length})</span>
                 </button>
               )}
               {project && project.snapshots.length > 0 && (
@@ -685,8 +781,18 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                   imageUrl={activeItem.previewUrl}
                   alt={activeItem.name}
                   cropRect={activePreset.cropRect}
+                  onPreviewCropRect={
+                    onPreviewPresetSettings
+                      ? (cropRect) =>
+                          onPreviewPresetSettings(activeItem.id, { ...activePreset, cropRect })
+                      : undefined
+                  }
                   onChangeCropRect={(cropRect) =>
-                    onUpdatePresetSettings(activeItem.id, { ...activePreset, cropRect }, 'Crop framing')
+                    (onCommitPresetGesture || onUpdatePresetSettings)(
+                      activeItem.id,
+                      { ...activePreset, cropRect },
+                      'Crop framing'
+                    )
                   }
                   rotation={activePreset.rotation}
                   flipH={activePreset.flipH}
@@ -699,14 +805,114 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
             </div>
           ) : activeItem.typeCategory === 'video' && mediaObjectUrl ? (
             <div className="space-y-3">
-              <div className="relative rounded-xl bg-[#101112] border border-[#313338] overflow-hidden flex items-center justify-center">
-                <video
-                  ref={videoRef}
-                  src={activeItem.outputUrl || mediaObjectUrl}
-                  controls
-                  onTimeUpdate={(e) => setMediaCurrentSec(e.currentTarget.currentTime)}
-                  className="w-full max-h-[380px] object-contain"
-                />
+              <div className="relative rounded-xl bg-[#101112] border border-[#313338] overflow-hidden flex items-center justify-center min-h-[260px]">
+                <div
+                  className="relative w-full flex items-center justify-center overflow-hidden"
+                  style={{
+                    transform: `rotate(${activePreset.rotation || 0}deg) scaleX(${activePreset.flipH ? -1 : 1})`,
+                    transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
+                  }}
+                >
+                  <video
+                    ref={videoRef}
+                    src={activeItem.outputUrl || mediaObjectUrl}
+                    controls
+                    onPlay={() => setVideoPlaying(true)}
+                    onPause={() => setVideoPlaying(false)}
+                    onEnded={() => setVideoPlaying(false)}
+                    onTimeUpdate={(e) => setMediaCurrentSec(e.currentTarget.currentTime)}
+                    style={{
+                      filter: buildCanvasFilterString(activePreset.adjustments),
+                    }}
+                    className="w-full max-h-[380px] object-contain"
+                  />
+                </div>
+
+                {/* Aspect crop guide pill indicator when non-original */}
+                {activePreset.aspectCrop && activePreset.aspectCrop !== 'original' && (
+                  <span className="absolute top-3 left-3 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-mono text-white pointer-events-none">
+                    Crop {activePreset.aspectCrop}
+                  </span>
+                )}
+
+                {/* Live Watermark Overlay Preview on Video Stage */}
+                {hasActiveWatermark(activePreset.watermark) && activePreset.watermark && (
+                  (() => {
+                    const wm = activePreset.watermark!;
+                    const mode = wm.mode || 'text';
+                    const safeColor =
+                      wm.color && /^#[0-9a-fA-F]{3,8}$/.test(wm.color) ? wm.color : '#FFFFFF';
+                    const scale = Math.min(2.5, Math.max(0.4, wm.scale ?? 1));
+                    const posMap: Record<NonNullable<PresetSettings['watermark']>['position'], string> = {
+                      'bottom-right': 'bottom-12 right-4 text-right',
+                      'bottom-left': 'bottom-12 left-4 text-left',
+                      'top-right': 'top-4 right-4 text-right',
+                      'top-left': 'top-4 left-4 text-left',
+                      center: 'inset-0 flex items-center justify-center text-center',
+                    };
+                    if (mode === 'tiled') {
+                      return (
+                        <div
+                          style={{ opacity: wm.opacity }}
+                          className="absolute inset-0 overflow-hidden pointer-events-none flex items-center justify-center"
+                        >
+                          <div
+                            style={{ transform: `rotate(${wm.angle ?? -30}deg)` }}
+                            className="grid grid-cols-3 gap-x-10 gap-y-8 w-[140%] h-[140%] place-items-center"
+                          >
+                            {Array.from({ length: 9 }).map((_, idx) =>
+                              wm.logoDataUrl ? (
+                                <img
+                                  key={idx}
+                                  src={wm.logoDataUrl}
+                                  alt=""
+                                  style={{ maxHeight: `${Math.round(28 * scale)}px` }}
+                                  className="object-contain"
+                                />
+                              ) : (
+                                <span
+                                  key={idx}
+                                  style={{ color: safeColor, fontSize: `${Math.round(13 * scale)}px` }}
+                                  className="font-semibold whitespace-nowrap drop-shadow"
+                                >
+                                  {wm.text}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (mode === 'logo' && wm.logoDataUrl) {
+                      return (
+                        <div
+                          style={{ opacity: wm.opacity }}
+                          className={`absolute pointer-events-none ${posMap[wm.position]}`}
+                        >
+                          <img
+                            src={wm.logoDataUrl}
+                            alt="Watermark logo"
+                            style={{ maxHeight: `${Math.round(44 * scale)}px` }}
+                            className="object-contain drop-shadow"
+                          />
+                        </div>
+                      );
+                    }
+                    return (
+                      <div
+                        style={{
+                          opacity: wm.opacity,
+                          color: safeColor,
+                          fontSize: `${Math.round(13 * scale)}px`,
+                        }}
+                        className={`absolute pointer-events-none px-2.5 py-1 rounded bg-black/50 font-semibold ${posMap[wm.position]}`}
+                      >
+                        {wm.text}
+                      </div>
+                    );
+                  })()
+                )}
+
                 {activeSubtitleCue && (
                   <div className="absolute bottom-12 left-1/2 -translate-x-1/2 max-w-[85%] px-3 py-1 rounded bg-black/80 text-white text-xs sm:text-sm font-medium text-center pointer-events-none">
                     {activeSubtitleCue.text}
@@ -714,64 +920,41 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                 )}
               </div>
 
-              {/* Context-Aware Video Timeline */}
-              <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-mono text-[var(--stator-fg-muted)] tabular-nums">
-                    Playhead: {mediaCurrentSec.toFixed(1)}s / {(activeItem.durationSeconds || 0).toFixed(1)}s
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdatePresetSettings(
-                          activeItem.id,
-                          { ...activePreset, trimStart: Number(mediaCurrentSec.toFixed(2)) },
-                          'Set In trim'
-                        )
-                      }
-                      className="h-7 px-2.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] text-[11px] font-mono text-[var(--stator-fg)] cursor-pointer"
-                    >
-                      In ({(activePreset.trimStart || 0).toFixed(1)}s)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdatePresetSettings(
-                          activeItem.id,
-                          { ...activePreset, trimEnd: Number(mediaCurrentSec.toFixed(2)) },
-                          'Set Out trim'
-                        )
-                      }
-                      className="h-7 px-2.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] text-[11px] font-mono text-[var(--stator-fg)] cursor-pointer"
-                    >
-                      Out ({(activePreset.trimEnd || activeItem.durationSeconds || 0).toFixed(1)}s)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSplitClip(activeItem.id, mediaCurrentSec)}
-                      className="h-7 px-2.5 rounded bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Scissors className="w-3 h-3" />
-                      <span>Split at Playhead</span>
-                    </button>
-                  </div>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(1, activeItem.durationSeconds || 10)}
-                  step={0.1}
-                  value={mediaCurrentSec}
-                  onChange={(e) => {
-                    const sec = Number(e.target.value);
-                    setMediaCurrentSec(sec);
-                    if (videoRef.current) videoRef.current.currentTime = sec;
-                  }}
-                  aria-label="Video timeline scrub"
-                  className="w-full stator-slider"
-                />
-              </div>
+              {/* Dual-Handle Filmstrip Video Trim Timeline */}
+              <VideoTrimTimeline
+                sourceUrl={mediaObjectUrl}
+                durationSec={activeItem.durationSeconds || videoRef.current?.duration || 10}
+                currentTimeSec={mediaCurrentSec}
+                isPlaying={videoPlaying}
+                trimStartSec={activePreset.trimStart || 0}
+                trimEndSec={activePreset.trimEnd || activeItem.durationSeconds || 10}
+                playbackSpeed={activePreset.playbackSpeed || 1}
+                onSeek={(sec) => {
+                  setMediaCurrentSec(sec);
+                  if (videoRef.current) videoRef.current.currentTime = sec;
+                }}
+                onTogglePlay={() => {
+                  const vid = videoRef.current;
+                  if (!vid) return;
+                  if (vid.paused) void vid.play();
+                  else vid.pause();
+                }}
+                onPreviewTrim={(startSec, endSec) =>
+                  (onPreviewPresetSettings || onUpdatePresetSettings)(activeItem.id, {
+                    ...activePreset,
+                    trimStart: startSec,
+                    trimEnd: endSec,
+                  })
+                }
+                onCommitTrim={(startSec, endSec) =>
+                  (onCommitPresetGesture || onUpdatePresetSettings)(
+                    activeItem.id,
+                    { ...activePreset, trimStart: startSec, trimEnd: endSec },
+                    'Trim video range'
+                  )
+                }
+                onSplitAtPlayhead={() => onSplitClip(activeItem.id, mediaCurrentSec)}
+              />
             </div>
           ) : activeItem.typeCategory === 'audio' && mediaObjectUrl ? (
             <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 sm:p-5 space-y-4">
@@ -823,7 +1006,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
           {showBatchTable && queue.length > 0 && (
             <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden">
               <div className="px-4 py-2.5 border-b border-[var(--stator-border)] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-xs font-medium text-[var(--stator-fg-muted)]">
                     Batch Queue ({queue.length})
                   </h3>
@@ -845,6 +1028,55 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                       ))}
                     </select>
                   )}
+                  {queue.some((i) => i.typeCategory === 'video') && (
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        if (e.target.value) onBatchUpdateFormat('video', e.target.value);
+                        e.target.value = '';
+                      }}
+                      aria-label="Bulk set all video formats"
+                      className="h-7 px-2 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg)] cursor-pointer"
+                    >
+                      <option value="">All Videos → …</option>
+                      {TARGET_FORMAT_OPTIONS.video.map((f) => (
+                        <option key={f} value={f}>
+                          All Videos → {f}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {queue.some((i) => i.typeCategory === 'audio') && (
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        if (e.target.value) onBatchUpdateFormat('audio', e.target.value);
+                        e.target.value = '';
+                      }}
+                      aria-label="Bulk set all audio formats"
+                      className="h-7 px-2 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg)] cursor-pointer"
+                    >
+                      <option value="">All Audio → …</option>
+                      {TARGET_FORMAT_OPTIONS.audio.map((f) => (
+                        <option key={f} value={f}>
+                          All Audio → {f}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {activeItem &&
+                    onApplyPresetToCategory &&
+                    queue.filter(
+                      (i) => i.typeCategory === activeItem.typeCategory && i.status === 'ready'
+                    ).length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onApplyPresetToCategory(activeItem.id)}
+                        className="h-7 px-2.5 rounded bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] whitespace-nowrap cursor-pointer"
+                      >
+                        Sync settings to all {activeItem.typeCategory}s
+                      </button>
+                    )}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -990,6 +1222,8 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               item={activeItem}
               onUpdateTargetFormat={onUpdateTargetFormat}
               onUpdatePresetSettings={onUpdatePresetSettings}
+              onPreviewPresetSettings={onPreviewPresetSettings}
+              onCommitPresetGesture={onCommitPresetGesture}
               onStartConversion={onStartConversion}
               onCancelConversion={onCancelConversion}
               onReconnectFile={onReconnectFile}
@@ -1001,6 +1235,11 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
           </div>
         </aside>
       )}
+      <ImagesToPdfModal
+        open={showPdfModal}
+        imageItems={queuedImageItems}
+        onClose={() => setShowPdfModal(false)}
+      />
     </div>
   );
 };

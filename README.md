@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-292A2D?style=flat-square)](./LICENSE)
 [![Architecture](https://img.shields.io/badge/processing-100%25%20local%20WASM-292A2D?style=flat-square)](#architecture)
 
-Stator converts, compresses, trims, and compares video, audio, images, and animated GIFs directly in browser memory using WebAssembly (`@ffmpeg/core`) and `OffscreenCanvas` Web Workers. There is no backend server, no account system, no telemetry, and no file upload—your media never leaves your device.
+Stator converts, compresses, trims, and compares video, audio, images, PDFs, and animated GIFs directly in browser memory using hardware-accelerated WebCodecs (`mediabunny`), self-hosted FFmpeg WebAssembly (`@ffmpeg/core`), lazy-loaded WASM image codecs (`libheif-js`, `@jsquash/avif`, `@jsquash/oxipng`), and `OffscreenCanvas` Web Workers. There is no backend server, no account system, no telemetry, and no file upload—your media never leaves your device.
 
 [Features](#features) · [Supported Formats](#supported-formats) · [Quick Start](#quick-start) · [Deployment](#deployment--cross-origin-isolation) · [Architecture](#architecture) · [License](#license--attribution)
 
@@ -14,8 +14,8 @@ Stator converts, compresses, trims, and compares video, audio, images, and anima
 
 ## Why Stator
 
-- **Zero Network Egress:** Media decoding, transcoding, grading, and encoding run client-side. Typography (`@fontsource-variable/*`) and FFmpeg binaries (`/wasm/`) are self-hosted with offline-ready PWA caching via Workbox.
-- **Honest Capability Probing:** Browser-dependent encoders (such as native Canvas `AVIF` export) and `SharedArrayBuffer` multi-threading are probed at runtime, automatically falling back or surfacing clear guidance rather than failing silently.
+- **Zero Network Egress:** Media decoding, transcoding, grading, EXIF inspection, and PDF export run 100% client-side. Typography (`@fontsource-variable/*`) and WebAssembly codecs (`/wasm/`) are self-hosted with offline-ready PWA caching via Workbox and lazy on-demand codec caching (`stator-wasm-codecs-v1`).
+- **Universal Codecs + Honest Probing:** Hardware WebCodecs, `SharedArrayBuffer` multi-threading, and native encoders are probed at runtime—falling back seamlessly to self-hosted FFmpeg WASM and lazy WASM image codecs (`AVIF`, `OxiPNG`, `HEIC` decode) with live diagnostics in Engine Diagnostics.
 - **Monochrome Luxe Workspace:** Designed around `Soft Ivory` (Light) and `Graphite Black` (Dark) palettes, keyboard-first navigation (`Cmd/Ctrl + K`), density controls, high-contrast focus rings, and full `prefers-reduced-motion` compliance.
 
 ---
@@ -23,24 +23,25 @@ Stator converts, compresses, trims, and compares video, audio, images, and anima
 ## Features
 
 ### Workspaces & Project Management
-- **Home & Batch Queue:** Drag-and-drop staging, clipboard paste (`Cmd/Ctrl + V`), batch format overrides, and customizable output filename templates.
-- **Saved Projects:** Persistent project state and snapshot restoration backed by browser `IndexedDB`.
+- **Home & Batch Queue:** File and nested folder drag-and-drop with ZIP hierarchy preservation, clipboard paste (`Cmd/Ctrl + V`), batch format overrides, and customizable output filename templates.
+- **Saved Projects:** Persistent project state, undo/redo history, JSON bundle import/export, and snapshot restoration backed by browser `IndexedDB`.
 - **Command Palette:** Instant workspace switching, tool launching, and theme/action execution via `Cmd/Ctrl + K`.
 
 ### Image Converter, Compressor & Inspector
-- **Real-Time Inspection:** Interactive `BeforeAfterSlider` comparison, live `CropOverlayCanvas`, rotation/flip controls, and tonal grading.
-- **Smart Compression & Branding:** Goal-based compression profiles (`Smaller`, `Balanced`, `Highest`, `Target MB`), custom-tinted Brand Kit watermarks, and EXIF/container metadata stripping.
-- **Specialized Pixel Encoders:** Client-side encoders for multi-size `.ICO`, Favicon/PWA icon pack ZIP archives, baseline `TIFF`, and 24-bit `BMP`.
+- **Real-Time Inspection:** Interactive `BeforeAfterSlider` comparison, live `CropOverlayCanvas`, rotation/flip controls, tonal grading, and a pre-strip EXIF/GPS metadata inspector (`exifr`).
+- **Universal WASM Image Codecs:** Lazy-loaded `HEIC`/`HEIF` decoding (`libheif-js`), universal `AVIF` encoding (`@jsquash/avif`), and lossless `OxiPNG` optimization (`@jsquash/oxipng`) cached after first use for offline access.
+- **Smart Compression, Watermarking & PDF Export:** Adaptive target-MB budgeting with smart downscaling, text/logo/diagonal-tiled watermarks, EXIF stripping, local **Images → PDF** export (`pdf-lib`), plus `.ICO`, Favicon/PWA ZIP packs, baseline `TIFF`, and 24-bit `BMP`.
 
 ### Video & Audio Studio
-- **Non-Destructive Timeline:** Visual timeline trimmer, split-at-playhead segmenting, and audio track replacement.
-- **Subtitles & Multi-Resolution Delivery:** `.SRT` and `.VTT` subtitle editing plus bundled multi-resolution ZIP exports (`1080p`, `720p`, `480p`).
-- **Audio Mastering:** EBU R128 `-16 LUFS` loudness normalization, silence gap trimming, and preset EQ filters.
+- **WebCodecs GPU + FFmpeg Fallback:** Hardware-accelerated video transcoding via `mediabunny` when eligible, with automatic fallback to multi-threaded `@ffmpeg/core-mt` or single-threaded `@ffmpeg/core`.
+- **Dual-Handle Trim Timeline & Hotkeys:** Filmstrip timeline with keyboard-accessible In/Out handles, `Space` / `J` / `K` / `L` / `I` / `O` / `S` transport & split hotkeys, and audio track replacement.
+- **Subtitles, Multi-Res & Audio Mastering:** `.SRT`/`.VTT` subtitle editing, multi-resolution ZIP exports (`1080p`, `720p`, `480p`), EBU R128 `-16 LUFS` loudness normalization, silence trimming, dynamic compression, and EQ presets.
 
-### GIF Studio, Quality Lab & Smart Pipelines
-- **GIF & Animation Sequencer:** Frame-by-frame millisecond timing, live loop/boomerang/reverse playback preview, 2-pass FFmpeg `palettegen` + `paletteuse` compilation, Animated WebP export, sprite sheets, and shareable URL recipes.
-- **Quality Lab:** Side-by-side codec and bitrate benchmarking to evaluate file size vs. visual fidelity before committing a batch.
-- **Smart Pipelines:** Single-pass compilation of chained transformations into reusable studio recipes.
+### GIF Studio, Quality Lab, Smart Pipelines & Engine Diagnostics
+- **GIF & Animation Sequencer:** Frame-by-frame timing, live loop/boomerang/reverse preview, 2-pass FFmpeg `palettegen` + `paletteuse` compilation, Animated WebP export, sprite sheets, and shareable URL recipes.
+- **Quality Lab:** Side-by-side codec comparison with real-time SSIM/PSNR visual fidelity metrics and delta size readouts.
+- **Smart Pipelines:** Executable multi-step recipes that chain resize, tonal grade, watermark, format transcoding, and ZIP packaging across batches.
+- **Live Engine Diagnostics:** Browser capability telemetry, lazy WASM codec cache status, and filterable live FFmpeg/WebCodecs log console.
 
 ### Privacy & Storage Controls
 - **Ephemeral Privacy Mode:** Process files strictly in volatile RAM without writing conversion history or project snapshots to disk.
@@ -52,9 +53,9 @@ Stator converts, compresses, trims, and compares video, audio, images, and anima
 
 | Media Type | Supported Inputs | Export Targets | Notes |
 | --- | --- | --- | --- |
-| **Images** | `PNG`, `JPG`/`JPEG`, `WEBP`, `AVIF`, `GIF`, `BMP`, `ICO`, `SVG` | `WEBP`, `PNG`, `JPEG`, `AVIF`*, `ICO`, `TIFF`, `BMP`, `GIF`, PWA ZIP | *`AVIF` export depends on browser Canvas support; camera RAW (`CR2`, `NEF`, `ARW`, `DNG`, etc.) must be pre-converted. |
-| **Video** | `MP4`, `MOV`, `MKV`, `WEBM`, `AVI`, `M4V`, `FLV`, `TS`, `OGV` | `MP4`, `WEBM`, `MOV`, `MKV`, `AVI`, `GIF`, Multi-Res ZIP | Soft caution above `500 MB`; `~1.8 GB` WASM32 `MEMFS` memory guardrail. |
-| **Audio** | `MP3`, `WAV`, `AAC`, `OGG`, `FLAC`, `M4A`, `OPUS`, `WMA` | `MP3`, `WAV`, `AAC`, `OGG`, `FLAC` | Supports `-16 LUFS` normalization, EQ, and silence trimming. |
+| **Images** | `PNG`, `JPG`/`JPEG`, `WEBP`, `AVIF`, `HEIC`/`HEIF`, `GIF`, `BMP`, `ICO`, `SVG` | `WEBP`, `PNG` (OxiPNG), `JPEG`, `AVIF` (Native/WASM), `ICO`, `TIFF`, `BMP`, `GIF`, `PDF`, PWA ZIP | `HEIC`, `AVIF`, and `OxiPNG` WASM codecs lazy-load on first use and cache offline; camera RAW (`CR2`, `NEF`, `ARW`, `DNG`, etc.) must be pre-converted. |
+| **Video** | `MP4`, `MOV`, `MKV`, `WEBM`, `AVI`, `M4V`, `FLV`, `TS`, `OGV` | `MP4`, `WEBM`, `MOV`, `MKV`, `AVI`, `GIF`, Multi-Res ZIP | Uses WebCodecs GPU when compatible, otherwise FFmpeg WASM. Soft caution above `500 MB`; `~1.8 GB` WASM32 `MEMFS` memory guardrail. |
+| **Audio** | `MP3`, `WAV`, `AAC`, `OGG`, `FLAC`, `M4A`, `OPUS`, `WMA` | `MP3`, `WAV`, `AAC`, `OGG`, `FLAC` | Supports `-16 LUFS` normalization, silence removal, dynamic compression, EQ, fades, and ID3 tags. |
 
 ---
 
@@ -117,9 +118,9 @@ Pre-configured hosting templates are included out of the box:
 | Layer | Technologies |
 | --- | --- |
 | **UI & State** | React 19, TypeScript, Vite, Tailwind CSS v4, Motion (`motion/react`), Lucide React |
-| **Media Engines** | `@ffmpeg/ffmpeg`, `@ffmpeg/core` & `@ffmpeg/core-mt` (`0.12.6`), `OffscreenCanvas` Worker Pool, Canvas 2D Encoders |
-| **Storage & Offline** | Browser `IndexedDB` & `localStorage`, `JSZip`, Workbox (`vite-plugin-pwa`) |
-| **Testing & Tooling** | Vitest, Playwright, `tsc` |
+| **Media Engines** | `mediabunny` (WebCodecs), `@ffmpeg/ffmpeg`, `@ffmpeg/core` & `@ffmpeg/core-mt` (`0.12.6`), `libheif-js`, `@jsquash/avif`, `@jsquash/oxipng`, `pdf-lib`, `exifr`, `OffscreenCanvas` Worker Pool |
+| **Storage & Offline** | Browser `IndexedDB`, `localStorage`, Cache Storage (`stator-wasm-codecs-v1`), `JSZip`, Workbox (`vite-plugin-pwa`) |
+| **Testing & Tooling** | Vitest, Playwright (Chromium, Firefox, WebKit), `tsc` |
 
 ### Project Structure
 
@@ -179,5 +180,5 @@ Stator/
 ## License & Attribution
 
 - **Stator Codebase:** Licensed under the **[MIT License](./LICENSE)**.
-- **Third-Party Codecs & Assets:** Video and audio processing loads self-hosted `@ffmpeg/core` WebAssembly binaries locally in the browser alongside bundled `OFL-1.1` fonts. See [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) for full dependency licensing and GPL/LGPL codec boundary details.
+- **Third-Party Codecs & Assets:** Self-hosted WebAssembly binaries and libraries retain their own open-source licenses (`@ffmpeg/core` & `@ffmpeg/core-mt` GPL-2.0-or-later, `libheif-js` LGPL-3.0, `mediabunny` MPL-2.0, `@jsquash/avif` & `@jsquash/oxipng` Apache-2.0/BSD-2-Clause/MIT, self-hosted `OFL-1.1` fonts). Full attributions, license texts, and static redistribution obligations are documented in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) and shipped in `dist/THIRD_PARTY_NOTICES.md`.
 - **Maintainer:** [AYYU945](https://github.com/AYYU945) · [github.com/AYYU945/Stator](https://github.com/AYYU945/Stator)

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { MotionConfig, motion, AnimatePresence } from 'motion/react';
 import { CheckCircle2, RotateCcw } from 'lucide-react';
 import { Sidebar, NAV_ITEMS } from './components/layout/Sidebar.tsx';
@@ -7,29 +7,48 @@ import { HomeDashboard } from './components/HomeDashboard.tsx';
 import { ProjectsView } from './components/ProjectsView.tsx';
 import { StatorStudio } from './components/studio/StatorStudio.tsx';
 import { ExportCenterModal } from './components/studio/ExportCenterModal.tsx';
-import { GifStudioPanel } from './components/GifStudioPanel.tsx';
-import { QualityLabView } from './components/QualityLabView.tsx';
-import { SmartPipelinesView } from './components/SmartPipelinesView.tsx';
-import { HistoryWorkspaceView } from './components/HistoryWorkspaceView.tsx';
-import { SettingsView } from './components/SettingsView.tsx';
-import { GuideWorkspaceView } from './components/GuideWorkspaceView.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { PresetModal } from './components/PresetModal.tsx';
 import { NewProjectModal } from './components/NewProjectModal.tsx';
 import { ToolsDirectoryModal } from './components/ToolsDirectoryModal.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { StatusFooter } from './components/StatusFooter.tsx';
-import { PrivacyPolicy } from './components/PrivacyPolicy.tsx';
-import { TermsOfService } from './components/TermsOfService.tsx';
-import { CopyrightNotice } from './components/CopyrightNotice.tsx';
 import { LegalRoute, legalRouteToPath, parseLegalRoute } from './lib/links.ts';
+
+const GifStudioPanel = lazy(() =>
+  import('./components/GifStudioPanel.tsx').then((m) => ({ default: m.GifStudioPanel }))
+);
+const QualityLabView = lazy(() =>
+  import('./components/QualityLabView.tsx').then((m) => ({ default: m.QualityLabView }))
+);
+const SmartPipelinesView = lazy(() =>
+  import('./components/SmartPipelinesView.tsx').then((m) => ({ default: m.SmartPipelinesView }))
+);
+const HistoryWorkspaceView = lazy(() =>
+  import('./components/HistoryWorkspaceView.tsx').then((m) => ({ default: m.HistoryWorkspaceView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView.tsx').then((m) => ({ default: m.SettingsView }))
+);
+const GuideWorkspaceView = lazy(() =>
+  import('./components/GuideWorkspaceView.tsx').then((m) => ({ default: m.GuideWorkspaceView }))
+);
+const PrivacyPolicy = lazy(() =>
+  import('./components/PrivacyPolicy.tsx').then((m) => ({ default: m.PrivacyPolicy }))
+);
+const TermsOfService = lazy(() =>
+  import('./components/TermsOfService.tsx').then((m) => ({ default: m.TermsOfService }))
+);
+const CopyrightNotice = lazy(() =>
+  import('./components/CopyrightNotice.tsx').then((m) => ({ default: m.CopyrightNotice }))
+);
 import { buildOutputFilename } from './utils/formatCapabilities.ts';
 import { useTheme } from './lib/theme.ts';
 import { useStatorSettings } from './lib/settingsStore.ts';
 import { STATOR_TRANSITION } from './lib/motion.ts';
 import { NavToolId } from './types/settings.ts';
 import { ProjectType } from './types/project.ts';
-import { useConversionQueue } from './hooks/useConversionQueue.ts';
+import { IncomingMediaInput, useConversionQueue } from './hooks/useConversionQueue.ts';
 import { useProjectWorkspace } from './hooks/useProjectWorkspace.ts';
 import { isPipelineCompatibleWithCategory } from './lib/pipelineRecipes.ts';
 
@@ -124,6 +143,9 @@ export default function App() {
     handleUpdateTargetFormat,
     handleBatchUpdateFormat,
     handleUpdatePresetSettings,
+    handlePreviewPresetSettings,
+    handleCommitPresetGesture,
+    handleApplyPresetToCategory,
     handleApplyPreset,
     handleSplitItemSegment,
     handleMergeClips,
@@ -141,6 +163,7 @@ export default function App() {
     defaultCompressionGoal: settings.defaultCompressionGoal,
     defaultNormalizeAudio: settings.defaultNormalizeAudio,
     defaultStripMetadata: settings.defaultStripMetadata,
+    preferredVideoEngine: settings.preferredVideoEngine,
   });
 
   const projectWorkspace = useProjectWorkspace({
@@ -311,7 +334,7 @@ export default function App() {
     else setActiveNav('converter');
   };
 
-  const handleIncomingMediaFiles = async (files: File[]) => {
+  const handleIncomingMediaFiles = async (files: IncomingMediaInput[]) => {
     if (!files || files.length === 0) return;
     exitLegalRoute();
     const proj = await projectWorkspace.openFilesInSmartProject(files);
@@ -457,6 +480,13 @@ export default function App() {
                 transition={STATOR_TRANSITION.view}
                 className="flex-1 flex flex-col min-w-0"
               >
+            <Suspense
+              fallback={
+                <div className="flex-1 flex items-center justify-center py-20 text-xs font-mono text-[var(--stator-fg-muted)]">
+                  Loading workspace module…
+                </div>
+              }
+            >
             {legalRoute === 'privacy' ? (
               <PrivacyPolicy
                 onBack={() => navigateLegal('none')}
@@ -524,6 +554,9 @@ export default function App() {
                 onUpdateTargetFormat={handleUpdateTargetFormat}
                 onBatchUpdateFormat={handleBatchUpdateFormat}
                 onUpdatePresetSettings={handleUpdatePresetSettings}
+                onPreviewPresetSettings={handlePreviewPresetSettings}
+                onCommitPresetGesture={handleCommitPresetGesture}
+                onApplyPresetToCategory={handleApplyPresetToCategory}
                 onStartConversion={(id) => void handleStartConversion(id)}
                 onCancelConversion={handleCancelConversion}
                 onConvertAll={() => void handleConvertAll()}
@@ -645,8 +678,10 @@ export default function App() {
               <GuideWorkspaceView
                 onBackToConverter={() => setActiveNav('home')}
                 onNavigateLegal={(r) => navigateLegal(r)}
+                onToast={showToast}
               />
             )}
+            </Suspense>
               </motion.div>
             </AnimatePresence>
           </main>
@@ -662,8 +697,8 @@ export default function App() {
           onUpdateFilenameTemplate={(filenameTemplate) => updateSettings({ filenameTemplate })}
           onConvertAll={() => void handleConvertAll()}
           onRetryItem={(id) => void handleStartConversion(id)}
-          onExportZip={() => void exportOutputsZip()}
-          onExportFolder={() => void exportOutputsToFolder()}
+          onExportZip={(preserveFolders) => void exportOutputsZip(undefined, preserveFolders)}
+          onExportFolder={(preserveFolders) => void exportOutputsToFolder(undefined, preserveFolders)}
           onToast={showToast}
         />
 

@@ -125,6 +125,13 @@ export function sanitizeStatorSettings(raw: unknown): StatorSettings {
       Math.max(5, Math.round(input.cacheSmallMediaThresholdMb))
     );
   }
+  if (
+    input.preferredVideoEngine === 'auto' ||
+    input.preferredVideoEngine === 'webcodecs' ||
+    input.preferredVideoEngine === 'ffmpeg'
+  ) {
+    base.preferredVideoEngine = input.preferredVideoEngine;
+  }
 
   return base;
 }

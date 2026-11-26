@@ -12,6 +12,15 @@ import {
   pngBuffersToIcoBlob,
   drawTransformedSource,
 } from './imageEncoder.ts';
+import { hasActiveWatermark, loadWatermarkLogoBitmap } from './watermarkRenderer.ts';
+import {
+  decodeHeicToBitmap,
+  encodeAvifWasm,
+  isHeicFile,
+  optimizePngWasm,
+  quantizeRgbaForPngQuality,
+} from './wasmImageCodecs.ts';
+import { computeAdaptiveImageScaleStep } from './compressionEngine.ts';
 
 export { RESOLUTION_BOUNDS, calculateTargetDimensions };
 
@@ -51,6 +60,64 @@ export async function canvasToIcoBlob(sourceCanvas: HTMLCanvasElement): Promise<
   return pngBuffersToIcoBlob(entries);
 }
 
+async function encodeHtmlCanvasOnce(
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  qualityFraction: number,
+  qualityPercent: number
+): Promise<{ blob: Blob; engineUsed: 'canvas' | 'wasm-codec' }> {
+  if (mimeType === 'image/avif') {
+    const native = await new Promise<Blob | null>((res) =>
+      canvas.toBlob(res, 'image/avif', qualityFraction)
+    );
+    if (native && native.size > 0 && native.type.toLowerCase() === 'image/avif') {
+      return { blob: native, engineUsed: 'canvas' };
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D unavailable for AVIF WASM encode');
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const avifBlob = await encodeAvifWasm(imageData, qualityPercent);
+    return { blob: avifBlob, engineUsed: 'wasm-codec' };
+  }
+
+  if (mimeType === 'image/png') {
+    let sourceCanvas = canvas;
+    if (qualityPercent < 95) {
+      const qCanvas = document.createElement('canvas');
+      qCanvas.width = canvas.width;
+      qCanvas.height = canvas.height;
+      const qCtx = qCanvas.getContext('2d');
+      if (qCtx) {
+        qCtx.drawImage(canvas, 0, 0);
+        const imgData = qCtx.getImageData(0, 0, qCanvas.width, qCanvas.height);
+        quantizeRgbaForPngQuality(imgData.data, qualityPercent);
+        qCtx.putImageData(imgData, 0, 0);
+        sourceCanvas = qCanvas;
+      }
+    }
+    const rawPng = await new Promise<Blob | null>((res) => sourceCanvas.toBlob(res, 'image/png'));
+    if (!rawPng) throw new Error('Browser Canvas failed to encode PNG.');
+    try {
+      const rawBytes = new Uint8Array(await rawPng.arrayBuffer());
+      const optimized = await optimizePngWasm(rawBytes, qualityPercent);
+      if (optimized.byteLength < rawBytes.byteLength) {
+        const copy = new Uint8Array(optimized.byteLength);
+        copy.set(optimized);
+        return { blob: new Blob([copy], { type: 'image/png' }), engineUsed: 'wasm-codec' };
+      }
+    } catch {
+      // Fallback to raw PNG
+    }
+    return { blob: rawPng, engineUsed: 'canvas' };
+  }
+
+  const out = await new Promise<Blob | null>((res) => canvas.toBlob(res, mimeType, qualityFraction));
+  if (!out) {
+    throw new Error(`Browser Canvas failed to encode ${mimeType}.`);
+  }
+  return { blob: out, engineUsed: 'canvas' };
+}
+
 async function mainThreadCanvasConvert(
   file: File,
   targetFormat: string,
@@ -62,152 +129,197 @@ async function mainThreadCanvasConvert(
   width: number;
   height: number;
   sizeBytes: number;
+  engineUsed?: 'canvas' | 'wasm-codec';
 }> {
   if (signal?.aborted) {
     throw new DOMException('Conversion cancelled by user', 'AbortError');
   }
 
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const objectUrl = URL.createObjectURL(file);
+  let sourceDrawable: HTMLImageElement | ImageBitmap;
+  let origWidth = 1920;
+  let origHeight = 1080;
+  let usedWasmDecoder = false;
+  let cleanupUrl: string | null = null;
 
-    const onAbort = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new DOMException('Conversion cancelled by user', 'AbortError'));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-
-    img.onload = async () => {
-      try {
-        if (signal?.aborted) {
-          throw new DOMException('Conversion cancelled by user', 'AbortError');
-        }
-        const origWidth = img.naturalWidth || img.width || 1920;
-        const origHeight = img.naturalHeight || img.height || 1080;
-        const rotation = preset?.rotation || 0;
-        const flipH = Boolean(preset?.flipH);
-
-        const crop = resolveSourceCropRect(
-          origWidth,
-          origHeight,
-          preset?.cropRect,
-          preset?.aspectCrop
-        );
-
-        const { w: targetWidth, h: targetHeight } = resolveOrientedTargetDimensions(
-          crop.sw,
-          crop.sh,
-          preset?.imageResize || 'original',
-          rotation,
-          preset?.customWidth,
-          preset?.customHeight
-        );
-
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, targetWidth);
-        canvas.height = Math.max(1, targetHeight);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('Canvas 2D context not available');
-
-        const target = targetFormat.toUpperCase();
-        const forceOpaque =
-          preset?.preserveTransparency === false ||
-          target.includes('JPEG') ||
-          target.includes('JPG') ||
-          target.includes('BMP');
-
-        drawTransformedSource(
-          ctx,
-          img,
-          canvas.width,
-          canvas.height,
-          rotation,
-          flipH,
-          !forceOpaque,
-          crop,
-          preset?.adjustments,
-          preset?.watermark
-        );
-
+  if (isHeicFile(file, file.name)) {
+    const bmp = await decodeHeicToBitmap(file);
+    sourceDrawable = bmp;
+    origWidth = bmp.width;
+    origHeight = bmp.height;
+    usedWasmDecoder = true;
+  } else {
+    sourceDrawable = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      const objectUrl = URL.createObjectURL(file);
+      cleanupUrl = objectUrl;
+      const onAbort = () => {
         URL.revokeObjectURL(objectUrl);
+        reject(new DOMException('Conversion cancelled by user', 'AbortError'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      img.onload = () => {
+        signal?.removeEventListener('abort', onAbort);
+        origWidth = img.naturalWidth || img.width || 1920;
+        origHeight = img.naturalHeight || img.height || 1080;
+        resolve(img);
+      };
+      img.onerror = () => {
+        signal?.removeEventListener('abort', onAbort);
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('Failed to decode source image. File may be corrupted or an unsupported format.'));
+      };
+      img.src = objectUrl;
+    });
+  }
 
-        let blob: Blob;
-        if (target.includes('BMP')) {
-          blob = canvasToBmpBlob(canvas);
-        } else if (target.includes('TIFF') || target.includes('TIF')) {
-          blob = canvasToTiffBlob(canvas);
-        } else if (target.includes('ICO')) {
-          blob = await canvasToIcoBlob(canvas);
-        } else {
-          let mimeType = 'image/png';
-          if (target.includes('JPEG') || target.includes('JPG')) mimeType = 'image/jpeg';
-          else if (target.includes('WEBP')) mimeType = 'image/webp';
-          else if (target.includes('AVIF')) mimeType = 'image/avif';
+  try {
+    if (signal?.aborted) {
+      throw new DOMException('Conversion cancelled by user', 'AbortError');
+    }
 
-          const qualityFraction = Math.min(1, Math.max(0.1, (preset?.imageQuality ?? 90) / 100));
-          const toBlobAsync = (q: number) =>
-            new Promise<Blob | null>((res) => canvas.toBlob(res, mimeType, q));
+    const rotation = preset?.rotation || 0;
+    const flipH = Boolean(preset?.flipH);
+    const crop = resolveSourceCropRect(
+      origWidth,
+      origHeight,
+      preset?.cropRect,
+      preset?.aspectCrop
+    );
+    const { w: targetWidth, h: targetHeight } = resolveOrientedTargetDimensions(
+      crop.sw,
+      crop.sh,
+      preset?.imageResize || 'original',
+      rotation,
+      preset?.customWidth,
+      preset?.customHeight
+    );
 
-          let out = await toBlobAsync(qualityFraction);
-          if (!out) {
-            throw new Error(
-              `Browser Canvas failed to encode ${targetFormat}. Try PNG, WEBP, or JPEG.`
-            );
-          }
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, targetWidth);
+    canvas.height = Math.max(1, targetHeight);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context not available');
 
-          if (
-            preset?.targetMaxSizeMb &&
-            preset.targetMaxSizeMb > 0 &&
-            (mimeType === 'image/jpeg' || mimeType === 'image/webp' || mimeType === 'image/avif')
-          ) {
-            const maxBytes = preset.targetMaxSizeMb * 1024 * 1024;
-            if (out.size > maxBytes) {
-              let low = 0.1;
-              let high = Math.max(0.12, qualityFraction);
-              for (let i = 0; i < 4; i++) {
-                const mid = Number(((low + high) / 2).toFixed(3));
-                const cand = await toBlobAsync(mid);
-                if (cand && cand.size <= maxBytes) {
-                  out = cand;
-                  low = mid;
-                } else if (cand) {
-                  high = mid;
-                  if (cand.size < out.size) out = cand;
-                }
+    const target = targetFormat.toUpperCase();
+    const forceOpaque =
+      preset?.preserveTransparency === false ||
+      target.includes('JPEG') ||
+      target.includes('JPG') ||
+      target.includes('BMP');
+
+    const logoBitmap =
+      hasActiveWatermark(preset?.watermark) && preset?.watermark?.logoDataUrl
+        ? await loadWatermarkLogoBitmap(preset.watermark.logoDataUrl)
+        : null;
+    try {
+      drawTransformedSource(
+        ctx,
+        sourceDrawable,
+        canvas.width,
+        canvas.height,
+        rotation,
+        flipH,
+        !forceOpaque,
+        crop,
+        preset?.adjustments,
+        preset?.watermark,
+        logoBitmap
+      );
+    } finally {
+      logoBitmap?.close();
+    }
+
+    let blob: Blob;
+    let outWidth = canvas.width;
+    let outHeight = canvas.height;
+    let engineUsed: 'canvas' | 'wasm-codec' = usedWasmDecoder ? 'wasm-codec' : 'canvas';
+
+    if (target.includes('BMP')) {
+      blob = canvasToBmpBlob(canvas);
+    } else if (target.includes('TIFF') || target.includes('TIF')) {
+      blob = canvasToTiffBlob(canvas);
+    } else if (target.includes('ICO')) {
+      blob = await canvasToIcoBlob(canvas);
+    } else {
+      let mimeType = 'image/png';
+      if (target.includes('JPEG') || target.includes('JPG')) mimeType = 'image/jpeg';
+      else if (target.includes('WEBP')) mimeType = 'image/webp';
+      else if (target.includes('AVIF')) mimeType = 'image/avif';
+
+      const qualityPercent = Math.min(100, Math.max(10, preset?.imageQuality ?? 90));
+      const qualityFraction = Math.min(1, Math.max(0.1, qualityPercent / 100));
+      const initial = await encodeHtmlCanvasOnce(canvas, mimeType, qualityFraction, qualityPercent);
+      blob = initial.blob;
+      if (initial.engineUsed === 'wasm-codec') engineUsed = 'wasm-codec';
+
+      if (preset?.targetMaxSizeMb && preset.targetMaxSizeMb > 0) {
+        const maxBytes = preset.targetMaxSizeMb * 1024 * 1024;
+        if (blob.size > maxBytes) {
+          let low = 0.12;
+          let high = Math.max(0.14, qualityFraction);
+          for (let i = 0; i < 6; i++) {
+            const mid = Number(((low + high) / 2).toFixed(3));
+            const cand = await encodeHtmlCanvasOnce(canvas, mimeType, mid, Math.round(mid * 100));
+            if (cand.blob.size <= maxBytes) {
+              blob = cand.blob;
+              if (cand.engineUsed === 'wasm-codec') engineUsed = 'wasm-codec';
+              low = mid;
+            } else {
+              high = mid;
+              if (cand.blob.size < blob.size) {
+                blob = cand.blob;
+                if (cand.engineUsed === 'wasm-codec') engineUsed = 'wasm-codec';
               }
             }
           }
-          blob = out;
-        }
 
-        const verification = await verifyOutputBlob(blob, targetFormat);
-        if (!verification.ok) {
-          throw new Error(verification.error || `Failed to verify ${targetFormat} output`);
+          let scale = 1;
+          for (let pass = 0; pass < 5 && blob.size > maxBytes; pass++) {
+            const nextScale = computeAdaptiveImageScaleStep(blob.size, maxBytes, scale);
+            if (nextScale >= scale - 0.01) break;
+            scale = nextScale;
+            const sw = Math.max(160, Math.round(canvas.width * scale));
+            const sh = Math.max(160, Math.round(canvas.height * scale));
+            const sc = document.createElement('canvas');
+            sc.width = sw;
+            sc.height = sh;
+            const sCtx = sc.getContext('2d');
+            if (!sCtx) break;
+            sCtx.imageSmoothingEnabled = true;
+            sCtx.imageSmoothingQuality = 'high';
+            sCtx.drawImage(canvas, 0, 0, sw, sh);
+            const tryQ = Math.min(qualityFraction, 0.72);
+            const cand = await encodeHtmlCanvasOnce(sc, mimeType, tryQ, Math.round(tryQ * 100));
+            if (cand.blob.size < blob.size) {
+              blob = cand.blob;
+              outWidth = sw;
+              outHeight = sh;
+              if (cand.engineUsed === 'wasm-codec') engineUsed = 'wasm-codec';
+            }
+          }
         }
-
-        signal?.removeEventListener('abort', onAbort);
-        resolve({
-          blob,
-          url: URL.createObjectURL(blob),
-          width: canvas.width,
-          height: canvas.height,
-          sizeBytes: blob.size,
-        });
-      } catch (err) {
-        signal?.removeEventListener('abort', onAbort);
-        URL.revokeObjectURL(objectUrl);
-        reject(err);
       }
-    };
+    }
 
-    img.onerror = () => {
-      signal?.removeEventListener('abort', onAbort);
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error('Failed to decode source image. File may be corrupted or an unsupported format.'));
-    };
+    const verification = await verifyOutputBlob(blob, targetFormat);
+    if (!verification.ok) {
+      throw new Error(verification.error || `Failed to verify ${targetFormat} output`);
+    }
 
-    img.src = objectUrl;
-  });
+    return {
+      blob,
+      url: URL.createObjectURL(blob),
+      width: outWidth,
+      height: outHeight,
+      sizeBytes: blob.size,
+      engineUsed,
+    };
+  } finally {
+    if (cleanupUrl) URL.revokeObjectURL(cleanupUrl);
+    if ('close' in sourceDrawable && typeof sourceDrawable.close === 'function') {
+      sourceDrawable.close();
+    }
+  }
 }
 
 export async function convertClientImage(
@@ -222,6 +334,7 @@ export async function convertClientImage(
   width: number;
   height: number;
   sizeBytes: number;
+  engineUsed?: 'canvas' | 'wasm-codec';
 }> {
   if (signal?.aborted) {
     throw new DOMException('Conversion cancelled by user', 'AbortError');

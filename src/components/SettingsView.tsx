@@ -178,10 +178,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
+            <label htmlFor="stator-filename-template" className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
               Default Output Filename Template
             </label>
             <input
+              id="stator-filename-template"
               type="text"
               value={settings.filenameTemplate}
               onChange={(e) => onUpdateSettings({ filenameTemplate: e.target.value })}
@@ -194,10 +195,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
+            <label htmlFor="stator-compression-goal" className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
               Default Compression Goal
             </label>
             <select
+              id="stator-compression-goal"
               value={settings.defaultCompressionGoal}
               onChange={(e) => onUpdateSettings({ defaultCompressionGoal: e.target.value as any })}
               className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
@@ -278,12 +280,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>Local Workers &amp; Browser Capabilities</span>
         </h3>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <label className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
+            <label htmlFor="stator-video-engine" className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
+              Video Processing Engine
+            </label>
+            <select
+              id="stator-video-engine"
+              value={settings.preferredVideoEngine || 'auto'}
+              onChange={(e) =>
+                onUpdateSettings({
+                  preferredVideoEngine: e.target.value as 'auto' | 'webcodecs' | 'ffmpeg',
+                })
+              }
+              className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
+            >
+              <option value="auto">Auto (WebCodecs GPU + FFmpeg fallback)</option>
+              <option value="webcodecs">Prefer WebCodecs GPU</option>
+              <option value="ffmpeg">FFmpeg WASM Only</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="stator-max-workers" className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
               Max Parallel Image Workers ({settings.maxImageWorkers})
             </label>
             <input
+              id="stator-max-workers"
               type="range"
               min={1}
               max={4}
@@ -293,10 +315,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
+            <label htmlFor="stator-cache-threshold" className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
               Per-Asset Local Cache Threshold ({settings.cacheSmallMediaThresholdMb} MB)
             </label>
             <input
+              id="stator-cache-threshold"
               type="range"
               min={5}
               max={60}
@@ -423,10 +446,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
           <div>
-            <label className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
+            <label htmlFor="stator-motion-pref" className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
               Motion Preference
             </label>
             <select
+              id="stator-motion-pref"
               value={settings.motionPreference}
               onChange={(e) => onUpdateSettings({ motionPreference: e.target.value as any })}
               className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"

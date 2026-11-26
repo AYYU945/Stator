@@ -144,22 +144,35 @@ export const TermsOfService: React.FC<TermsOfServiceProps> = ({ onBack, onNaviga
               </h2>
             </div>
             <p className="md:col-span-8 text-sm leading-relaxed">
-              Video and audio transcoding loads self-hosted{' '}
-              <code className="font-mono text-xs">@ffmpeg/core</code> and{' '}
-              <code className="font-mono text-xs">@ffmpeg/core-mt</code> WebAssembly binaries
-              locally. These builds include FFmpeg codecs (including{' '}
-              <code className="font-mono text-xs">libx264</code> licensed under GPL-2.0-or-later and
-              LGPL/BSD codec libraries), alongside bundled fonts and npm dependencies under their own
-              open-source licenses. See{' '}
+              Video, audio, and universal image processing loads self-hosted WebAssembly binaries
+              and open-source libraries locally under their own licenses: precompiled{' '}
+              <code className="font-mono text-xs">@ffmpeg/core</code> /{' '}
+              <code className="font-mono text-xs">@ffmpeg/core-mt</code> (GPL-2.0-or-later via{' '}
+              <code className="font-mono text-xs">libx264</code> /{' '}
+              <code className="font-mono text-xs">libx265</code>, plus LGPL/BSD codecs),{' '}
+              <code className="font-mono text-xs">libheif-js</code> (LGPL-3.0 HEIC decoder),{' '}
+              <code className="font-mono text-xs">mediabunny</code> (MPL-2.0 WebCodecs engine),{' '}
+              <code className="font-mono text-xs">@jsquash/avif</code> &amp;{' '}
+              <code className="font-mono text-xs">@jsquash/oxipng</code> (Apache-2.0 / BSD-2-Clause /
+              MIT), self-hosted OFL-1.1 fonts, and MIT/ISC packages. See{' '}
+              <a
+                href="/THIRD_PARTY_NOTICES.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[var(--stator-fg)] underline underline-offset-4 hover:opacity-80"
+              >
+                bundled THIRD_PARTY_NOTICES.md
+              </a>{' '}
+              (or{' '}
               <a
                 href={STATOR_THIRD_PARTY_NOTICES_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-[var(--stator-fg)] underline underline-offset-4 hover:opacity-80"
               >
-                THIRD_PARTY_NOTICES.md
-              </a>{' '}
-              and{' '}
+                on GitHub
+              </a>
+              ) and{' '}
               <a
                 href={STATOR_LICENSE_URL}
                 target="_blank"
@@ -168,7 +181,7 @@ export const TermsOfService: React.FC<TermsOfServiceProps> = ({ onBack, onNaviga
               >
                 LICENSE
               </a>{' '}
-              for full details.
+              for full redistribution details.
             </p>
           </section>
 

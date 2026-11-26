@@ -48,6 +48,7 @@ export interface StatorSettings {
   // Performance
   maxImageWorkers: number; // 1..4
   cacheSmallMediaThresholdMb: number; // 5..60 MB per file cached in IndexedDB
+  preferredVideoEngine: 'auto' | 'webcodecs' | 'ffmpeg';
 }
 
 export const DEFAULT_STATOR_SETTINGS: StatorSettings = {
@@ -71,4 +72,5 @@ export const DEFAULT_STATOR_SETTINGS: StatorSettings = {
   defaultStripMetadata: true,
   maxImageWorkers: 4,
   cacheSmallMediaThresholdMb: 35,
+  preferredVideoEngine: 'auto',
 };

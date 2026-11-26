@@ -12,10 +12,12 @@ import {
   Loader2,
   Film,
   Clock,
+  FileText,
 } from 'lucide-react';
 import { DEFAULT_PRESET_SETTINGS, QueueItem } from '../../types/queue.ts';
 import { STATOR_TRANSITION } from '../../lib/motion.ts';
 import { ffmpegManager } from '../../utils/ffmpegManager.ts';
+import { ImagesToPdfModal } from './ImagesToPdfModal.tsx';
 
 export interface ExportCenterModalProps {
   isOpen: boolean;
@@ -25,8 +27,8 @@ export interface ExportCenterModalProps {
   onUpdateFilenameTemplate: (tmpl: string) => void;
   onConvertAll: () => void;
   onRetryItem: (id: string) => void;
-  onExportZip: () => void;
-  onExportFolder: () => void;
+  onExportZip: (preserveFolders?: boolean) => void;
+  onExportFolder: (preserveFolders?: boolean) => void;
   onToast: (msg: string) => void;
 }
 
@@ -43,29 +45,49 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
   onToast,
 }) => {
   const [multiResBusy, setMultiResBusy] = useState<string | null>(null);
+  const [selectedVideoId, setSelectedVideoId] = useState<string>('');
+  const [selectedResolutions, setSelectedResolutions] = useState<
+    Array<'4K' | '1080p' | '720p' | '480p'>
+  >(['1080p', '720p', '480p']);
+  const [showPdfModal, setShowPdfModal] = useState(false);
+  const [preserveFolders, setPreserveFolders] = useState(true);
 
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !showPdfModal) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, showPdfModal, onClose]);
 
   const readyItems = queue.filter((i) => (i.status === 'ready' || i.status === 'error') && !i.needsReconnect);
   const convertingItems = queue.filter((i) => i.status === 'converting');
   const completedItems = queue.filter((i) => i.status === 'completed');
-  const firstVideo = queue.find((i) => i.typeCategory === 'video' && i.file);
+  const videoItems = queue.filter((i) => i.typeCategory === 'video' && i.file);
+  const imageItems = queue.filter((i) => i.typeCategory === 'image' && i.file);
+  const hasNestedFolders = queue.some((i) => Boolean(i.relativePath && i.relativePath.includes('/')));
+  const activeVideo =
+    videoItems.find((v) => v.id === selectedVideoId) || videoItems[0] || null;
+
+  const toggleRes = (res: '4K' | '1080p' | '720p' | '480p') => {
+    setSelectedResolutions((prev) =>
+      prev.includes(res)
+        ? prev.length > 1
+          ? prev.filter((r) => r !== res)
+          : prev
+        : [...prev, res]
+    );
+  };
 
   const handleMultiResExport = async () => {
-    if (!firstVideo?.file) return;
+    if (!activeVideo?.file || selectedResolutions.length === 0) return;
     try {
       setMultiResBusy('Starting...');
       const out = await ffmpegManager.exportMultiResolutionZip(
-        firstVideo.file,
-        ['1080p', '720p', '480p'],
-        firstVideo.presetSettings || DEFAULT_PRESET_SETTINGS,
+        activeVideo.file,
+        selectedResolutions,
+        activeVideo.presetSettings || DEFAULT_PRESET_SETTINGS,
         (label, pct) => setMultiResBusy(`${label} · ${pct}%`)
       );
       const a = document.createElement('a');
@@ -149,21 +171,77 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
             </div>
           </div>
 
-          {firstVideo && (
+          {activeVideo && (
+            <div className="pt-2.5 border-t border-[var(--stator-border)] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-[var(--stator-fg-muted)] flex items-center gap-2 min-w-0">
+                  <Film className="w-3.5 h-3.5 text-[var(--stator-fg)] shrink-0" />
+                  <span>Multi-Resolution ZIP:</span>
+                  {videoItems.length > 1 ? (
+                    <select
+                      value={activeVideo.id}
+                      onChange={(e) => setSelectedVideoId(e.target.value)}
+                      className="h-7 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)] max-w-[200px]"
+                    >
+                      {videoItems.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <strong className="text-[var(--stator-fg)] truncate max-w-[200px]">
+                      {activeVideo.name}
+                    </strong>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {(['4K', '1080p', '720p', '480p'] as const).map((res) => {
+                    const checked = selectedResolutions.includes(res);
+                    return (
+                      <button
+                        key={res}
+                        type="button"
+                        onClick={() => toggleRes(res)}
+                        className={`h-6 px-2 rounded border text-[10px] font-mono cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
+                            : 'bg-[var(--stator-surface)] border-[var(--stator-border-control)] text-[var(--stator-fg-muted)]'
+                        }`}
+                      >
+                        {res}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    disabled={Boolean(multiResBusy) || selectedResolutions.length === 0}
+                    onClick={handleMultiResExport}
+                    className="h-7 px-3 rounded-md bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {multiResBusy || `Export (${selectedResolutions.length}) ZIP`}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {imageItems.length >= 1 && (
             <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--stator-border)]">
               <div className="text-xs text-[var(--stator-fg-muted)] flex items-center gap-2 min-w-0">
-                <Film className="w-3.5 h-3.5 text-[var(--stator-fg)] shrink-0" />
-                <span className="truncate">
-                  Multi-Resolution Export for <strong className="text-[var(--stator-fg)]">{firstVideo.name}</strong>
+                <FileText className="w-3.5 h-3.5 text-[var(--stator-fg)] shrink-0" />
+                <span>
+                  Compile <strong className="text-[var(--stator-fg)]">{imageItems.length}</strong>{' '}
+                  {imageItems.length === 1 ? 'image' : 'images'} into a local multi-page PDF document
                 </span>
               </div>
               <button
                 type="button"
-                disabled={Boolean(multiResBusy)}
-                onClick={handleMultiResExport}
-                className="h-7 px-3 rounded-md bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] shrink-0 cursor-pointer disabled:opacity-50"
+                onClick={() => setShowPdfModal(true)}
+                className="h-7 px-3 rounded-md bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] shrink-0 cursor-pointer"
               >
-                {multiResBusy || 'Export 1080p + 720p + 480p ZIP'}
+                Images → PDF
               </button>
             </div>
           )}
@@ -191,10 +269,13 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
 
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-[var(--stator-fg)] truncate">
-                      {item.outputName || item.name}
+                      {preserveFolders && item.relativePath
+                        ? item.relativePath.replace(/[^/]+$/, item.outputName || item.name)
+                        : item.outputName || item.name}
                     </p>
                     <p className="text-[11px] font-mono text-[var(--stator-fg-subtle)] truncate">
                       {item.targetFormat}
+                      {item.engineUsed ? ` · ${item.engineUsed}` : ''}
                       {item.status === 'completed' && item.outputSizeFormatted
                         ? ` · ${item.outputSizeFormatted} · ${item.reductionBadge || ''}`
                         : item.status === 'converting'
@@ -250,11 +331,22 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
             <span className="text-xs text-[var(--stator-fg-muted)]">All eligible jobs processed</span>
           )}
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {hasNestedFolders && (
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--stator-fg-muted)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={preserveFolders}
+                  onChange={(e) => setPreserveFolders(e.target.checked)}
+                  className="rounded border-[var(--stator-border-control)]"
+                />
+                <span>Preserve folder structure</span>
+              </label>
+            )}
             <button
               type="button"
               disabled={completedItems.length === 0}
-              onClick={onExportFolder}
+              onClick={() => onExportFolder(preserveFolders)}
               className="h-9 px-3 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
             >
               <FolderOutput className="w-3.5 h-3.5" />
@@ -263,7 +355,7 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
             <button
               type="button"
               disabled={completedItems.length === 0}
-              onClick={onExportZip}
+              onClick={() => onExportZip(preserveFolders)}
               className="h-9 px-3.5 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
             >
               <Archive className="w-3.5 h-3.5" />
@@ -272,6 +364,11 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
             </div>
           </div>
           </motion.div>
+          <ImagesToPdfModal
+            open={showPdfModal}
+            imageItems={imageItems}
+            onClose={() => setShowPdfModal(false)}
+          />
         </motion.div>
       )}
     </AnimatePresence>

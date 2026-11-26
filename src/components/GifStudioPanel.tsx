@@ -684,6 +684,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                 Output
               </label>
               <select
+                aria-label="Animation output format"
                 value={outputFormat}
                 onChange={(e) => setOutputFormat(e.target.value as any)}
                 className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
@@ -751,25 +752,26 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {recipe.targetFormat === 'AVIF' && !avifSupported ? (
-                    <span className="text-[11px] font-mono text-[var(--stator-fg-muted)] px-2.5 py-1 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border)]">
-                      AVIF unsupported in browser
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onApplyCreatorRecipe(
-                          { ...DEFAULT_PRESET_SETTINGS, ...recipe.settings },
-                          recipe.title,
-                          recipe.targetFormat
-                        )
-                      }
-                      className="h-8 px-3 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium cursor-pointer transition-colors"
-                    >
-                      Apply to Studio
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onApplyCreatorRecipe(
+                        { ...DEFAULT_PRESET_SETTINGS, ...recipe.settings },
+                        recipe.title,
+                        recipe.targetFormat
+                      )
+                    }
+                    title={
+                      recipe.targetFormat === 'AVIF' && !avifSupported
+                        ? 'Uses lazy-loaded self-hosted WASM AVIF encoder'
+                        : undefined
+                    }
+                    className="h-8 px-3 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    {recipe.targetFormat === 'AVIF' && !avifSupported
+                      ? 'Apply (WASM AVIF)'
+                      : 'Apply to Studio'}
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleCopyRecipeLink(recipe)}

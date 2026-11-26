@@ -5,7 +5,7 @@ import { defineConfig } from 'vite';
 import { fileURLToPath } from 'url';
 
 const CSP_HEADER =
-  "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; media-src 'self' blob:; object-src 'none';";
+  "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' blob:; media-src 'self' blob:; object-src 'none';";
 
 export default defineConfig(() => {
   const rootDir = fileURLToPath(new URL('.', import.meta.url));
@@ -52,7 +52,25 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 35 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,svg,png,wasm,woff2,ico}'],
+          globIgnores: ['**/wasm/codecs/**', '**/assets/*.wasm'],
+          runtimeCaching: [
+            {
+              urlPattern: /\/wasm\/codecs\/.*\.wasm$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'stator-wasm-codecs-v1',
+                expiration: {
+                  maxEntries: 12,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+          ],
           navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/wasm\//],
         },
         devOptions: {
           enabled: false,
@@ -60,7 +78,7 @@ export default defineConfig(() => {
       }),
     ],
     optimizeDeps: {
-      exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
+      exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', '@jsquash/avif', '@jsquash/oxipng', 'libheif-js'],
     },
     resolve: {
       alias: {

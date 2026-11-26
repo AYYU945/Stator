@@ -5,11 +5,13 @@ import { calculateReductionBadge } from './converter.ts';
 import { PresetSettings, StreamMetadataSummary } from '../types/queue.ts';
 import {
   buildFFmpegTranscodeArgs,
+  buildNormalizedConcatArgs,
   computeTelemetryStats,
   parseFFmpegStreamMetadata,
 } from './ffmpegArgs.ts';
 import { buildOutputFilename, verifyOutputBlob } from './formatCapabilities.ts';
 import { serializeCuesToSrt } from './subtitles.ts';
+import { hasActiveWatermark, renderWatermarkOverlayPng } from './watermarkRenderer.ts';
 
 export type WasmStatus = 'loading' | 'active' | 'ready' | 'idle' | 'error';
 
@@ -19,8 +21,20 @@ export interface TranscodeTelemetry {
   workers?: number;
 }
 
+export type EngineLogSource = 'ffmpeg' | 'webcodecs' | 'codec' | 'system';
+export type EngineLogLevel = 'info' | 'warn' | 'error';
+
+export interface EngineLogEntry {
+  id: number;
+  ts: number;
+  source: EngineLogSource;
+  level: EngineLogLevel;
+  message: string;
+}
+
 type WasmStatusListener = (status: WasmStatus) => void;
 type WasmLoadProgressListener = (message: string | null) => void;
+type EngineLogListener = (entries: EngineLogEntry[]) => void;
 
 class FFmpegManager {
   private ffmpeg: FFmpeg | null = null;
@@ -29,11 +43,14 @@ class FFmpegManager {
   private loadProgressText: string | null = null;
   private listeners: Set<WasmStatusListener> = new Set();
   private loadProgressListeners: Set<WasmLoadProgressListener> = new Set();
+  private logListeners: Set<EngineLogListener> = new Set();
   private loadPromise: Promise<FFmpeg> | null = null;
   private cachedWasmBlobUrls: { mt?: string; st?: string } = {};
   private mutexChain: Promise<void> = Promise.resolve();
   private activeAbortReject: ((reason?: any) => void) | null = null;
   private logRingBuffer: string[] = [];
+  private consoleLogs: EngineLogEntry[] = [];
+  private logSeq = 1;
 
   public subscribe(listener: WasmStatusListener): () => void {
     this.listeners.add(listener);
@@ -45,6 +62,12 @@ class FFmpegManager {
     this.loadProgressListeners.add(listener);
     listener(this.loadProgressText);
     return () => this.loadProgressListeners.delete(listener);
+  }
+
+  public subscribeLogs(listener: EngineLogListener): () => void {
+    this.logListeners.add(listener);
+    listener([...this.consoleLogs]);
+    return () => this.logListeners.delete(listener);
   }
 
   private setStatus(status: WasmStatus) {
@@ -81,12 +104,51 @@ class FFmpegManager {
     return [...this.logRingBuffer];
   }
 
+  public getLogEntries(): EngineLogEntry[] {
+    return [...this.consoleLogs];
+  }
+
+  public clearLogs(): void {
+    this.consoleLogs = [];
+    this.logRingBuffer = [];
+    this.logListeners.forEach((l) => l([]));
+  }
+
+  public pushEngineLog(
+    source: EngineLogSource,
+    level: EngineLogLevel,
+    message: string
+  ): void {
+    if (!message) return;
+    const entry: EngineLogEntry = {
+      id: this.logSeq++,
+      ts: Date.now(),
+      source,
+      level,
+      message,
+    };
+    this.consoleLogs.push(entry);
+    if (this.consoleLogs.length > 400) {
+      this.consoleLogs.shift();
+    }
+    const snapshot = [...this.consoleLogs];
+    this.logListeners.forEach((l) => l(snapshot));
+  }
+
   private pushLog(message: string) {
     if (!message) return;
     this.logRingBuffer.push(message);
     if (this.logRingBuffer.length > 160) {
       this.logRingBuffer.shift();
     }
+    const lower = message.toLowerCase();
+    const level: EngineLogLevel =
+      lower.includes('error') || lower.includes('failed') || lower.includes('invalid')
+        ? 'error'
+        : lower.includes('warn') || lower.includes('deprecated')
+        ? 'warn'
+        : 'info';
+    this.pushEngineLog('ffmpeg', level, message);
   }
 
   private runExclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -360,8 +422,10 @@ class FFmpegManager {
       const inputName = `input_${nonce}.${inputExt}`;
       const outputName = `output_${nonce}.${ext}`;
       const subName = `sub_${nonce}.srt`;
+      const wmName = `wm_${nonce}.png`;
       const threads = this.getAllocatedThreads();
       let wroteSubFile = false;
+      let wroteWmFile = false;
 
       this.logRingBuffer = [];
 
@@ -417,7 +481,52 @@ class FFmpegManager {
           (cleanTarget === 'MP4' || cleanTarget === 'MKV' || cleanTarget === 'MOV') &&
           Boolean(preset?.subtitleCues && preset.subtitleCues.length > 0);
 
-        let finalTranscodeArgs = transcodeArgs;
+        const wantsWatermarkOverlay =
+          !isAudioOnly &&
+          cleanTarget !== 'GIF' &&
+          hasActiveWatermark(preset?.watermark);
+
+        let finalTranscodeArgs = [...transcodeArgs];
+
+        // Composite video watermark via transparent PNG overlay + scale2ref (zero fontconfig dependency)
+        if (wantsWatermarkOverlay && preset?.watermark) {
+          const wmBytes = await renderWatermarkOverlayPng(1280, 720, preset.watermark);
+          if (wmBytes && wmBytes.byteLength > 0) {
+            await ffmpeg.writeFile(wmName, wmBytes);
+            wroteWmFile = true;
+            this.pushEngineLog('ffmpeg', 'info', `Compositing ${preset.watermark.mode || 'text'} watermark overlay onto video stream`);
+
+            const vfIdx = finalTranscodeArgs.indexOf('-vf');
+            let existingVf = '';
+            if (vfIdx !== -1 && vfIdx + 1 < finalTranscodeArgs.length) {
+              existingVf = finalTranscodeArgs[vfIdx + 1];
+              finalTranscodeArgs.splice(vfIdx, 2);
+            }
+
+            const firstInputIdx = finalTranscodeArgs.indexOf(inputName);
+            if (firstInputIdx !== -1) {
+              const filterGraph = existingVf
+                ? `[0:v]${existingVf}[vbase];[1:v][vbase]scale2ref[wm_s][vref];[vref][wm_s]overlay=0:0:format=auto[vout]`
+                : `[1:v][0:v]scale2ref[wm_s][vref];[vref][wm_s]overlay=0:0:format=auto[vout]`;
+
+              const head = finalTranscodeArgs.slice(0, firstInputIdx + 1);
+              const tail = finalTranscodeArgs.slice(firstInputIdx + 1);
+              finalTranscodeArgs = [
+                ...head,
+                '-i',
+                wmName,
+                '-filter_complex',
+                filterGraph,
+                '-map',
+                '[vout]',
+                '-map',
+                '0:a?',
+                ...tail,
+              ];
+            }
+          }
+        }
+
         if (hasSubtitles && preset?.subtitleCues) {
           const srtText = serializeCuesToSrt(preset.subtitleCues);
           await ffmpeg.writeFile(subName, new TextEncoder().encode(srtText));
@@ -425,31 +534,46 @@ class FFmpegManager {
           const subCodec = cleanTarget === 'MKV' ? 'srt' : 'mov_text';
           const outIdx = finalTranscodeArgs.lastIndexOf(outputName);
           const beforeOut = finalTranscodeArgs.slice(0, outIdx);
-          const firstInputIdx = beforeOut.indexOf(inputName);
-          if (firstInputIdx !== -1) {
-            const head = beforeOut.slice(0, firstInputIdx + 1);
-            const tail = beforeOut.slice(firstInputIdx + 1);
-            finalTranscodeArgs = [
-              ...head,
-              '-i',
-              subName,
-              '-map',
-              '0:v:0',
-              '-map',
-              '0:a?',
-              '-map',
-              '1:0',
-              ...tail,
-              '-c:s',
-              subCodec,
-              outputName,
-            ];
+          const insertAfter = wroteWmFile ? wmName : inputName;
+          const anchorIdx = beforeOut.indexOf(insertAfter);
+          if (anchorIdx !== -1) {
+            const subInputIdx = wroteWmFile ? '2:0' : '1:0';
+            const head = beforeOut.slice(0, anchorIdx + 1);
+            const tail = beforeOut.slice(anchorIdx + 1);
+            const alreadyMapped = tail.includes('-map');
+            finalTranscodeArgs = alreadyMapped
+              ? [
+                  ...head,
+                  '-i',
+                  subName,
+                  ...tail,
+                  '-map',
+                  subInputIdx,
+                  '-c:s',
+                  subCodec,
+                  outputName,
+                ]
+              : [
+                  ...head,
+                  '-i',
+                  subName,
+                  '-map',
+                  '0:v:0',
+                  '-map',
+                  '0:a?',
+                  '-map',
+                  subInputIdx,
+                  ...tail,
+                  '-c:s',
+                  subCodec,
+                  outputName,
+                ];
           }
         }
 
         let data: Uint8Array | null = null;
 
-        if (remuxArgs && !wroteSubFile) {
+        if (remuxArgs && !wroteSubFile && !wroteWmFile) {
           onProgress(35, { speed: 'Stream copy...', eta: 'Calculating...', workers: threads });
           const remuxCode = await execOrAbort(remuxArgs);
           if (remuxCode === 0) {
@@ -529,6 +653,11 @@ class FFmpegManager {
               await ffmpeg.deleteFile(subName);
             } catch {}
           }
+          if (wroteWmFile) {
+            try {
+              await ffmpeg.deleteFile(wmName);
+            } catch {}
+          }
         }
       }
     });
@@ -603,10 +732,41 @@ class FFmpegManager {
                 outputName,
               ];
 
-        const exitCode = await ffmpeg.exec(args);
+        const clipInputNames = written.filter((w) => w !== listName);
+        let exitCode = await ffmpeg.exec(args);
+
+        // Automatic normalized filter_complex fallback when clips have mismatched resolutions, codecs, or sample rates
+        if (exitCode !== 0) {
+          this.pushEngineLog(
+            'ffmpeg',
+            'warn',
+            `Fast concat demuxer returned ${exitCode}; retrying with normalized filter_complex concat across ${clipInputNames.length} clips.`
+          );
+          onProgress?.(60);
+          try {
+            await ffmpeg.deleteFile(outputName);
+          } catch {}
+
+          const normArgs = buildNormalizedConcatArgs(clipInputNames, mode, ext, outputName, true);
+          exitCode = await ffmpeg.exec(normArgs);
+
+          if (exitCode !== 0 && mode === 'video') {
+            this.pushEngineLog(
+              'ffmpeg',
+              'warn',
+              `Normalized video+audio concat returned ${exitCode}; retrying video-only concat (some clips may have no audio track).`
+            );
+            try {
+              await ffmpeg.deleteFile(outputName);
+            } catch {}
+            const videoOnlyArgs = buildNormalizedConcatArgs(clipInputNames, 'video', ext, outputName, false);
+            exitCode = await ffmpeg.exec(videoOnlyArgs);
+          }
+        }
+
         if (exitCode !== 0) {
           throw new Error(
-            'Merge failed: clips must share compatible codecs/resolutions for concat, or transcode each clip to MP4/WAV first.'
+            'Merge failed even after stream normalization. Verify all selected clips are valid media files.'
           );
         }
 
@@ -706,7 +866,7 @@ class FFmpegManager {
    */
   public async exportMultiResolutionZip(
     file: File,
-    resolutions: Array<'1080p' | '720p' | '480p'>,
+    resolutions: Array<'4K' | '1080p' | '720p' | '480p'>,
     basePreset: PresetSettings,
     onProgress?: (label: string, pct: number) => void
   ): Promise<{ blob: Blob; url: string; filename: string; sizeBytes: number }> {

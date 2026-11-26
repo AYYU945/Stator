@@ -1,4 +1,6 @@
 import { PresetSettings, StreamMetadataSummary } from '../types/queue.ts';
+import { hasActiveWatermark } from './watermarkRenderer.ts';
+import { computeAdaptiveVideoBudget } from './compressionEngine.ts';
 
 export interface BuildFFmpegArgsInput {
   inputName: string;
@@ -68,18 +70,36 @@ function getScaleFilter(resolution?: PresetSettings['videoResolution']): string 
   }
 }
 
-function getVideoEqFilter(preset?: PresetSettings): string {
+export function getVideoToneFilters(preset?: PresetSettings): string[] {
   const adj = preset?.adjustments;
-  if (!adj) return '';
-  const hasBrightness = adj.exposure !== 0;
-  const hasContrast = adj.contrast !== 0;
-  const hasSat = adj.saturation !== 0;
-  if (!hasBrightness && !hasContrast && !hasSat) return '';
+  if (!adj) return [];
+  const filters: string[] = [];
 
-  const brightness = Math.max(-0.5, Math.min(0.5, adj.exposure / 200)).toFixed(2);
-  const contrast = Math.max(0.2, Math.min(2.0, 1 + adj.contrast / 100)).toFixed(2);
-  const saturation = Math.max(0, Math.min(2.5, 1 + adj.saturation / 100)).toFixed(2);
-  return `eq=brightness=${brightness}:contrast=${contrast}:saturation=${saturation}`;
+  if (adj.exposure !== 0 || adj.contrast !== 0 || adj.saturation !== 0) {
+    const brightness = Math.max(-0.5, Math.min(0.5, adj.exposure / 200)).toFixed(2);
+    const contrast = Math.max(0.2, Math.min(2.0, 1 + adj.contrast / 100)).toFixed(2);
+    const saturation = Math.max(0, Math.min(2.5, 1 + adj.saturation / 100)).toFixed(2);
+    filters.push(`eq=brightness=${brightness}:contrast=${contrast}:saturation=${saturation}`);
+  }
+
+  if (Math.abs(adj.temperature) >= 1) {
+    const shift = Math.max(-0.35, Math.min(0.35, (adj.temperature / 100) * 0.25));
+    const rs = shift.toFixed(3);
+    const bs = (-shift).toFixed(3);
+    filters.push(`colorbalance=rs=${rs}:rm=${rs}:bs=${bs}:bm=${bs}`);
+  }
+
+  if (adj.sharpen >= 1) {
+    const amount = Math.min(1.5, (adj.sharpen / 100) * 1.25).toFixed(2);
+    filters.push(`unsharp=5:5:${amount}:5:5:0`);
+  }
+
+  if (adj.blur >= 0.5) {
+    const radius = Math.max(1, Math.min(8, Math.round(adj.blur)));
+    filters.push(`boxblur=${radius}:1`);
+  }
+
+  return filters;
 }
 
 function buildAtempoChain(speed: number): string[] {
@@ -94,11 +114,16 @@ function buildAtempoChain(speed: number): string[] {
 function buildAudioFilterChain(preset?: PresetSettings, durationSeconds?: number): string[] {
   const filters: string[] = [];
 
-  if (preset?.removeSilence) {
-    filters.push('silenceremove=start_periods=1:start_silence=0.2:start_threshold=-42dB:stop_periods=-1:stop_duration=0.45:stop_threshold=-42dB');
-  }
   if (preset?.noiseReduce) {
     filters.push('highpass=f=85,lowpass=f=14000');
+  }
+  if (preset?.normalizeAudio) {
+    filters.push('loudnorm=I=-16:TP=-1.5:LRA=11');
+  }
+  if (preset?.removeSilence) {
+    filters.push(
+      'silenceremove=start_periods=1:start_silence=0.15:start_threshold=-50dB:stop_periods=-1:stop_duration=0.45:stop_threshold=-50dB'
+    );
   }
   if (preset?.eqPreset === 'voice') {
     filters.push('equalizer=f=2800:t=q:w=1.2:g=3.5');
@@ -132,9 +157,6 @@ function buildAudioFilterChain(preset?: PresetSettings, durationSeconds?: number
   }
   if (typeof preset?.playbackSpeed === 'number' && Math.abs(preset.playbackSpeed - 1) >= 0.01) {
     filters.push(...buildAtempoChain(preset.playbackSpeed));
-  }
-  if (preset?.normalizeAudio) {
-    filters.push('loudnorm=I=-16:TP=-1.5:LRA=11');
   }
 
   return filters;
@@ -177,22 +199,11 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
 
   const rotFilters = getRotationFilters(preset?.rotation, preset?.flipH);
   const aspectCropFilter = getAspectCropFilter(preset?.aspectCrop, preset?.cropRect);
-  const videoScaleFilter = getScaleFilter(preset?.videoResolution);
-  const eqFilter = getVideoEqFilter(preset);
+  const toneFilters = getVideoToneFilters(preset);
   const speedFilter =
     typeof preset?.playbackSpeed === 'number' && Math.abs(preset.playbackSpeed - 1) >= 0.01
       ? `setpts=PTS/${Math.max(0.25, Math.min(2, preset.playbackSpeed)).toFixed(2)}`
       : '';
-
-  const combinedVideoFilter = [
-    ...rotFilters,
-    aspectCropFilter,
-    videoScaleFilter,
-    eqFilter,
-    speedFilter,
-  ]
-    .filter(Boolean)
-    .join(',');
 
   const audioBitrate = preset?.audioBitrate || '192k';
   const channelArgs: string[] = [];
@@ -215,6 +226,9 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
   const isAudioTarget = ['MP3', 'AAC', 'FLAC', 'OGG', 'WAV'].includes(cleanTarget);
 
   let targetBitrateKbps: number | undefined;
+  let adaptiveAudioBitrate: string | undefined;
+  let adaptiveResolution: PresetSettings['videoResolution'] | undefined;
+
   if (
     !isAudioTarget &&
     cleanTarget !== 'GIF' &&
@@ -223,22 +237,45 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
     typeof durationSeconds === 'number' &&
     durationSeconds > 0
   ) {
-    const trimmedDur =
-      typeof preset.trimEnd === 'number' && preset.trimEnd > (preset.trimStart || 0)
-        ? preset.trimEnd - (preset.trimStart || 0)
-        : Math.max(1, durationSeconds - (preset.trimStart || 0));
-    const speedFactor = preset.playbackSpeed && preset.playbackSpeed > 0 ? preset.playbackSpeed : 1;
-    const effectiveDur = Math.max(0.5, trimmedDur / speedFactor);
-    const audioKbps =
-      preset.videoAudioBitrate === 'mute' ? 0 : parseKbps(preset.videoAudioBitrate || audioBitrate);
-    const totalKbps = (preset.targetMaxSizeMb * 8192) / effectiveDur;
-    targetBitrateKbps = Math.max(150, Math.round(totalKbps - audioKbps));
+    const budget = computeAdaptiveVideoBudget(preset.targetMaxSizeMb, durationSeconds, {
+      trimStart: preset.trimStart,
+      trimEnd: preset.trimEnd,
+      playbackSpeed: preset.playbackSpeed,
+      audioMuted: preset.videoAudioBitrate === 'mute',
+      requestedAudioBitrate:
+        preset.videoAudioBitrate && preset.videoAudioBitrate !== 'original'
+          ? preset.videoAudioBitrate
+          : audioBitrate,
+      requestedResolution: preset.videoResolution,
+    });
+    targetBitrateKbps = budget.videoBitrateKbps;
+    if (budget.audioBitrateLabel !== 'mute') {
+      adaptiveAudioBitrate = budget.audioBitrateLabel;
+    }
+    if (budget.downscaleResolution && (!preset.videoResolution || preset.videoResolution === 'original')) {
+      adaptiveResolution = budget.downscaleResolution;
+    }
   }
+
+  const effectiveVideoResolution = adaptiveResolution || preset?.videoResolution;
+  const videoScaleFilter = getScaleFilter(effectiveVideoResolution);
+
+  const combinedVideoFilter = [
+    ...rotFilters,
+    aspectCropFilter,
+    videoScaleFilter,
+    ...toneFilters,
+    speedFilter,
+  ]
+    .filter(Boolean)
+    .join(',');
 
   const hasVideoTransform = Boolean(
     trimArgs.length > 0 ||
       combinedVideoFilter ||
       targetBitrateKbps !== undefined ||
+      hasActiveWatermark(preset?.watermark) ||
+      preset?.burnSubtitles ||
       (preset?.fpsLimiter && preset.fpsLimiter !== 'original') ||
       preset?.videoBitrate === 'balanced' ||
       preset?.videoBitrate === 'compact'
@@ -285,7 +322,7 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
       `fps=${fps}`,
       ...rotFilters,
       aspectCropFilter || null,
-      eqFilter || null,
+      ...toneFilters,
       `scale=-2:${scaleH}:flags=lanczos`,
     ]
       .filter(Boolean)
@@ -497,6 +534,12 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
     }
     args.push('-pix_fmt', 'yuv420p');
 
+    const resolvedVideoAudioBitrate =
+      adaptiveAudioBitrate ||
+      (preset?.videoAudioBitrate && preset.videoAudioBitrate !== 'original'
+        ? preset.videoAudioBitrate
+        : audioBitrate);
+
     if (preset?.videoAudioBitrate === 'mute') {
       args.push('-an');
     } else if (audioFilterArgs.length > 0 || sampleRateArgs.length > 0) {
@@ -505,13 +548,14 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
         '-c:a',
         'aac',
         '-b:a',
-        preset?.videoAudioBitrate && preset.videoAudioBitrate !== 'original'
-          ? preset.videoAudioBitrate
-          : audioBitrate,
+        resolvedVideoAudioBitrate,
         ...sampleRateArgs
       );
-    } else if (preset?.videoAudioBitrate && preset.videoAudioBitrate !== 'original') {
-      args.push('-c:a', 'aac', '-b:a', preset.videoAudioBitrate);
+    } else if (
+      adaptiveAudioBitrate ||
+      (preset?.videoAudioBitrate && preset.videoAudioBitrate !== 'original')
+    ) {
+      args.push('-c:a', 'aac', '-b:a', resolvedVideoAudioBitrate);
     } else if (
       cleanTarget === 'MP4' &&
       (normInputExt === 'mp4' || normInputExt === 'm4v' || normInputExt === 'mov' || normInputExt === 'mkv')
@@ -530,6 +574,97 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
     isAudioOnly: false,
     targetBitrateKbps,
   };
+}
+
+/**
+ * Builds a filter_complex normalization concat command for merging heterogeneous clips
+ * with differing resolutions, codecs, frame rates, or audio sample rates.
+ */
+export function buildNormalizedConcatArgs(
+  inputNames: string[],
+  mode: 'video' | 'audio',
+  targetExt: string,
+  outputName: string,
+  includeVideoAudio: boolean = true
+): string[] {
+  const inputs: string[] = [];
+  inputNames.forEach((name) => {
+    inputs.push('-i', name);
+  });
+
+  if (mode === 'audio') {
+    const segs = inputNames
+      .map((_, i) => `[${i}:a]aresample=48000,aformat=channel_layouts=stereo[a${i}]`)
+      .join(';');
+    const refs = inputNames.map((_, i) => `[a${i}]`).join('');
+    const filter = `${segs};${refs}concat=n=${inputNames.length}:v=0:a=1[aout]`;
+    const audioCodec =
+      targetExt === 'wav' ? 'pcm_s16le' : targetExt === 'flac' ? 'flac' : 'libmp3lame';
+    return [
+      ...inputs,
+      '-filter_complex',
+      filter,
+      '-map',
+      '[aout]',
+      '-c:a',
+      audioCodec,
+      outputName,
+    ];
+  }
+
+  if (includeVideoAudio) {
+    const segs = inputNames
+      .map(
+        (_, i) =>
+          `[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v${i}];[${i}:a]aresample=48000,aformat=channel_layouts=stereo[a${i}]`
+      )
+      .join(';');
+    const refs = inputNames.map((_, i) => `[v${i}][a${i}]`).join('');
+    const filter = `${segs};${refs}concat=n=${inputNames.length}:v=1:a=1[vout][aout]`;
+    return [
+      ...inputs,
+      '-filter_complex',
+      filter,
+      '-map',
+      '[vout]',
+      '-map',
+      '[aout]',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'fast',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      outputName,
+    ];
+  }
+
+  const segs = inputNames
+    .map(
+      (_, i) =>
+        `[${i}:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v${i}]`
+    )
+    .join(';');
+  const refs = inputNames.map((_, i) => `[v${i}]`).join('');
+  const filter = `${segs};${refs}concat=n=${inputNames.length}:v=1:a=0[vout]`;
+  return [
+    ...inputs,
+    '-filter_complex',
+    filter,
+    '-map',
+    '[vout]',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'fast',
+    '-pix_fmt',
+    'yuv420p',
+    outputName,
+  ];
 }
 
 export function computeTelemetryStats(

@@ -43,6 +43,19 @@ import { generateSampleMediaFiles } from '../utils/sampleGenerator.ts';
 import { applyFilenameTemplate } from '../lib/settingsStore.ts';
 import { applyCompressionGoalToPreset } from '../utils/compressionEngine.ts';
 import { useHistoryStack } from './useHistoryStack.ts';
+import {
+  canUseWebCodecsForJob,
+  transcodeWithWebCodecs,
+  WebCodecsFallbackError,
+} from '../utils/webCodecsEngine.ts';
+import {
+  buildArchiveEntryPath,
+  DroppedMediaFile,
+  sanitizeArchiveRelativePath,
+} from '../utils/folderDrop.ts';
+import { decodeHeicToBitmap, isHeicFile } from '../utils/wasmImageCodecs.ts';
+
+export type IncomingMediaInput = File | DroppedMediaFile;
 
 export interface ConversionQueueOptions {
   filenameTemplate?: string;
@@ -50,6 +63,7 @@ export interface ConversionQueueOptions {
   defaultCompressionGoal?: 'smaller' | 'balanced' | 'highest';
   defaultNormalizeAudio?: boolean;
   defaultStripMetadata?: boolean;
+  preferredVideoEngine?: 'auto' | 'webcodecs' | 'ffmpeg';
 }
 
 interface PresetEditAction {
@@ -63,6 +77,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
   const defaultCompressionGoal = options?.defaultCompressionGoal || 'balanced';
   const defaultNormalizeAudio = options?.defaultNormalizeAudio ?? false;
   const defaultStripMetadata = options?.defaultStripMetadata;
+  const preferredVideoEngine = options?.preferredVideoEngine || 'auto';
 
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [wasmStatus, setWasmStatus] = useState<WasmStatus>('idle');
@@ -75,7 +90,6 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     globalPresetToSettings(getStoredGlobalPreset())
   );
   const [itemPresets, setItemPresets] = useState<Record<string, PresetSettings>>({});
-  const [inspectorFileId, setInspectorFileId] = useState<string | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [canUndoClear, setCanUndoClear] = useState(false);
@@ -86,6 +100,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
   const isPausedRef = useRef<boolean>(false);
   const queueRef = useRef<QueueItem[]>([]);
   queueRef.current = queue;
+  const gestureBaselineRef = useRef<{ itemId: string; preset: PresetSettings } | null>(null);
 
   const editStack = useHistoryStack<PresetEditAction>(40);
 
@@ -276,15 +291,26 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
   }, [showToast]);
 
   const handleFilesSelected = useCallback(
-    (incomingFiles: File[], openSingleInspector = true): QueueItem[] => {
-      if (!incomingFiles || incomingFiles.length === 0) return [];
+    (incomingInputs: IncomingMediaInput[], openSingleInspector = true): QueueItem[] => {
+      if (!incomingInputs || incomingInputs.length === 0) return [];
 
       const currentGlobalPreset = getStoredGlobalPreset();
       const globalSettings = globalPresetToSettings(currentGlobalPreset);
       const acceptedItems: QueueItem[] = [];
       const rejectedReasons: string[] = [];
 
-      for (const file of incomingFiles) {
+      for (const rawInput of incomingInputs) {
+        const file = rawInput instanceof File ? rawInput : rawInput.file;
+        const rawRelPath =
+          rawInput instanceof File
+            ? ((rawInput as any).webkitRelativePath as string | undefined)
+            : rawInput.relativePath;
+        const sanitizedRelPath = rawRelPath
+          ? sanitizeArchiveRelativePath(rawRelPath, file.name)
+          : undefined;
+        const relativePath =
+          sanitizedRelPath && sanitizedRelPath.includes('/') ? sanitizedRelPath : undefined;
+
         const validation = validateIncomingFile(file);
         if (!validation.valid) {
           rejectedReasons.push(validation.reason || `Unsupported file: ${file.name}`);
@@ -316,10 +342,13 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
           typeCategory
         );
 
+        const isHeic = isHeicFile(file, file.name);
+
         acceptedItems.push({
           id,
           file,
           name: file.name,
+          relativePath,
           sizeFormatted,
           sizeBytes: file.size,
           typeCategory,
@@ -336,7 +365,8 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
           progress: 0,
           outputName: computeFormattedOutputName(file.name, defaultTarget),
           warningMessage: validation.warning,
-          previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+          previewUrl:
+            !isHeic && file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
           needsReconnect: false,
         });
       }
@@ -359,7 +389,32 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
 
       acceptedItems.forEach((item) => {
         if (!item.file) return;
-        extractFileMetadata(item.file).then((meta) => {
+        const sourceFile = item.file;
+        if (isHeicFile(sourceFile, sourceFile.name)) {
+          void decodeHeicToBitmap(sourceFile)
+            .then(async (bmp) => {
+              try {
+                const canvas = document.createElement('canvas');
+                canvas.width = bmp.width;
+                canvas.height = bmp.height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return;
+                ctx.drawImage(bmp, 0, 0);
+                const pngBlob = await new Promise<Blob | null>((res) =>
+                  canvas.toBlob(res, 'image/png')
+                );
+                if (!pngBlob) return;
+                const previewUrl = URL.createObjectURL(pngBlob);
+                setQueue((prev) =>
+                  prev.map((i) => (i.id === item.id ? { ...i, previewUrl } : i))
+                );
+              } finally {
+                bmp.close();
+              }
+            })
+            .catch(() => {});
+        }
+        extractFileMetadata(sourceFile).then((meta) => {
           setQueue((prev) =>
             prev.map((i) =>
               i.id === item.id
@@ -376,9 +431,6 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
         });
       });
 
-      if (openSingleInspector && acceptedItems.length === 1) {
-        setInspectorFileId(acceptedItems[0].id);
-      }
       return acceptedItems;
     },
     [
@@ -536,37 +588,73 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     [showToast, computeFormattedOutputName]
   );
 
+  const writeItemPresetState = useCallback((id: string, settings: PresetSettings) => {
+    setItemPresets((prev) => ({ ...prev, [id]: settings }));
+    setQueue((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              presetSettings: settings,
+              preset: getPresetLabel(settings, item.typeCategory),
+              quality: settings.imageQuality,
+              resolution: resizeKeyToResolution(
+                item.typeCategory === 'video' ? settings.videoResolution : settings.imageResize
+              ),
+              stripExif: settings.stripMetadata,
+            }
+          : item
+      )
+    );
+  }, []);
+
   const applyPresetMutation = useCallback(
     (id: string, settings: PresetSettings, pushToUndo: boolean, label: string = 'Edit preset') => {
       const existingItem = queueRef.current.find((i) => i.id === id);
       if (pushToUndo && existingItem) {
-        const beforePreset = itemPresets[id] || existingItem.presetSettings || globalPreset;
-        editStack.pushSnapshot(
-          label,
-          { itemId: id, preset: beforePreset },
-          { itemId: id, preset: settings }
-        );
+        const beforePreset =
+          gestureBaselineRef.current?.itemId === id
+            ? gestureBaselineRef.current.preset
+            : itemPresets[id] || existingItem.presetSettings || globalPreset;
+        gestureBaselineRef.current = null;
+        if (JSON.stringify(beforePreset) !== JSON.stringify(settings)) {
+          editStack.pushSnapshot(
+            label,
+            { itemId: id, preset: beforePreset },
+            { itemId: id, preset: settings }
+          );
+        }
       }
 
-      setItemPresets((prev) => ({ ...prev, [id]: settings }));
-      setQueue((prev) =>
-        prev.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                presetSettings: settings,
-                preset: getPresetLabel(settings, item.typeCategory),
-                quality: settings.imageQuality,
-                resolution: resizeKeyToResolution(
-                  item.typeCategory === 'video' ? settings.videoResolution : settings.imageResize
-                ),
-                stripExif: settings.stripMetadata,
-              }
-            : item
-        )
-      );
+      writeItemPresetState(id, settings);
     },
-    [editStack, globalPreset, itemPresets]
+    [editStack, globalPreset, itemPresets, writeItemPresetState]
+  );
+
+  /**
+   * Live preview mutation for continuous slider / crop pointer drags.
+   * Captures the pre-gesture baseline once without polluting the undo stack.
+   */
+  const handlePreviewPresetSettings = useCallback(
+    (id: string, settings: PresetSettings) => {
+      if (!gestureBaselineRef.current || gestureBaselineRef.current.itemId !== id) {
+        const existingItem = queueRef.current.find((i) => i.id === id);
+        const baseline = itemPresets[id] || existingItem?.presetSettings || globalPreset;
+        gestureBaselineRef.current = { itemId: id, preset: baseline };
+      }
+      writeItemPresetState(id, settings);
+    },
+    [globalPreset, itemPresets, writeItemPresetState]
+  );
+
+  /**
+   * Commits an in-progress slider or crop drag as a single atomic undo entry.
+   */
+  const handleCommitPresetGesture = useCallback(
+    (id: string, settings: PresetSettings, label: string = 'Studio adjustment') => {
+      applyPresetMutation(id, settings, true, label);
+    },
+    [applyPresetMutation]
   );
 
   const handleUpdatePresetSettings = useCallback(
@@ -576,7 +664,55 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     [applyPresetMutation]
   );
 
+  const handleApplyPresetToCategory = useCallback(
+    (sourceItemId: string) => {
+      const source = queueRef.current.find((i) => i.id === sourceItemId);
+      if (!source) return;
+      const sourcePreset = itemPresets[source.id] || source.presetSettings || globalPreset;
+      let count = 0;
+
+      setQueue((prev) =>
+        prev.map((item) => {
+          if (item.id === source.id || item.typeCategory !== source.typeCategory || item.status !== 'ready') {
+            return item;
+          }
+          count += 1;
+          const copied: PresetSettings = {
+            ...sourcePreset,
+            // Preserve each item's own trim markers when syncing across clips
+            trimStart: item.presetSettings?.trimStart ?? 0,
+            trimEnd: item.presetSettings?.trimEnd,
+          };
+          return {
+            ...item,
+            targetFormat: source.targetFormat,
+            outputName: computeFormattedOutputName(item.name, source.targetFormat, source.resolution),
+            presetSettings: copied,
+            preset: getPresetLabel(copied, item.typeCategory),
+            quality: copied.imageQuality,
+            resolution: resizeKeyToResolution(
+              item.typeCategory === 'video' ? copied.videoResolution : copied.imageResize
+            ),
+            stripExif: copied.stripMetadata,
+          };
+        })
+      );
+
+      if (count > 0) {
+        showToast(
+          `Applied ${source.name}'s format & settings to ${count} other ${source.typeCategory} file${
+            count === 1 ? '' : 's'
+          }`
+        );
+      } else {
+        showToast(`No other ready ${source.typeCategory} files in queue to update.`);
+      }
+    },
+    [computeFormattedOutputName, globalPreset, itemPresets, showToast]
+  );
+
   const handleUndoEdit = useCallback(() => {
+    gestureBaselineRef.current = null;
     const entry = editStack.undo();
     if (!entry) return;
     applyPresetMutation(entry.before.itemId, entry.before.preset, false);
@@ -584,6 +720,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
   }, [editStack, applyPresetMutation, showToast]);
 
   const handleRedoEdit = useCallback(() => {
+    gestureBaselineRef.current = null;
     const entry = editStack.redo();
     if (!entry) return;
     applyPresetMutation(entry.after.itemId, entry.after.preset, false);
@@ -758,6 +895,14 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
           );
           const { badge } = calculateReductionBadge(item.file.size, result.sizeBytes);
           const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
+          const engineUsed = result.engineUsed || 'canvas';
+          if (engineUsed === 'wasm-codec') {
+            ffmpegManager.pushEngineLog(
+              'codec',
+              'info',
+              `Encoded ${outName} (${formatFileSize(result.sizeBytes)}) via self-hosted WASM image codec in ${elapsedSec}s`
+            );
+          }
 
           return {
             status: 'completed',
@@ -771,6 +916,11 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
             outputDimensions: `${result.width} × ${result.height}`,
             conversionTime: `${elapsedSec}s`,
             workers: 1,
+            engineUsed,
+            codecDetail:
+              engineUsed === 'wasm-codec'
+                ? `${item.targetFormat} (WASM Codec)`
+                : `${item.targetFormat} (OffscreenCanvas)`,
             errorMessage: undefined,
           };
         } catch (err: any) {
@@ -786,30 +936,76 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       }
 
       if (item.typeCategory === 'video' || item.typeCategory === 'audio') {
-        try {
-          const transcodeResult = await ffmpegManager.transcodeMedia(
-            item.file,
-            item.targetFormat,
-            (progress, telemetry) => {
-              if (signal.aborted) return;
-              setQueue((prev) =>
-                prev.map((i) =>
-                  i.id === item.id && i.status === 'converting'
-                    ? {
-                        ...i,
-                        progress,
-                        speed: telemetry?.speed || i.speed,
-                        eta: telemetry?.eta || i.eta,
-                        workers: telemetry?.workers || i.workers,
-                      }
-                    : i
-                )
-              );
-            },
-            effectivePreset,
-            signal,
-            item.durationSeconds
+        const reportProgress = (
+          progress: number,
+          telemetry?: { speed?: string; eta?: string; workers?: number }
+        ) => {
+          if (signal.aborted) return;
+          setQueue((prev) =>
+            prev.map((i) =>
+              i.id === item.id && i.status === 'converting'
+                ? {
+                    ...i,
+                    progress,
+                    speed: telemetry?.speed || i.speed,
+                    eta: telemetry?.eta || i.eta,
+                    workers: telemetry?.workers || i.workers,
+                  }
+                : i
+            )
           );
+        };
+
+        try {
+          let transcodeResult: Awaited<ReturnType<typeof ffmpegManager.transcodeMedia>> | null =
+            null;
+          let engineUsed: QueueItem['engineUsed'] =
+            ffmpegManager.getCoreVariant() === 'mt' ? 'ffmpeg-mt' : 'ffmpeg-st';
+
+          if (item.typeCategory === 'video') {
+            const wcCheck = canUseWebCodecsForJob(
+              item.targetFormat,
+              effectivePreset,
+              preferredVideoEngine
+            );
+            if (wcCheck.eligible) {
+              try {
+                const wcResult = await transcodeWithWebCodecs(
+                  item.file,
+                  item.targetFormat,
+                  reportProgress,
+                  effectivePreset,
+                  signal,
+                  item.durationSeconds
+                );
+                transcodeResult = wcResult;
+                engineUsed = 'webcodecs';
+              } catch (wcErr: any) {
+                if (wcErr?.name === 'AbortError' || signal.aborted) {
+                  throw wcErr;
+                }
+                if (!(wcErr instanceof WebCodecsFallbackError)) {
+                  ffmpegManager.pushEngineLog(
+                    'webcodecs',
+                    'warn',
+                    `WebCodecs skipped (${wcErr?.message || 'unknown error'}); falling back to FFmpeg WASM.`
+                  );
+                }
+              }
+            }
+          }
+
+          if (!transcodeResult) {
+            transcodeResult = await ffmpegManager.transcodeMedia(
+              item.file,
+              item.targetFormat,
+              reportProgress,
+              effectivePreset,
+              signal,
+              item.durationSeconds
+            );
+            engineUsed = ffmpegManager.getCoreVariant() === 'mt' ? 'ffmpeg-mt' : 'ffmpeg-st';
+          }
 
           return {
             status: 'completed',
@@ -822,9 +1018,13 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
             reductionBadge: transcodeResult.reductionBadge,
             conversionTime: transcodeResult.duration,
             streamMetadata: transcodeResult.streamMetadata,
-            codecDetail: item.targetFormat.toUpperCase().includes('MP4')
-              ? `H.264 / AAC (${effectivePreset.videoBitrate.toUpperCase()})`
-              : `${item.targetFormat} Engine`,
+            engineUsed,
+            codecDetail:
+              engineUsed === 'webcodecs'
+                ? `${item.targetFormat} (WebCodecs GPU)`
+                : item.targetFormat.toUpperCase().includes('MP4')
+                ? `H.264 / AAC (${effectivePreset.videoBitrate.toUpperCase()})`
+                : `${item.targetFormat} Engine`,
             errorMessage: undefined,
           };
         } catch (err: any) {
@@ -845,7 +1045,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
         errorMessage: `Unsupported media category "${item.typeCategory}".`,
       };
     },
-    [globalPreset, itemPresets, computeFormattedOutputName]
+    [globalPreset, itemPresets, computeFormattedOutputName, preferredVideoEngine]
   );
 
   const runSingleItem = useCallback(
@@ -953,7 +1153,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
   }, [runSingleItem]);
 
   const exportOutputsZip = useCallback(
-    async (itemIds?: string[]) => {
+    async (itemIds?: string[], preserveFolderStructure = true) => {
       const candidates = queueRef.current.filter(
         (i) => i.status === 'completed' && i.outputBlob && (!itemIds || itemIds.includes(i.id))
       );
@@ -962,9 +1162,20 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
         return;
       }
       const zip = new JSZip();
+      const usedPaths = new Set<string>();
       for (const item of candidates) {
-        const name = item.outputName || computeFormattedOutputName(item.name, item.targetFormat);
-        zip.file(name, await item.outputBlob!.arrayBuffer());
+        const leafName = item.outputName || computeFormattedOutputName(item.name, item.targetFormat);
+        let entryPath = buildArchiveEntryPath(leafName, item.relativePath, preserveFolderStructure);
+        if (usedPaths.has(entryPath)) {
+          const dotIdx = entryPath.lastIndexOf('.');
+          const base = dotIdx > 0 ? entryPath.slice(0, dotIdx) : entryPath;
+          const ext = dotIdx > 0 ? entryPath.slice(dotIdx) : '';
+          let counter = 2;
+          while (usedPaths.has(`${base}_${counter}${ext}`)) counter += 1;
+          entryPath = `${base}_${counter}${ext}`;
+        }
+        usedPaths.add(entryPath);
+        zip.file(entryPath, await item.outputBlob!.arrayBuffer());
       }
       const blob = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(blob);
@@ -981,7 +1192,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
   );
 
   const exportOutputsToFolder = useCallback(
-    async (itemIds?: string[]) => {
+    async (itemIds?: string[], preserveFolderStructure = true) => {
       const candidates = queueRef.current.filter(
         (i) => i.status === 'completed' && i.outputBlob && (!itemIds || itemIds.includes(i.id))
       );
@@ -993,15 +1204,22 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       const picker = (window as any).showDirectoryPicker;
       if (typeof picker !== 'function') {
         showToast('Directory Picker unavailable in this browser — packaging ZIP instead.');
-        await exportOutputsZip(itemIds);
+        await exportOutputsZip(itemIds, preserveFolderStructure);
         return;
       }
 
       try {
-        const dirHandle = await picker({ mode: 'readwrite' });
+        const rootHandle = await picker({ mode: 'readwrite' });
         for (const item of candidates) {
-          const fileName = item.outputName || computeFormattedOutputName(item.name, item.targetFormat);
-          const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
+          const leafName = item.outputName || computeFormattedOutputName(item.name, item.targetFormat);
+          const entryPath = buildArchiveEntryPath(leafName, item.relativePath, preserveFolderStructure);
+          const segments = entryPath.split('/').filter(Boolean);
+          let targetDir = rootHandle;
+          for (let s = 0; s < segments.length - 1; s++) {
+            targetDir = await targetDir.getDirectoryHandle(segments[s], { create: true });
+          }
+          const finalFileName = segments[segments.length - 1] || leafName;
+          const fileHandle = await targetDir.getFileHandle(finalFileName, { create: true });
           const writable = await fileHandle.createWritable();
           await writable.write(item.outputBlob!);
           await writable.close();
@@ -1010,7 +1228,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
         showToast('Folder write declined — falling back to ZIP download.');
-        await exportOutputsZip(itemIds);
+        await exportOutputsZip(itemIds, preserveFolderStructure);
       }
     },
     [computeFormattedOutputName, exportOutputsZip, showToast]
@@ -1026,8 +1244,6 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     isPaused,
     globalPreset,
     itemPresets,
-    inspectorFileId,
-    setInspectorFileId,
     toastMessage,
     canUndoClear,
     showToast,
@@ -1052,6 +1268,9 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     handleUpdateTargetFormat,
     handleBatchUpdateFormat,
     handleUpdatePresetSettings,
+    handlePreviewPresetSettings,
+    handleCommitPresetGesture,
+    handleApplyPresetToCategory,
     handleApplyPreset,
     handleSplitItemSegment,
     handleMergeClips,

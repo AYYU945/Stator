@@ -10,15 +10,28 @@ import {
   Upload,
   CheckCircle2,
   AlertTriangle,
+  Copy,
+  SlidersHorizontal,
+  Share2,
 } from 'lucide-react';
-import { SmartPipelineRecipe, PipelineStep } from '../types/pipeline.ts';
-import { PresetSettings, QueueItem } from '../types/queue.ts';
+import { SmartPipelineRecipe, PipelineStep, PipelineStepKind } from '../types/pipeline.ts';
+import {
+  DEFAULT_ADJUSTMENTS,
+  FileTypeCategory,
+  PresetSettings,
+  QueueItem,
+  TARGET_FORMAT_OPTIONS,
+} from '../types/queue.ts';
 import {
   loadSmartPipelines,
   saveSmartPipelines,
   compilePipelineToPreset,
   isPipelineCompatibleWithCategory,
+  PIPELINE_STEP_CATALOG,
+  createPipelineStepFromKind,
+  summarizePipelineStepPatch,
 } from '../lib/pipelineRecipes.ts';
+import { encodePresetRecipeUrl } from '../lib/presets.ts';
 import { ToggleSwitch } from './ui/Primitives.tsx';
 
 export interface SmartPipelinesViewProps {
@@ -30,6 +43,14 @@ export interface SmartPipelinesViewProps {
   onToast: (msg: string) => void;
 }
 
+const ALL_FORMATS = Array.from(
+  new Set([
+    ...TARGET_FORMAT_OPTIONS.image,
+    ...TARGET_FORMAT_OPTIONS.video,
+    ...TARGET_FORMAT_OPTIONS.audio,
+  ])
+);
+
 export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
   queue,
   onApplyPipelineToQueue,
@@ -37,6 +58,8 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
 }) => {
   const [pipelines, setPipelines] = useState<SmartPipelineRecipe[]>(() => loadSmartPipelines());
   const [activeId, setActiveId] = useState<string>(pipelines[0]?.id || '');
+  const [expandedStepId, setExpandedStepId] = useState<string | null>(null);
+  const [newStepKind, setNewStepKind] = useState<PipelineStepKind>('resize');
   const importRef = useRef<HTMLInputElement>(null);
 
   const activePipeline = pipelines.find((p) => p.id === activeId) || pipelines[0] || null;
@@ -46,17 +69,16 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
     saveSmartPipelines(next);
   };
 
-  const toggleStep = (stepId: string) => {
+  const updateActiveRecipe = (updater: (recipe: SmartPipelineRecipe) => SmartPipelineRecipe) => {
     if (!activePipeline) return;
-    const next = pipelines.map((p) =>
-      p.id !== activePipeline.id
-        ? p
-        : {
-            ...p,
-            steps: p.steps.map((s) => (s.id === stepId ? { ...s, enabled: !s.enabled } : s)),
-          }
-    );
-    persist(next);
+    persist(pipelines.map((p) => (p.id === activePipeline.id ? updater(p) : p)));
+  };
+
+  const toggleStep = (stepId: string) => {
+    updateActiveRecipe((p) => ({
+      ...p,
+      steps: p.steps.map((s) => (s.id === stepId ? { ...s, enabled: !s.enabled } : s)),
+    }));
   };
 
   const moveStep = (idx: number, delta: -1 | 1) => {
@@ -66,9 +88,58 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
     const nextSteps = [...activePipeline.steps];
     const [moved] = nextSteps.splice(idx, 1);
     nextSteps.splice(targetIdx, 0, moved);
-    persist(
-      pipelines.map((p) => (p.id === activePipeline.id ? { ...p, steps: nextSteps } : p))
-    );
+    updateActiveRecipe((p) => ({ ...p, steps: nextSteps }));
+  };
+
+  const updateStepPatch = (stepId: string, patchUpdate: Partial<PresetSettings>) => {
+    updateActiveRecipe((p) => ({
+      ...p,
+      steps: p.steps.map((s) => {
+        if (s.id !== stepId) return s;
+        const nextPatch: Partial<PresetSettings> = {
+          ...s.patch,
+          ...patchUpdate,
+        };
+        return {
+          ...s,
+          patch: nextPatch,
+          summary: summarizePipelineStepPatch(s.kind, nextPatch),
+        };
+      }),
+    }));
+  };
+
+  const removeStep = (stepId: string) => {
+    updateActiveRecipe((p) => ({
+      ...p,
+      steps: p.steps.filter((s) => s.id !== stepId),
+    }));
+    if (expandedStepId === stepId) setExpandedStepId(null);
+  };
+
+  const handleAddStep = () => {
+    if (!activePipeline) return;
+    const step = createPipelineStepFromKind(newStepKind);
+    updateActiveRecipe((p) => ({
+      ...p,
+      steps: [...p.steps, step],
+    }));
+    setExpandedStepId(step.id);
+    onToast(`Added "${step.label}" step`);
+  };
+
+  const handleDuplicateRecipe = (source: SmartPipelineRecipe) => {
+    const id = `pipe-custom-${Date.now()}`;
+    const copy: SmartPipelineRecipe = {
+      ...structuredClone(source),
+      id,
+      name: `${source.name} (Copy)`,
+      isBuiltIn: false,
+      createdAt: Date.now(),
+    };
+    persist([copy, ...pipelines]);
+    setActiveId(id);
+    onToast(`Duplicated "${source.name}" for editing`);
   };
 
   const handleCreateCustom = () => {
@@ -80,23 +151,10 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
       targetFormat: 'WEBP',
       description: 'Single-pass resize + strip metadata + balanced quality compression.',
       createdAt: Date.now(),
+      isBuiltIn: false,
       steps: [
-        {
-          id: `${id}-s1`,
-          kind: 'resize',
-          label: 'Constrain Max 1080p',
-          enabled: true,
-          summary: '1080p HD bound',
-          patch: { imageResize: '1080p', videoResolution: '1080p' },
-        },
-        {
-          id: `${id}-s2`,
-          kind: 'compress-encode',
-          label: 'Balanced Encode & Strip EXIF',
-          enabled: true,
-          summary: '84% · CRF 23 · clean metadata',
-          patch: { imageQuality: 84, videoBitrate: 'balanced', stripMetadata: true },
-        },
+        createPipelineStepFromKind('resize'),
+        createPipelineStepFromKind('compress-encode'),
       ],
     };
     persist([newRecipe, ...pipelines]);
@@ -120,6 +178,21 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
     a.click();
     URL.revokeObjectURL(url);
     onToast('Exported pipeline JSON');
+  };
+
+  const handleCopyShareUrl = async (recipe: SmartPipelineRecipe) => {
+    try {
+      const compiled = compilePipelineToPreset(recipe);
+      const shareUrl = encodePresetRecipeUrl({
+        name: recipe.name,
+        targetFormat: recipe.targetFormat,
+        settings: compiled,
+      });
+      await navigator.clipboard.writeText(shareUrl);
+      onToast('Copied shareable preset URL to clipboard');
+    } catch {
+      onToast('Could not copy share URL');
+    }
   };
 
   const handleImportRecipe = async (file: File) => {
@@ -147,6 +220,393 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
     ? queue.filter((q) => isPipelineCompatibleWithCategory(activePipeline, q.typeCategory)).length
     : 0;
 
+  const formatOptionsForRecipe = (cat: FileTypeCategory | 'batch') =>
+    cat === 'batch' ? ALL_FORMATS : TARGET_FORMAT_OPTIONS[cat] || ALL_FORMATS;
+
+  const renderStepEditor = (step: PipelineStep) => {
+    const patch = step.patch || {};
+    switch (step.kind) {
+      case 'resize':
+        return (
+          <div className="grid grid-cols-2 gap-2 pt-2">
+            <div>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                Resolution Bound
+              </label>
+              <select
+                value={patch.imageResize || patch.videoResolution || '1080p'}
+                onChange={(e) =>
+                  updateStepPatch(step.id, {
+                    imageResize: e.target.value as any,
+                    videoResolution: e.target.value as any,
+                  })
+                }
+                className="w-full h-8 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+              >
+                <option value="original">Original</option>
+                <option value="4K">4K (2160p)</option>
+                <option value="2K">2K (1440p)</option>
+                <option value="1080p">1080p HD</option>
+                <option value="720p">720p Web</option>
+                <option value="480p">480p</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                Video FPS Cap
+              </label>
+              <select
+                value={patch.fpsLimiter || 'original'}
+                onChange={(e) => updateStepPatch(step.id, { fpsLimiter: e.target.value as any })}
+                className="w-full h-8 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+              >
+                <option value="original">Original FPS</option>
+                <option value="60">60 fps</option>
+                <option value="30">30 fps</option>
+                <option value="24">24 fps</option>
+              </select>
+            </div>
+          </div>
+        );
+
+      case 'crop-rotate':
+        return (
+          <div className="grid grid-cols-3 gap-2 pt-2">
+            <div>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                Aspect Ratio
+              </label>
+              <select
+                value={patch.aspectCrop || 'original'}
+                onChange={(e) => updateStepPatch(step.id, { aspectCrop: e.target.value as any })}
+                className="w-full h-8 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+              >
+                <option value="original">Original</option>
+                <option value="16:9">16:9 Wide</option>
+                <option value="9:16">9:16 Vertical</option>
+                <option value="1:1">1:1 Square</option>
+                <option value="4:5">4:5 Portrait</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                Rotation
+              </label>
+              <select
+                value={String(patch.rotation || 0)}
+                onChange={(e) =>
+                  updateStepPatch(step.id, { rotation: Number(e.target.value) as any })
+                }
+                className="w-full h-8 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
+              >
+                <option value="0">0°</option>
+                <option value="90">90° CW</option>
+                <option value="180">180°</option>
+                <option value="270">270° CCW</option>
+              </select>
+            </div>
+            <div className="flex items-end">
+              <label className="flex items-center gap-2 h-8 text-xs text-[var(--stator-fg)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(patch.flipH)}
+                  onChange={(e) => updateStepPatch(step.id, { flipH: e.target.checked })}
+                />
+                Flip Horizontal
+              </label>
+            </div>
+          </div>
+        );
+
+      case 'tone-adjust': {
+        const adj = { ...DEFAULT_ADJUSTMENTS, ...(patch.adjustments || {}) };
+        return (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
+            {(
+              [
+                { k: 'exposure', label: 'Exposure', min: -50, max: 50 },
+                { k: 'contrast', label: 'Contrast', min: -50, max: 50 },
+                { k: 'saturation', label: 'Saturation', min: -100, max: 100 },
+                { k: 'sharpen', label: 'Sharpen', min: 0, max: 100 },
+              ] as const
+            ).map((f) => (
+              <div key={f.k}>
+                <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                  {f.label}: {adj[f.k]}
+                </label>
+                <input
+                  type="range"
+                  min={f.min}
+                  max={f.max}
+                  value={adj[f.k]}
+                  onChange={(e) =>
+                    updateStepPatch(step.id, {
+                      adjustments: { ...adj, [f.k]: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full stator-slider"
+                />
+              </div>
+            ))}
+          </div>
+        );
+      }
+
+      case 'watermark': {
+        const wm = patch.watermark || {
+          enabled: true,
+          mode: 'text' as const,
+          text: '© Stator Studio',
+          position: 'bottom-right' as const,
+          opacity: 0.7,
+        };
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
+            <input
+              type="text"
+              value={wm.text}
+              onChange={(e) =>
+                updateStepPatch(step.id, {
+                  watermark: { ...wm, enabled: true, text: e.target.value },
+                })
+              }
+              placeholder="Watermark text"
+              className="h-8 px-2.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+            />
+            <select
+              value={wm.mode || 'text'}
+              onChange={(e) =>
+                updateStepPatch(step.id, {
+                  watermark: { ...wm, enabled: true, mode: e.target.value as any },
+                })
+              }
+              className="h-8 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+            >
+              <option value="text">Corner Text</option>
+              <option value="tiled">Diagonal Tiled</option>
+            </select>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-mono text-[var(--stator-fg-subtle)]">
+                {Math.round((wm.opacity ?? 0.7) * 100)}%
+              </span>
+              <input
+                type="range"
+                min={0.15}
+                max={1}
+                step={0.05}
+                value={wm.opacity}
+                onChange={(e) =>
+                  updateStepPatch(step.id, {
+                    watermark: { ...wm, opacity: Number(e.target.value) },
+                  })
+                }
+                className="flex-1 stator-slider"
+              />
+            </div>
+          </div>
+        );
+      }
+
+      case 'trim':
+        return (
+          <div className="grid grid-cols-2 gap-2 pt-2">
+            <div>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                Start (sec)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={0.5}
+                value={patch.trimStart ?? 0}
+                onChange={(e) =>
+                  updateStepPatch(step.id, { trimStart: Math.max(0, Number(e.target.value) || 0) })
+                }
+                className="w-full h-8 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                End (sec)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step={0.5}
+                value={patch.trimEnd ?? 10}
+                onChange={(e) =>
+                  updateStepPatch(step.id, { trimEnd: Math.max(0.5, Number(e.target.value) || 10) })
+                }
+                className="w-full h-8 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
+              />
+            </div>
+          </div>
+        );
+
+      case 'speed':
+        return (
+          <div className="pt-2">
+            <select
+              value={String(patch.playbackSpeed ?? 1)}
+              onChange={(e) => updateStepPatch(step.id, { playbackSpeed: Number(e.target.value) })}
+              className="h-8 px-2.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
+            >
+              <option value="0.5">0.5× Half Speed</option>
+              <option value="0.75">0.75×</option>
+              <option value="1">1.0× Normal</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2.0× Double Speed</option>
+            </select>
+          </div>
+        );
+
+      case 'audio-cleanup':
+        return (
+          <div className="flex flex-wrap items-center gap-3 pt-2 text-xs text-[var(--stator-fg)]">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(patch.noiseReduce)}
+                onChange={(e) => updateStepPatch(step.id, { noiseReduce: e.target.checked })}
+              />
+              High-pass filter
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(patch.dynamicCompress)}
+                onChange={(e) => updateStepPatch(step.id, { dynamicCompress: e.target.checked })}
+              />
+              Compressor
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(patch.removeSilence)}
+                onChange={(e) => updateStepPatch(step.id, { removeSilence: e.target.checked })}
+              />
+              Remove silence
+            </label>
+            <select
+              value={patch.eqPreset || 'flat'}
+              onChange={(e) => updateStepPatch(step.id, { eqPreset: e.target.value as any })}
+              className="h-7 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs"
+            >
+              <option value="flat">EQ: Flat</option>
+              <option value="voice">EQ: Voice</option>
+              <option value="bass">EQ: Bass</option>
+              <option value="treble">EQ: Treble</option>
+            </select>
+          </div>
+        );
+
+      case 'audio-fade':
+        return (
+          <div className="grid grid-cols-2 gap-2 pt-2">
+            <div>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                Fade In (s)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={15}
+                step={0.5}
+                value={patch.audioFadeInSec ?? 0}
+                onChange={(e) =>
+                  updateStepPatch(step.id, { audioFadeInSec: Math.max(0, Number(e.target.value) || 0) })
+                }
+                className="w-full h-8 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                Fade Out (s)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={15}
+                step={0.5}
+                value={patch.audioFadeOutSec ?? 0}
+                onChange={(e) =>
+                  updateStepPatch(step.id, { audioFadeOutSec: Math.max(0, Number(e.target.value) || 0) })
+                }
+                className="w-full h-8 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
+              />
+            </div>
+          </div>
+        );
+
+      case 'compress-encode':
+        return (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
+            <div>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                Image Quality ({patch.imageQuality ?? 84}%)
+              </label>
+              <input
+                type="range"
+                min={20}
+                max={100}
+                value={patch.imageQuality ?? 84}
+                onChange={(e) => updateStepPatch(step.id, { imageQuality: Number(e.target.value) })}
+                className="w-full stator-slider"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                Video Quality
+              </label>
+              <select
+                value={patch.videoBitrate || 'balanced'}
+                onChange={(e) => updateStepPatch(step.id, { videoBitrate: e.target.value as any })}
+                className="w-full h-8 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+              >
+                <option value="high">High (CRF 18)</option>
+                <option value="balanced">Balanced (CRF 23)</option>
+                <option value="compact">Compact (CRF 28)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
+                Audio Bitrate
+              </label>
+              <select
+                value={patch.audioBitrate || '192k'}
+                onChange={(e) => updateStepPatch(step.id, { audioBitrate: e.target.value as any })}
+                className="w-full h-8 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
+              >
+                <option value="320k">320k</option>
+                <option value="256k">256k</option>
+                <option value="192k">192k</option>
+                <option value="128k">128k</option>
+                <option value="64k">64k</option>
+              </select>
+            </div>
+            <div className="flex items-end">
+              <label className="flex items-center gap-1.5 h-8 text-xs text-[var(--stator-fg)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(patch.stripMetadata)}
+                  onChange={(e) => updateStepPatch(step.id, { stripMetadata: e.target.checked })}
+                />
+                Strip EXIF
+              </label>
+            </div>
+          </div>
+        );
+
+      case 'normalize-lufs':
+        return (
+          <div className="pt-2 text-xs text-[var(--stator-fg-muted)]">
+            Applies broadcast EBU R128 loudness leveling (<span className="font-mono">-16 LUFS</span>, true-peak <span className="font-mono">-1.5 dBTP</span>).
+          </div>
+        );
+    }
+  };
+
   return (
     <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
       <input
@@ -171,7 +631,7 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
             Smart Pipelines
           </h2>
           <p className="text-xs sm:text-sm text-[var(--stator-fg-muted)] mt-1">
-            Chain crop, scaling, loudness normalization, and compression into a single-pass execution recipe to prevent generational quality loss.
+            Compose, customize, and share multi-step media recipes that compile into a single lossless-stage pass.
           </p>
         </div>
 
@@ -204,7 +664,10 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
               <button
                 key={p.id}
                 type="button"
-                onClick={() => setActiveId(p.id)}
+                onClick={() => {
+                  setActiveId(p.id);
+                  setExpandedStepId(null);
+                }}
                 className={`w-full p-4 text-left transition-colors cursor-pointer ${
                   isSelected
                     ? 'bg-[var(--stator-surface-2)] border-l-2 border-l-[var(--stator-cta-bg)]'
@@ -215,7 +678,7 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                   <span className="text-xs font-semibold text-[var(--stator-fg)] truncate">
                     {p.name}
                   </span>
-                  <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] text-[var(--stator-fg-muted)]">
+                  <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] text-[var(--stator-fg-muted)] shrink-0">
                     {p.category} → {p.targetFormat}
                   </span>
                 </div>
@@ -227,93 +690,248 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
           })}
         </div>
 
-        {/* Right Pipeline Step Editor */}
+        {/* Right Visual Pipeline Builder */}
         {activePipeline && (
           <div className="lg:col-span-8 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden">
-            <div className="px-5 py-4 border-b border-[var(--stator-border)] flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-semibold text-[var(--stator-fg)]">
-                  {activePipeline.name}
-                </h3>
-                <p className="text-xs text-[var(--stator-fg-muted)] mt-0.5">
-                  Target: <span className="font-mono">{activePipeline.targetFormat}</span> ·{' '}
-                  {activePipeline.steps.filter((s) => s.enabled).length} active steps (compiled into 1 pass)
-                </p>
-              </div>
+            {/* Editable Recipe Metadata Header */}
+            <div className="px-5 py-4 border-b border-[var(--stator-border)] space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex-1 min-w-[220px] space-y-2">
+                  {activePipeline.isBuiltIn ? (
+                    <>
+                      <h3 className="text-base font-semibold text-[var(--stator-fg)]">
+                        {activePipeline.name}
+                      </h3>
+                      <p className="text-xs text-[var(--stator-fg-muted)]">
+                        {activePipeline.description}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        value={activePipeline.name}
+                        onChange={(e) =>
+                          updateActiveRecipe((p) => ({ ...p, name: e.target.value }))
+                        }
+                        aria-label="Pipeline name"
+                        className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-sm font-semibold text-[var(--stator-fg)]"
+                      />
+                      <input
+                        type="text"
+                        value={activePipeline.description}
+                        onChange={(e) =>
+                          updateActiveRecipe((p) => ({ ...p, description: e.target.value }))
+                        }
+                        aria-label="Pipeline description"
+                        placeholder="Short summary of what this pipeline automates"
+                        className="w-full h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg-muted)]"
+                      />
+                    </>
+                  )}
+                </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleExportRecipe(activePipeline)}
-                  className="h-8 px-3 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Export</span>
-                </button>
-                {!activePipeline.isBuiltIn && (
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => handleDeleteCustom(activePipeline.id)}
-                    className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-danger)] cursor-pointer"
-                    aria-label="Delete pipeline"
+                    onClick={() => handleDuplicateRecipe(activePipeline)}
+                    className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{activePipeline.isBuiltIn ? 'Duplicate & Edit' : 'Duplicate'}</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyShareUrl(activePipeline)}
+                    className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>Share URL</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportRecipe(activePipeline)}
+                    className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>JSON</span>
+                  </button>
+                  {!activePipeline.isBuiltIn && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCustom(activePipeline.id)}
+                      className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-danger)] cursor-pointer"
+                      aria-label="Delete pipeline"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 text-xs pt-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[var(--stator-fg-subtle)]">Applies to:</span>
+                  <select
+                    disabled={Boolean(activePipeline.isBuiltIn)}
+                    value={activePipeline.category}
+                    onChange={(e) => {
+                      const nextCat = e.target.value as FileTypeCategory | 'batch';
+                      const validFormats = formatOptionsForRecipe(nextCat);
+                      const nextFormat = validFormats.includes(activePipeline.targetFormat)
+                        ? activePipeline.targetFormat
+                        : validFormats[0];
+                      updateActiveRecipe((p) => ({
+                        ...p,
+                        category: nextCat,
+                        targetFormat: nextFormat,
+                      }));
+                    }}
+                    className="h-7 px-2 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] disabled:opacity-60"
+                  >
+                    <option value="batch">All Media (Batch)</option>
+                    <option value="image">Image</option>
+                    <option value="video">Video</option>
+                    <option value="audio">Audio</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[var(--stator-fg-subtle)]">Target Format:</span>
+                  <select
+                    disabled={Boolean(activePipeline.isBuiltIn)}
+                    value={activePipeline.targetFormat}
+                    onChange={(e) =>
+                      updateActiveRecipe((p) => ({ ...p, targetFormat: e.target.value }))
+                    }
+                    className="h-7 px-2 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] disabled:opacity-60"
+                  >
+                    {formatOptionsForRecipe(activePipeline.category).map((fmt) => (
+                      <option key={fmt} value={fmt}>
+                        {fmt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <span className="font-mono text-[11px] text-[var(--stator-fg-subtle)] ml-auto">
+                  {activePipeline.steps.filter((s) => s.enabled).length} active steps → 1 pass
+                </span>
               </div>
             </div>
 
+            {/* Pipeline Steps List with Inline Parameter Editor */}
             <div className="divide-y divide-[var(--stator-border)]">
-              {activePipeline.steps.map((step: PipelineStep, idx: number) => (
-                <div
-                  key={step.id}
-                  className="px-5 py-3.5 flex items-center justify-between gap-4"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-6 h-6 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border)] font-mono text-[11px] flex items-center justify-center text-[var(--stator-fg-muted)] shrink-0">
-                      {idx + 1}
-                    </span>
-                    <div className="min-w-0">
-                      <p
-                        className={`text-xs font-semibold ${
-                          step.enabled ? 'text-[var(--stator-fg)]' : 'text-[var(--stator-fg-subtle)] line-through'
-                        }`}
-                      >
-                        {step.label}
-                      </p>
-                      <p className="text-[11px] font-mono text-[var(--stator-fg-subtle)]">
-                        {step.summary}
-                      </p>
-                    </div>
-                  </div>
+              {activePipeline.steps.map((step: PipelineStep, idx: number) => {
+                const isExpanded = expandedStepId === step.id;
+                return (
+                  <div key={step.id} className="px-5 py-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-6 h-6 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border)] font-mono text-[11px] flex items-center justify-center text-[var(--stator-fg-muted)] shrink-0">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p
+                            className={`text-xs font-semibold ${
+                              step.enabled
+                                ? 'text-[var(--stator-fg)]'
+                                : 'text-[var(--stator-fg-subtle)] line-through'
+                            }`}
+                          >
+                            {step.label}
+                          </p>
+                          <p className="text-[11px] font-mono text-[var(--stator-fg-subtle)]">
+                            {step.summary}
+                          </p>
+                        </div>
+                      </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => moveStep(idx, -1)}
-                      aria-label="Move step up"
-                      className="p-1.5 rounded text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] disabled:opacity-30 cursor-pointer"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === activePipeline.steps.length - 1}
-                      onClick={() => moveStep(idx, 1)}
-                      aria-label="Move step down"
-                      className="p-1.5 rounded text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] disabled:opacity-30 cursor-pointer"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                    <ToggleSwitch
-                      checked={step.enabled}
-                      onChange={() => toggleStep(step.id)}
-                      ariaLabel={`Toggle ${step.label}`}
-                    />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!activePipeline.isBuiltIn && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedStepId(isExpanded ? null : step.id)}
+                            className={`h-7 px-2 rounded border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer ${
+                              isExpanded
+                                ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
+                                : 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
+                            }`}
+                          >
+                            <SlidersHorizontal className="w-3 h-3" />
+                            <span>Configure</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveStep(idx, -1)}
+                          aria-label="Move step up"
+                          className="p-1.5 rounded text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === activePipeline.steps.length - 1}
+                          onClick={() => moveStep(idx, 1)}
+                          aria-label="Move step down"
+                          className="p-1.5 rounded text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <ToggleSwitch
+                          checked={step.enabled}
+                          onChange={() => toggleStep(step.id)}
+                          ariaLabel={`Toggle ${step.label}`}
+                        />
+                        {!activePipeline.isBuiltIn && (
+                          <button
+                            type="button"
+                            onClick={() => removeStep(step.id)}
+                            aria-label={`Remove ${step.label}`}
+                            className="p-1.5 rounded text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isExpanded && !activePipeline.isBuiltIn && (
+                      <div className="ml-9 p-3 rounded-lg bg-[var(--stator-surface-2)]/60 border border-[var(--stator-border)]">
+                        {renderStepEditor(step)}
+                      </div>
+                    )}
                   </div>
+                );
+              })}
+
+              {/* Add Step Row for custom pipelines */}
+              {!activePipeline.isBuiltIn && (
+                <div className="px-5 py-3 bg-[var(--stator-surface-2)]/25 flex flex-wrap items-center gap-2">
+                  <select
+                    value={newStepKind}
+                    onChange={(e) => setNewStepKind(e.target.value as PipelineStepKind)}
+                    aria-label="Choose step type to add"
+                    className="h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+                  >
+                    {PIPELINE_STEP_CATALOG.map((tpl) => (
+                      <option key={tpl.kind} value={tpl.kind}>
+                        {tpl.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleAddStep}
+                    className="h-8 px-3 rounded-md bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Step</span>
+                  </button>
                 </div>
-              ))}
+              )}
             </div>
 
             <div className="px-5 py-4 border-t border-[var(--stator-border)] bg-[var(--stator-surface-2)]/40 flex flex-wrap items-center justify-between gap-3">

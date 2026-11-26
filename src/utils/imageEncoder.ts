@@ -5,6 +5,7 @@ import {
   RotationDegrees,
   WatermarkConfig,
 } from '../types/queue.ts';
+import { drawWatermarkLayer } from './watermarkRenderer.ts';
 
 export const RESOLUTION_BOUNDS: Record<string, { w: number; h: number }> = {
   '4K': { w: 3840, h: 2160 },
@@ -349,58 +350,10 @@ export function drawWatermarkOnContext(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   width: number,
   height: number,
-  watermark?: WatermarkConfig
+  watermark?: WatermarkConfig,
+  logoSource?: CanvasImageSource | null
 ): void {
-  if (!watermark || !watermark.enabled || !watermark.text.trim()) return;
-  const text = watermark.text.trim().slice(0, 64);
-  const opacity = Math.min(1, Math.max(0.1, watermark.opacity ?? 0.65));
-  const fontSize = Math.max(14, Math.min(72, Math.round(Math.min(width, height) * 0.04)));
-  const margin = Math.max(16, Math.round(fontSize * 0.85));
-
-  ctx.save();
-  ctx.globalAlpha = opacity;
-  ctx.font = `600 ${fontSize}px sans-serif`;
-  ctx.textBaseline = 'middle';
-
-  let x = width - margin;
-  let y = height - margin;
-  let align: CanvasTextAlign = 'right';
-
-  switch (watermark.position) {
-    case 'top-left':
-      x = margin;
-      y = margin + fontSize / 2;
-      align = 'left';
-      break;
-    case 'top-right':
-      x = width - margin;
-      y = margin + fontSize / 2;
-      align = 'right';
-      break;
-    case 'bottom-left':
-      x = margin;
-      y = height - margin - fontSize / 2;
-      align = 'left';
-      break;
-    case 'center':
-      x = width / 2;
-      y = height / 2;
-      align = 'center';
-      break;
-    default:
-      x = width - margin;
-      y = height - margin - fontSize / 2;
-      align = 'right';
-      break;
-  }
-
-  ctx.textAlign = align;
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-  ctx.shadowBlur = Math.max(4, Math.round(fontSize * 0.25));
-  ctx.fillStyle =
-    watermark.color && /^#[0-9a-fA-F]{3,8}$/.test(watermark.color) ? watermark.color : '#FFFFFF';
-  ctx.fillText(text, x, y);
-  ctx.restore();
+  drawWatermarkLayer(ctx, width, height, watermark, logoSource);
 }
 
 /**
@@ -417,7 +370,8 @@ export function drawTransformedSource(
   preserveTransparency: boolean = true,
   crop?: PixelRect,
   adjustments?: MediaAdjustments,
-  watermark?: WatermarkConfig
+  watermark?: WatermarkConfig,
+  logoSource?: CanvasImageSource | null
 ): void {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -453,6 +407,6 @@ export function drawTransformedSource(
     applyPixelAdjustments(ctx, dstW, dstH, adjustments);
   }
   if (watermark) {
-    drawWatermarkOnContext(ctx, dstW, dstH, watermark);
+    drawWatermarkOnContext(ctx, dstW, dstH, watermark, logoSource);
   }
 }

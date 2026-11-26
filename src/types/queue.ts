@@ -19,12 +19,18 @@ export interface MediaAdjustments {
   blur: number; // 0 .. 20
 }
 
+export type WatermarkMode = 'text' | 'logo' | 'tiled';
+
 export interface WatermarkConfig {
   enabled: boolean;
+  mode?: WatermarkMode;
   text: string;
   position: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'center';
   opacity: number; // 0.1 .. 1.0
   color?: string;
+  logoDataUrl?: string;
+  scale?: number; // 0.5 .. 2.5
+  angle?: number; // -60 .. 60 degrees (for tiled mode)
 }
 
 export interface SubtitleCue {
@@ -88,6 +94,7 @@ export interface PresetSettings {
   audioMetaAlbum?: string;
   subtitleCues?: SubtitleCue[];
   burnSubtitles?: boolean;
+  preferredEngine?: 'auto' | 'webcodecs' | 'ffmpeg';
 }
 
 export const DEFAULT_ADJUSTMENTS: MediaAdjustments = {
@@ -228,6 +235,10 @@ export interface QueueItem {
   stripExif?: boolean;
   duration?: string;
   technicalTag?: string;
+  /** Relative folder path captured on folder drag-and-drop for ZIP hierarchy preservation */
+  relativePath?: string;
+  /** Engine backend that produced the completed output */
+  engineUsed?: 'webcodecs' | 'ffmpeg-mt' | 'ffmpeg-st' | 'canvas' | 'wasm-codec';
   /** True when loaded from a saved project whose source file exceeded cache limits */
   needsReconnect?: boolean;
 }
@@ -274,12 +285,12 @@ export function detectTypeCategory(file: File): {
 
   if (
     mime.startsWith('image/') ||
-    ['PNG', 'JPG', 'JPEG', 'WEBP', 'AVIF', 'GIF', 'BMP', 'ICO', 'SVG'].includes(ext)
+    ['PNG', 'JPG', 'JPEG', 'WEBP', 'AVIF', 'GIF', 'BMP', 'ICO', 'SVG', 'HEIC', 'HEIF'].includes(ext)
   ) {
     return {
       typeCategory: 'image',
       formatBadge: ext,
-      defaultTarget: ext === 'PNG' ? 'WEBP' : 'PNG',
+      defaultTarget: ext === 'PNG' || ext === 'HEIC' || ext === 'HEIF' ? 'WEBP' : 'PNG',
     };
   }
 

@@ -7,11 +7,18 @@ import {
   WatermarkConfig,
 } from '../../types/queue.ts';
 
+import {
+  applyCropDragDelta,
+  CropDragEdge,
+  projectScreenDeltaToLocalCrop,
+} from '../../utils/cropGeometry.ts';
+
 export interface CropOverlayCanvasProps {
   imageUrl: string;
   alt: string;
   cropRect?: NormalizedCropRect;
   onChangeCropRect: (next?: NormalizedCropRect) => void;
+  onPreviewCropRect?: (next?: NormalizedCropRect) => void;
   rotation?: RotationDegrees;
   flipH?: boolean;
   adjustments?: MediaAdjustments;
@@ -25,6 +32,7 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
   alt,
   cropRect,
   onChangeCropRect,
+  onPreviewCropRect,
   rotation = 0,
   flipH = false,
   adjustments,
@@ -48,58 +56,42 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
     : undefined;
 
   const startHandleDrag = (
-    edge: 'move' | 'nw' | 'ne' | 'sw' | 'se',
+    edge: CropDragEdge,
     e: React.PointerEvent<HTMLDivElement>
   ) => {
     e.stopPropagation();
     e.preventDefault();
-    const box = frameRef.current?.getBoundingClientRect();
-    if (!box || box.width <= 0 || box.height <= 0) return;
+    const frameEl = frameRef.current;
+    if (!frameEl) return;
+    const localW = frameEl.offsetWidth;
+    const localH = frameEl.offsetHeight;
+    if (localW <= 0 || localH <= 0) return;
 
     const startX = e.clientX;
     const startY = e.clientY;
     const init = { ...activeCrop };
+    let latestRect: NormalizedCropRect = init;
+
+    const emitPreview = onPreviewCropRect || onChangeCropRect;
 
     const onMove = (ev: PointerEvent) => {
-      const dx = (ev.clientX - startX) / box.width;
-      const dy = (ev.clientY - startY) / box.height;
-      let { x, y, w, h } = init;
-
-      if (edge === 'move') {
-        x = Math.max(0, Math.min(1 - w, init.x + dx));
-        y = Math.max(0, Math.min(1 - h, init.y + dy));
-      } else {
-        if (edge.includes('w')) {
-          const maxDx = init.w - 0.1;
-          const clampedDx = Math.max(-init.x, Math.min(maxDx, dx));
-          x = init.x + clampedDx;
-          w = init.w - clampedDx;
-        }
-        if (edge.includes('e')) {
-          w = Math.max(0.1, Math.min(1 - init.x, init.w + dx));
-        }
-        if (edge.includes('n')) {
-          const maxDy = init.h - 0.1;
-          const clampedDy = Math.max(-init.y, Math.min(maxDy, dy));
-          y = init.y + clampedDy;
-          h = init.h - clampedDy;
-        }
-        if (edge.includes('s')) {
-          h = Math.max(0.1, Math.min(1 - init.y, init.h + dy));
-        }
-      }
-
-      onChangeCropRect({
-        x: Number(x.toFixed(3)),
-        y: Number(y.toFixed(3)),
-        w: Number(w.toFixed(3)),
-        h: Number(h.toFixed(3)),
-      });
+      const { dx, dy } = projectScreenDeltaToLocalCrop(
+        ev.clientX - startX,
+        ev.clientY - startY,
+        localW,
+        localH,
+        zoom,
+        rotation,
+        flipH
+      );
+      latestRect = applyCropDragDelta(init, edge, dx, dy, 0.08);
+      emitPreview(latestRect);
     };
 
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      onChangeCropRect(latestRect);
     };
 
     window.addEventListener('pointermove', onMove);
@@ -201,17 +193,85 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
             className="max-h-[270px] sm:max-h-[340px] max-w-full object-contain select-none"
           />
 
-          {watermark?.enabled && watermark.text.trim() && (
-            <div
-              style={{
-                opacity: watermark.opacity,
-                color: watermark.color && /^#[0-9a-fA-F]{3,8}$/.test(watermark.color) ? watermark.color : '#FFFFFF',
-              }}
-              className={`absolute pointer-events-none px-2.5 py-1 rounded bg-black/45 text-xs font-semibold tracking-tight ${watermarkStylePos[watermark.position]}`}
-            >
-              {watermark.text}
-            </div>
-          )}
+          {watermark?.enabled &&
+            (() => {
+              const mode = watermark.mode || 'text';
+              const safeColor =
+                watermark.color && /^#[0-9a-fA-F]{3,8}$/.test(watermark.color)
+                  ? watermark.color
+                  : '#FFFFFF';
+              const scale = Math.min(2.5, Math.max(0.4, watermark.scale ?? 1));
+
+              if (mode === 'tiled' && (watermark.text.trim() || watermark.logoDataUrl)) {
+                const angle = watermark.angle ?? -30;
+                return (
+                  <div
+                    style={{ opacity: watermark.opacity }}
+                    className="absolute inset-0 overflow-hidden pointer-events-none flex items-center justify-center"
+                  >
+                    <div
+                      style={{ transform: `rotate(${angle}deg)` }}
+                      className="grid grid-cols-3 gap-x-10 gap-y-8 w-[150%] h-[150%] place-items-center"
+                    >
+                      {Array.from({ length: 9 }).map((_, idx) =>
+                        watermark.logoDataUrl ? (
+                          <img
+                            key={idx}
+                            src={watermark.logoDataUrl}
+                            alt=""
+                            style={{ maxHeight: `${Math.round(28 * scale)}px` }}
+                            className="object-contain select-none"
+                          />
+                        ) : (
+                          <span
+                            key={idx}
+                            style={{
+                              color: safeColor,
+                              fontSize: `${Math.round(12 * scale)}px`,
+                            }}
+                            className="font-semibold tracking-tight whitespace-nowrap drop-shadow"
+                          >
+                            {watermark.text}
+                          </span>
+                        )
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              if (mode === 'logo' && watermark.logoDataUrl) {
+                return (
+                  <div
+                    style={{ opacity: watermark.opacity }}
+                    className={`absolute pointer-events-none ${watermarkStylePos[watermark.position]}`}
+                  >
+                    <img
+                      src={watermark.logoDataUrl}
+                      alt="Watermark logo"
+                      style={{ maxHeight: `${Math.round(44 * scale)}px`, maxWidth: `${Math.round(120 * scale)}px` }}
+                      className="object-contain drop-shadow select-none"
+                    />
+                  </div>
+                );
+              }
+
+              if (watermark.text.trim()) {
+                return (
+                  <div
+                    style={{
+                      opacity: watermark.opacity,
+                      color: safeColor,
+                      fontSize: `${Math.round(12 * scale)}px`,
+                    }}
+                    className={`absolute pointer-events-none px-2.5 py-1 rounded bg-black/45 font-semibold tracking-tight ${watermarkStylePos[watermark.position]}`}
+                  >
+                    {watermark.text}
+                  </div>
+                );
+              }
+              return null;
+            })()}
 
           {(cropMode || cropRect) && (
             <div

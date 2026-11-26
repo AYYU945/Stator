@@ -101,19 +101,33 @@ export const CopyrightNotice: React.FC<CopyrightNoticeProps> = ({ onBack, onNavi
               </h2>
             </div>
             <p className="md:col-span-8 text-sm leading-relaxed">
-              Browser-side video and audio transcoding uses self-hosted{' '}
+              Browser-side transcoding and decoding uses self-hosted{' '}
               <code className="font-mono text-xs">@ffmpeg/core</code> and{' '}
               <code className="font-mono text-xs">@ffmpeg/core-mt</code> WebAssembly binaries
-              (containing LGPL/GPL components such as <code className="font-mono text-xs">libx264</code>
-              ), alongside self-hosted OFL-1.1 fonts and MIT/ISC open-source packages. Complete
-              license details and upstream source links are maintained in{' '}
+              (GPL-2.0-or-later via <code className="font-mono text-xs">libx264</code> /{' '}
+              <code className="font-mono text-xs">libx265</code>),{' '}
+              <code className="font-mono text-xs">libheif-js</code> (LGPL-3.0),{' '}
+              <code className="font-mono text-xs">mediabunny</code> (MPL-2.0),{' '}
+              <code className="font-mono text-xs">@jsquash/avif</code> &amp;{' '}
+              <code className="font-mono text-xs">@jsquash/oxipng</code> (Apache-2.0 / BSD-2-Clause /
+              MIT), alongside self-hosted OFL-1.1 fonts and MIT/ISC packages. Complete license
+              details, bundled license texts, and upstream source links are maintained in{' '}
+              <a
+                href="/THIRD_PARTY_NOTICES.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[var(--stator-fg)] underline underline-offset-4 hover:opacity-80"
+              >
+                bundled THIRD_PARTY_NOTICES.md
+              </a>{' '}
+              and on{' '}
               <a
                 href={STATOR_THIRD_PARTY_NOTICES_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-[var(--stator-fg)] underline underline-offset-4 hover:opacity-80"
               >
-                THIRD_PARTY_NOTICES.md
+                GitHub
               </a>
               .
             </p>

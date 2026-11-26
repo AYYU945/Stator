@@ -79,18 +79,22 @@ export const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack, onNavigate
             </div>
             <div className="md:col-span-8 space-y-2.5 text-sm leading-relaxed">
               <p>
-                Every video, audio, GIF, and image job executes locally inside your browser session.
-                Audio/video transcoding and animation compilation run via self-hosted FFmpeg
-                WebAssembly (<code className="font-mono text-xs">@ffmpeg/core-mt</code> when
-                Cross-Origin Isolation is active, or single-threaded{' '}
-                <code className="font-mono text-xs">@ffmpeg/core</code> fallback). Still image
-                resizing, cropping, tonal grading, watermarks, and encoding run in local{' '}
-                <code className="font-mono text-xs">OffscreenCanvas</code> Web Workers and HTML5
-                Canvas pipelines.
+                Every video, audio, GIF, PDF, and image job executes locally inside your browser
+                session. Video transcoding uses hardware-accelerated WebCodecs (via{' '}
+                <code className="font-mono text-xs">mediabunny</code>) when eligible, falling back
+                to self-hosted FFmpeg WebAssembly (<code className="font-mono text-xs">@ffmpeg/core-mt</code>{' '}
+                when Cross-Origin Isolation is active, or single-threaded{' '}
+                <code className="font-mono text-xs">@ffmpeg/core</code>). Still image resizing,
+                cropping, tonal grading, logo/tiled watermarks, EXIF inspection, and encoding run
+                locally in <code className="font-mono text-xs">OffscreenCanvas</code> Web Workers,
+                HTML5 Canvas, and lazy-loaded WASM image codecs (<code className="font-mono text-xs">libheif-js</code>,{' '}
+                <code className="font-mono text-xs">@jsquash/avif</code>,{' '}
+                <code className="font-mono text-xs">@jsquash/oxipng</code>).
               </p>
               <p>
-                Media files, frames, waveforms, and filenames are never uploaded to a server. You
-                can verify zero media egress at any time in your browser&apos;s Network inspector.
+                Media files, frames, waveforms, EXIF tags, and filenames are never uploaded to a
+                server. You can verify zero media egress at any time in your browser&apos;s Network
+                inspector.
               </p>
             </div>
           </section>
@@ -130,6 +134,15 @@ export const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack, onNavigate
                   Ephemeral Privacy Mode flag (<code className="font-mono text-xs">stator_ephemeral_privacy</code>),
                   and lightweight metadata mirrors (<code className="font-mono text-xs">stator_projects_meta_v3</code>,{' '}
                   <code className="font-mono text-xs">stator_conversion_history</code>).
+                </li>
+                <li>
+                  <span className="text-[var(--stator-fg)] font-medium">
+                    Cache Storage (<code className="font-mono text-xs">stator-wasm-codecs-v1</code> &amp; Workbox):
+                  </span>{' '}
+                  Caches static application assets and lazy-loaded image WASM binaries from{' '}
+                  <code className="font-mono text-xs">/wasm/codecs/</code> on first use so HEIC
+                  decoding, AVIF encoding, and OxiPNG optimization remain available offline. No user
+                  media is ever stored in Cache Storage.
                 </li>
               </ul>
             </div>
@@ -190,10 +203,12 @@ export const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({ onBack, onNavigate
                 application shell (HTML, JS, CSS), self-hosted variable fonts (
                 <code className="font-mono text-xs">.woff2</code> from{' '}
                 <code className="font-mono text-xs">@fontsource-variable/*</code>—never Google Fonts
-                or external font CDNs), and local WebAssembly core files from{' '}
-                <code className="font-mono text-xs">/wasm/</code>. When installed or cached as a
-                Progressive Web App, Workbox precaches these static assets locally so Stator works
-                offline. External links to GitHub only open when you click them.
+                or external font CDNs), and local WebAssembly files from{' '}
+                <code className="font-mono text-xs">/wasm/</code> (core FFmpeg binaries and on-demand{' '}
+                <code className="font-mono text-xs">/wasm/codecs/</code> image codecs). When
+                installed or cached as a Progressive Web App, Workbox precaches the app shell and
+                FFmpeg cores locally and caches optional image codecs after first use so Stator
+                works offline. External links to GitHub only open when you click them.
               </p>
             </div>
           </section>

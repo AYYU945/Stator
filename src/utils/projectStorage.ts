@@ -12,6 +12,8 @@ import {
   PROJECTS_STORE_NAME,
 } from './dbSchema.ts';
 import { isEphemeralPrivacyMode } from './historyStorage.ts';
+import { sanitizeLocalImageDataUrl } from './mediaSecurity.ts';
+import { decodeHeicToBitmap, isHeicFile } from './wasmImageCodecs.ts';
 
 const PROJECTS_LS_KEY = 'stator_projects_meta_v3';
 export const PROJECT_ASSET_CACHE_MAX_BYTES = 200 * 1024 * 1024; // 200 MB total LRU cap for cached source files
@@ -57,19 +59,27 @@ export function migrateProjectRecord(raw: unknown): ProjectRecord | null {
             : 'other') as FileTypeCategory,
           formatBadge: typeof a.formatBadge === 'string' ? a.formatBadge : 'FILE',
           targetFormat: typeof a.targetFormat === 'string' ? a.targetFormat : 'MP4',
-          presetSettings: {
-            ...DEFAULT_PRESET_SETTINGS,
-            ...(typeof a.presetSettings === 'object' && a.presetSettings
-              ? (a.presetSettings as Record<string, unknown>)
-              : {}),
-          },
+          presetSettings: (() => {
+            const merged = {
+              ...DEFAULT_PRESET_SETTINGS,
+              ...(typeof a.presetSettings === 'object' && a.presetSettings
+                ? (a.presetSettings as Record<string, unknown>)
+                : {}),
+            };
+            if (merged.watermark && typeof merged.watermark === 'object') {
+              merged.watermark = {
+                ...merged.watermark,
+                logoDataUrl: sanitizeLocalImageDataUrl(merged.watermark.logoDataUrl),
+              };
+            }
+            return merged;
+          })(),
           dimensions: typeof a.dimensions === 'string' ? a.dimensions : undefined,
           duration: typeof a.duration === 'string' ? a.duration : undefined,
           durationSeconds: typeof a.durationSeconds === 'number' ? a.durationSeconds : undefined,
           technicalTag: typeof a.technicalTag === 'string' ? a.technicalTag : undefined,
           hasCachedBlob: Boolean(a.hasCachedBlob),
-          thumbnailDataUrl:
-            typeof a.thumbnailDataUrl === 'string' ? a.thumbnailDataUrl : undefined,
+          thumbnailDataUrl: sanitizeLocalImageDataUrl(a.thumbnailDataUrl),
         }))
     : [];
 
@@ -84,7 +94,7 @@ export function migrateProjectRecord(raw: unknown): ProjectRecord | null {
     lastOpenedAt: typeof r.lastOpenedAt === 'number' ? r.lastOpenedAt : now,
     assets,
     activePipelineId: typeof r.activePipelineId === 'string' ? r.activePipelineId : undefined,
-    thumbnailDataUrl: typeof r.thumbnailDataUrl === 'string' ? r.thumbnailDataUrl : undefined,
+    thumbnailDataUrl: sanitizeLocalImageDataUrl(r.thumbnailDataUrl),
     exportSettings: {
       filenameTemplate:
         typeof (r.exportSettings as any)?.filenameTemplate === 'string'
@@ -115,6 +125,25 @@ export function inferProjectTypeFromFiles(files: Array<{ typeCategory: FileTypeC
 export async function createThumbnailDataUrl(file: File): Promise<string | undefined> {
   if (typeof document === 'undefined') return undefined;
   try {
+    if (isHeicFile(file)) {
+      const bmp = await decodeHeicToBitmap(file);
+      try {
+        const maxSide = 320;
+        const scale = Math.min(1, maxSide / Math.max(bmp.width || 1, bmp.height || 1));
+        const w = Math.max(16, Math.round(bmp.width * scale));
+        const h = Math.max(16, Math.round(bmp.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return undefined;
+        ctx.drawImage(bmp, 0, 0, w, h);
+        return canvas.toDataURL('image/jpeg', 0.72);
+      } finally {
+        bmp.close();
+      }
+    }
+
     if (file.type.startsWith('image/')) {
       const url = URL.createObjectURL(file);
       try {
@@ -213,6 +242,21 @@ export async function loadAllProjects(): Promise<ProjectRecord[]> {
   return [];
 }
 
+/**
+ * Strips base64 thumbnail data URLs from a project record so the lightweight
+ * localStorage fallback mirror never hits the 5 MB quota ceiling.
+ */
+export function stripThumbnailsForMirror(project: ProjectRecord): ProjectRecord {
+  return {
+    ...project,
+    thumbnailDataUrl: undefined,
+    assets: project.assets.map((asset) => ({
+      ...asset,
+      thumbnailDataUrl: undefined,
+    })),
+  };
+}
+
 export async function saveProjectRecord(project: ProjectRecord): Promise<void> {
   if (isEphemeralPrivacyMode()) return;
   const normalized = migrateProjectRecord(project);
@@ -232,10 +276,21 @@ export async function saveProjectRecord(project: ProjectRecord): Promise<void> {
     }
   }
 
+  // Update lightweight localStorage mirror directly (no redundant IndexedDB read, no base64 thumbnails)
   try {
-    const existing = await loadAllProjects();
-    const merged = [normalized, ...existing.filter((p) => p.id !== normalized.id)].slice(0, 60);
-    // Store lightweight metadata mirror (omit big thumbnails if quota tight)
+    const mirrorItem = stripThumbnailsForMirror(normalized);
+    let existingMirror: ProjectRecord[] = [];
+    const raw = localStorage.getItem(PROJECTS_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        existingMirror = parsed
+          .map(migrateProjectRecord)
+          .filter((p): p is ProjectRecord => p !== null)
+          .map(stripThumbnailsForMirror);
+      }
+    }
+    const merged = [mirrorItem, ...existingMirror.filter((p) => p.id !== mirrorItem.id)].slice(0, 60);
     localStorage.setItem(PROJECTS_LS_KEY, JSON.stringify(merged));
   } catch {}
 }

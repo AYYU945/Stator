@@ -4,16 +4,18 @@ All notable changes to Stator will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.0] - 2026-11-16 — Stator 1.0 (First Public Release)
+## [1.0.0] - 2026-11-21 — Stator 1.0 (Release Candidate)
 
 ### Added
-* **Multi-Workspace Studio Architecture:** Unified persistent sidebar (`Sidebar`), contextual workspace header (`TopBar`), Home dashboard, Saved Projects (`IndexedDB`), Adaptive Studio (`StatorStudio`), GIF & Animation Studio, Quality Lab, Smart Pipelines, History & Cache, Settings, and Command Palette (`Cmd/Ctrl+K`).
-* **Client-Side Image & Animation Tooling:** OffscreenCanvas Web Worker pool supporting `WEBP`, `PNG`, `JPEG`, native browser `AVIF`, multi-size `.ICO` packaging, baseline `TIFF`, 24-bit `BMP`, custom-tinted watermarks, sprite sheet generation, and Favicon/PWA icon pack ZIP exports.
-* **WebAssembly Video & Audio Studio:** Self-hosted `@ffmpeg/core@0.12.6` (multi-threaded `core-mt` with automatic single-threaded `core-st` fallback), timeline trim/split, multi-resolution ZIP export, `.SRT`/`.VTT` subtitle editor, `-16 LUFS` loudness normalization, silence removal, EQ profiles, and 2-pass `palettegen` GIF / Animated WebP compilation.
-* **Privacy & Accessibility:** Ephemeral Privacy Mode (volatile RAM only), automatic EXIF/container metadata stripping option, `Soft Ivory` (Light) & `Graphite Black` (Dark) Monochrome Luxe themes, Comfortable/Compact density modes, font scaling, high-contrast keyboard focus rings, and OS/manual reduced-motion compliance.
-* **Honest Browser Codec Probing:** Runtime encoder probing disables unsupported browser-dependent targets (such as native AVIF canvas encoding where absent) with clear capability feedback instead of silent fallbacks.
+* **Multi-Workspace Studio Architecture:** Unified persistent sidebar (`Sidebar`), contextual workspace header (`TopBar`), Home dashboard, Saved Projects (`IndexedDB`), Adaptive Studio (`StatorStudio`), GIF & Animation Studio, Quality Lab, Smart Pipelines, History & Cache, Settings, Engine Diagnostics, and Command Palette (`Cmd/Ctrl+K`).
+* **Universal WASM Image Codecs & PDF Export:** Lazy-loaded, offline-cached WebAssembly codecs (`stator-wasm-codecs-v1`) for `HEIC`/`HEIF` decoding (`libheif-js`), universal `AVIF` encoding (`@jsquash/avif`), and lossless `OxiPNG` optimization (`@jsquash/oxipng`), plus adaptive target-MB budgeting with smart downscaling, pre-strip EXIF/GPS inspection (`exifr`), logo & diagonal-tiled watermarks, local Images-to-PDF export (`pdf-lib`), `.ICO`, Favicon/PWA ZIP packs, baseline `TIFF`, and 24-bit `BMP`.
+* **WebCodecs GPU + Multi-Threaded FFmpeg Engine:** Hardware-accelerated video transcoding via `mediabunny` with automatic fallback to self-hosted `@ffmpeg/core-mt@0.12.6` (`SharedArrayBuffer`) or single-threaded `@ffmpeg/core@0.12.6`, selectable engine override in Settings, dual-handle filmstrip trim timeline with keyboard shortcuts (`Space`, `J`/`K`/`L`, `I`/`O`, `S`, arrow stepping), split-at-playhead, multi-resolution ZIP export, `.SRT`/`.VTT` subtitles, EBU R128 `-16 LUFS` audio mastering, and 2-pass `palettegen` GIF / Animated WebP compilation.
+* **Nested Folder Drop, Smart Pipelines & Quality Lab:** Recursive folder drag-and-drop with sanitized ZIP hierarchy preservation, executable multi-step Smart Pipelines, Quality Lab with real-time SSIM/PSNR fidelity benchmarking, and Live Engine Diagnostics with filterable FFmpeg/WebCodecs logs.
+* **Privacy, Security & Licensing Compliance:** Ephemeral Privacy Mode (volatile RAM only), strict CSP headers (`font-src 'self' data:`), SVG sanitization for untrusted previews/watermarks/PDF rasterization, strict local image data-URL validation on project imports, and bundled `THIRD_PARTY_NOTICES.md` + copyleft license notices shipped in `dist/`.
 
 ### Fixed
-* Wired default compression goals, audio normalization, and metadata-stripping preferences from Settings directly into newly staged conversion queue items.
-* Fixed responsive mobile inspector sizing below the `lg` breakpoint and added a horizontal mobile asset switcher strip when inspecting multi-file batches.
-* Wired Brand Kit accent colors directly into watermark canvas rendering and live CropOverlay previews.
+* Persisted `preferredVideoEngine` (`auto` / `webcodecs` / `ffmpeg`) cleanly across reloads in `settingsStore`.
+* Reordered audio mastering filter chains so `-16 LUFS` loudness normalization runs prior to silence trimming (`-50dB` threshold), preventing quiet recordings from being truncated into empty files.
+* Enabled SVG rasterization inside local Images-to-PDF export after sanitizing untrusted markup.
+* Prevented duplicate Workbox precaching of lazy `/assets/*.wasm` chunks and validated WebAssembly magic bytes before storing codec payloads in Cache Storage.
+* Prevented edge clipping of `VideoTrimTimeline` trim handles, added accessible labels across Studio Inspector, Settings, and GIF Studio controls, and unblocked the AVIF Creator Recipe on browsers using universal WASM AVIF encoding.

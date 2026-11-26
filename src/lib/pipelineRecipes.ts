@@ -187,3 +187,179 @@ export function isPipelineCompatibleWithCategory(
   if (recipe.category === 'batch') return true;
   return recipe.category === category;
 }
+
+export interface PipelineStepTemplate {
+  kind: import('../types/pipeline.ts').PipelineStepKind;
+  label: string;
+  defaultSummary: string;
+  defaultPatch: Partial<PresetSettings>;
+}
+
+export const PIPELINE_STEP_CATALOG: PipelineStepTemplate[] = [
+  {
+    kind: 'resize',
+    label: 'Scale / Resolution Cap',
+    defaultSummary: '1080p HD · Original FPS',
+    defaultPatch: { imageResize: '1080p', videoResolution: '1080p', fpsLimiter: 'original' },
+  },
+  {
+    kind: 'crop-rotate',
+    label: 'Aspect Crop & Orientation',
+    defaultSummary: '16:9 · 0°',
+    defaultPatch: { aspectCrop: '16:9', rotation: 0, flipH: false },
+  },
+  {
+    kind: 'tone-adjust',
+    label: 'Tone & Sharpness Grade',
+    defaultSummary: '+6 contrast · +15 sharpen',
+    defaultPatch: {
+      adjustments: {
+        exposure: 0,
+        contrast: 6,
+        saturation: 4,
+        temperature: 0,
+        sharpen: 15,
+        blur: 0,
+      },
+    },
+  },
+  {
+    kind: 'watermark',
+    label: 'Watermark Overlay',
+    defaultSummary: 'Text · bottom-right · 70%',
+    defaultPatch: {
+      watermark: {
+        enabled: true,
+        mode: 'text',
+        text: '© Stator Studio',
+        position: 'bottom-right',
+        opacity: 0.7,
+        scale: 1,
+        angle: -30,
+        color: '#FFFFFF',
+      },
+    },
+  },
+  {
+    kind: 'trim',
+    label: 'Trim Window (In / Out)',
+    defaultSummary: '0s → 10s',
+    defaultPatch: { trimStart: 0, trimEnd: 10 },
+  },
+  {
+    kind: 'speed',
+    label: 'Playback Speed',
+    defaultSummary: '1.25× speed',
+    defaultPatch: { playbackSpeed: 1.25 },
+  },
+  {
+    kind: 'audio-cleanup',
+    label: 'Audio Cleanup & EQ',
+    defaultSummary: 'High-pass · Compressor · Voice EQ',
+    defaultPatch: { noiseReduce: true, dynamicCompress: true, eqPreset: 'voice', removeSilence: false },
+  },
+  {
+    kind: 'normalize-lufs',
+    label: 'Broadcast Loudness (-16 LUFS)',
+    defaultSummary: 'EBU R128 -16 LUFS',
+    defaultPatch: { normalizeAudio: true },
+  },
+  {
+    kind: 'audio-fade',
+    label: 'Audio Fade In / Out',
+    defaultSummary: 'Fade In 1s · Fade Out 1.5s',
+    defaultPatch: { audioFadeInSec: 1, audioFadeOutSec: 1.5 },
+  },
+  {
+    kind: 'compress-encode',
+    label: 'Compression & Metadata Policy',
+    defaultSummary: 'Quality 84% · CRF Balanced · Strip EXIF',
+    defaultPatch: {
+      imageQuality: 84,
+      videoBitrate: 'balanced',
+      audioBitrate: '192k',
+      stripMetadata: true,
+    },
+  },
+];
+
+export function summarizePipelineStepPatch(
+  kind: import('../types/pipeline.ts').PipelineStepKind,
+  patch: Partial<PresetSettings>
+): string {
+  switch (kind) {
+    case 'resize': {
+      const res = patch.imageResize || patch.videoResolution || 'original';
+      const fps = patch.fpsLimiter && patch.fpsLimiter !== 'original' ? ` · ${patch.fpsLimiter}fps` : '';
+      return `${res}${fps}`;
+    }
+    case 'crop-rotate': {
+      const parts = [
+        patch.aspectCrop && patch.aspectCrop !== 'original' ? patch.aspectCrop : 'Original aspect',
+        patch.rotation ? `${patch.rotation}°` : null,
+        patch.flipH ? 'Flip H' : null,
+      ].filter(Boolean);
+      return parts.join(' · ');
+    }
+    case 'tone-adjust': {
+      const a = patch.adjustments;
+      if (!a) return 'Neutral tone';
+      const parts = [
+        a.exposure ? `Exp ${a.exposure > 0 ? '+' : ''}${a.exposure}` : null,
+        a.contrast ? `Con ${a.contrast > 0 ? '+' : ''}${a.contrast}` : null,
+        a.saturation ? `Sat ${a.saturation > 0 ? '+' : ''}${a.saturation}` : null,
+        a.sharpen ? `Sharp +${a.sharpen}` : null,
+      ].filter(Boolean);
+      return parts.length > 0 ? parts.join(' · ') : 'Neutral tone';
+    }
+    case 'watermark': {
+      const w = patch.watermark;
+      if (!w) return 'Watermark disabled';
+      const mode = (w.mode || 'text').toUpperCase();
+      return `${mode} · ${w.text || 'Logo'} · ${Math.round((w.opacity ?? 0.7) * 100)}%`;
+    }
+    case 'trim':
+      return `${patch.trimStart ?? 0}s → ${patch.trimEnd ?? 'End'}s`;
+    case 'speed':
+      return `${(patch.playbackSpeed ?? 1).toFixed(2)}× playback`;
+    case 'audio-cleanup': {
+      const parts = [
+        patch.noiseReduce ? 'High-pass' : null,
+        patch.dynamicCompress ? 'Compressor' : null,
+        patch.removeSilence ? 'Strip silence' : null,
+        patch.eqPreset && patch.eqPreset !== 'flat' ? `EQ: ${patch.eqPreset}` : null,
+      ].filter(Boolean);
+      return parts.length > 0 ? parts.join(' · ') : 'Clean passthrough';
+    }
+    case 'normalize-lufs':
+      return patch.normalizeAudio ? 'EBU R128 -16 LUFS' : 'Loudness bypass';
+    case 'audio-fade':
+      return `In ${patch.audioFadeInSec ?? 0}s · Out ${patch.audioFadeOutSec ?? 0}s`;
+    case 'compress-encode': {
+      const parts = [
+        typeof patch.imageQuality === 'number' ? `Img ${patch.imageQuality}%` : null,
+        patch.videoBitrate ? `Vid ${patch.videoBitrate}` : null,
+        patch.audioBitrate ? `Aud ${patch.audioBitrate}` : null,
+        patch.stripMetadata ? 'Strip EXIF' : null,
+      ].filter(Boolean);
+      return parts.join(' · ') || 'Standard encode';
+    }
+    default:
+      return 'Configured';
+  }
+}
+
+export function createPipelineStepFromKind(
+  kind: import('../types/pipeline.ts').PipelineStepKind
+): import('../types/pipeline.ts').PipelineStep {
+  const tpl = PIPELINE_STEP_CATALOG.find((t) => t.kind === kind) || PIPELINE_STEP_CATALOG[0];
+  return {
+    id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    kind: tpl.kind,
+    label: tpl.label,
+    enabled: true,
+    summary: tpl.defaultSummary,
+    patch: structuredClone(tpl.defaultPatch),
+  };
+}
+

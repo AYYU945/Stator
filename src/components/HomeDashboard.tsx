@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { ProjectRecord, ProjectType } from '../types/project.ts';
 import { formatRelativeTime } from '../types/history.ts';
+import { DroppedMediaFile, extractFilesFromDataTransfer } from '../utils/folderDrop.ts';
 
 export interface HomeDashboardProps {
   projects: ProjectRecord[];
@@ -37,7 +38,7 @@ export interface HomeDashboardProps {
   onDeleteProject: (projectId: string) => void;
   onExportProjectJson: (projectId: string) => void;
   onImportProjectJson: (file: File) => void;
-  onImportMediaFiles: (files: File[]) => void;
+  onImportMediaFiles: (files: Array<File | DroppedMediaFile>) => void;
   onLoadSamples: () => void;
   onOpenAllProjects: () => void;
 }
@@ -206,9 +207,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               onDrop={(e) => {
                 e.preventDefault();
                 setIsDragActive(false);
-                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                  onImportMediaFiles(Array.from(e.dataTransfer.files));
-                }
+                void extractFilesFromDataTransfer(e.dataTransfer).then((dropped) => {
+                  if (dropped.length > 0) onImportMediaFiles(dropped);
+                });
               }}
               className={`rounded-2xl border border-dashed transition-colors px-6 py-14 sm:py-16 text-center flex flex-col items-center justify-center gap-5 ${
                 isDragActive
@@ -222,10 +223,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
               <div className="space-y-1.5 max-w-md">
                 <p className="text-base font-medium text-[var(--stator-fg)]">
-                  {isDragActive ? 'Drop media to open Studio' : 'Drop media files or browse from disk'}
+                  {isDragActive ? 'Drop files or folders to open Studio' : 'Drop media files, folders, or browse from disk'}
                 </p>
                 <p className="text-[13px] text-[var(--stator-fg-muted)] leading-relaxed">
-                  MP4, MOV, MKV, WAV, MP3, FLAC, PNG, JPEG, WebP, or AVIF · Paste from clipboard with ⌘V
+                  MP4, MOV, MKV, WAV, MP3, FLAC, PNG, JPEG, WebP, AVIF, or HEIC · Paste with ⌘V
                 </p>
               </div>
 
@@ -604,14 +605,36 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                           >
                             Open
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteProject(proj.id)}
-                            aria-label={`Delete ${proj.name}`}
-                            className="p-1.5 rounded-lg text-[var(--stator-fg-muted)] hover:text-[var(--stator-danger)] cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {confirmDeleteId === proj.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteProject(proj.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="px-2 py-1 rounded bg-[var(--stator-danger)] text-white text-[11px] font-medium cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-1.5 py-1 rounded text-[11px] text-[var(--stator-fg-muted)] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(proj.id)}
+                              aria-label={`Delete ${proj.name}`}
+                              className="p-1.5 rounded-lg text-[var(--stator-fg-muted)] hover:text-[var(--stator-danger)] cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -633,9 +656,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 onDrop={(e) => {
                   e.preventDefault();
                   setIsDragActive(false);
-                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                    onImportMediaFiles(Array.from(e.dataTransfer.files));
-                  }
+                  void extractFilesFromDataTransfer(e.dataTransfer).then((dropped) => {
+                    if (dropped.length > 0) onImportMediaFiles(dropped);
+                  });
                 }}
                 onClick={() => mediaInputRef.current?.click()}
                 role="button"

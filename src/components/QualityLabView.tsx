@@ -3,11 +3,16 @@ import {
   FlaskConical,
   Upload,
   Play,
+  Pause,
   Loader2,
   Download,
   Check,
   Columns,
   SplitSquareHorizontal,
+  Flame,
+  Plus,
+  Trash2,
+  Volume2,
 } from 'lucide-react';
 import {
   DEFAULT_PRESET_SETTINGS,
@@ -15,10 +20,20 @@ import {
   QueueItem,
   formatFileSize,
 } from '../types/queue.ts';
-import { convertClientImage, computeImagePSNR } from '../utils/converter.ts';
-import { probeImageEncoderSupport } from '../utils/formatCapabilities.ts';
+import { convertClientImage } from '../utils/converter.ts';
+import { analyzeImageQualityAndDiff, ImageQualityMetrics } from '../utils/qualityMetrics.ts';
 import { ffmpegManager } from '../utils/ffmpegManager.ts';
 import { BeforeAfterSlider } from './inspector/BeforeAfterSlider.tsx';
+
+interface CandidateSlotConfig {
+  id: string;
+  label: string;
+  targetFormat: string;
+  imageQuality: number;
+  imageResize: PresetSettings['imageResize'];
+  videoBitrate: PresetSettings['videoBitrate'];
+  audioBitrate: PresetSettings['audioBitrate'];
+}
 
 interface CandidateOutput {
   id: string;
@@ -28,7 +43,8 @@ interface CandidateOutput {
   url: string;
   blob: Blob;
   sizeBytes: number;
-  psnrDb?: number | null;
+  metrics?: ImageQualityMetrics | null;
+  diffDataUrl?: string | null;
   elapsedSec: string;
   dimensions?: string;
 }
@@ -37,6 +53,82 @@ export interface QualityLabViewProps {
   queue: QueueItem[];
   onApplyCandidatePreset: (format: string, preset: PresetSettings) => void;
   onToast: (msg: string) => void;
+}
+
+function defaultSlotsForType(kind: 'image' | 'audio' | 'video'): CandidateSlotConfig[] {
+  if (kind === 'audio') {
+    return [
+      {
+        id: 'slot-1',
+        label: 'MP3 192k (-16 LUFS)',
+        targetFormat: 'MP3',
+        imageQuality: 85,
+        imageResize: 'original',
+        videoBitrate: 'balanced',
+        audioBitrate: '192k',
+      },
+      {
+        id: 'slot-2',
+        label: 'MP3 128k Compact',
+        targetFormat: 'MP3',
+        imageQuality: 85,
+        imageResize: 'original',
+        videoBitrate: 'balanced',
+        audioBitrate: '128k',
+      },
+    ];
+  }
+  if (kind === 'video') {
+    return [
+      {
+        id: 'slot-1',
+        label: 'MP4 High (CRF 18)',
+        targetFormat: 'MP4',
+        imageQuality: 85,
+        imageResize: 'original',
+        videoBitrate: 'high',
+        audioBitrate: '192k',
+      },
+      {
+        id: 'slot-2',
+        label: 'MP4 Compact (CRF 28)',
+        targetFormat: 'MP4',
+        imageQuality: 85,
+        imageResize: 'original',
+        videoBitrate: 'compact',
+        audioBitrate: '128k',
+      },
+    ];
+  }
+  return [
+    {
+      id: 'slot-1',
+      label: 'WebP Balanced (82%)',
+      targetFormat: 'WEBP',
+      imageQuality: 82,
+      imageResize: 'original',
+      videoBitrate: 'balanced',
+      audioBitrate: '192k',
+    },
+    {
+      id: 'slot-2',
+      label: 'WebP Compact (62%)',
+      targetFormat: 'WEBP',
+      imageQuality: 62,
+      imageResize: 'original',
+      videoBitrate: 'balanced',
+      audioBitrate: '192k',
+    },
+    {
+      id: 'slot-3',
+      label: 'JPEG High (86%)',
+      targetFormat: 'JPEG',
+      imageQuality: 86,
+      imageResize: 'original',
+      videoBitrate: 'balanced',
+      audioBitrate: '192k',
+    },
+  ];
 }
 
 export const QualityLabView: React.FC<QualityLabViewProps> = ({
@@ -50,15 +142,36 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<CandidateOutput[]>([]);
   const [activeCandidateId, setActiveCandidateId] = useState<string>('');
-  const [viewMode, setViewMode] = useState<'split' | 'side-by-side'>('split');
+  const [viewMode, setViewMode] = useState<'split' | 'side-by-side' | 'diff'>('split');
+  const [diffGain, setDiffGain] = useState<4 | 8 | 16>(8);
   const [isRunning, setIsRunning] = useState(false);
+
+  const activeSourceFile: File | null =
+    localFile || availableSources.find((q) => q.id === selectedQueueId)?.file || null;
+
+  const sourceKind: 'image' | 'audio' | 'video' = activeSourceFile?.type.startsWith('audio/')
+    ? 'audio'
+    : activeSourceFile?.type.startsWith('video/')
+    ? 'video'
+    : 'image';
+
+  const [slots, setSlots] = useState<CandidateSlotConfig[]>(() => defaultSlotsForType('image'));
+
+  // Synced A/B audio/video refs
+  const mediaARef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
+  const mediaBRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
+  const [abPlaying, setAbPlaying] = useState(false);
+  const [abActiveTrack, setAbActiveTrack] = useState<'A' | 'B'>('B');
+  const [abTime, setAbTime] = useState(0);
+  const [abDuration, setAbDuration] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const candidatesRef = useRef<CandidateOutput[]>([]);
   candidatesRef.current = candidates;
 
-  const activeSourceFile: File | null =
-    localFile || availableSources.find((q) => q.id === selectedQueueId)?.file || null;
+  useEffect(() => {
+    setSlots(defaultSlotsForType(sourceKind));
+  }, [sourceKind]);
 
   useEffect(() => {
     if (!activeSourceFile) {
@@ -76,10 +189,64 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
     };
   }, []);
 
+  // Re-generate pixel diff heatmap when user switches amplification gain (4x / 8x / 16x)
+  useEffect(() => {
+    if (!activeSourceFile || sourceKind !== 'image' || candidates.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      const updated = await Promise.all(
+        candidates.map(async (c) => {
+          const analysis = await analyzeImageQualityAndDiff(activeSourceFile, c.blob, diffGain);
+          return analysis
+            ? { ...c, metrics: analysis.metrics, diffDataUrl: analysis.diffDataUrl }
+            : c;
+        })
+      );
+      if (!cancelled) {
+        setCandidates(updated);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [diffGain]);
+
+  // Apply solo A/B mute switching cleanly
+  useEffect(() => {
+    if (mediaARef.current) mediaARef.current.muted = abActiveTrack !== 'A';
+    if (mediaBRef.current) mediaBRef.current.muted = abActiveTrack !== 'B';
+  }, [abActiveTrack, activeCandidateId]);
+
   const clearCandidates = () => {
     candidates.forEach((c) => URL.revokeObjectURL(c.url));
     setCandidates([]);
     setActiveCandidateId('');
+    setAbPlaying(false);
+    setAbTime(0);
+  };
+
+  const updateSlot = (id: string, patch: Partial<CandidateSlotConfig>) => {
+    setSlots((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  };
+
+  const addSlot = () => {
+    if (slots.length >= 4) return;
+    const base = defaultSlotsForType(sourceKind)[0];
+    setSlots((prev) => [
+      ...prev,
+      {
+        ...base,
+        id: `slot-${Date.now()}`,
+        label: `Candidate ${prev.length + 1}`,
+        imageQuality: 75,
+      },
+    ]);
+  };
+
+  const removeSlot = (id: string) => {
+    if (slots.length <= 2) return;
+    setSlots((prev) => prev.filter((s) => s.id !== id));
   };
 
   const runComparison = async () => {
@@ -91,107 +258,66 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
     setIsRunning(true);
 
     try {
-      const isImage = activeSourceFile.type.startsWith('image/');
-      const isAudio = activeSourceFile.type.startsWith('audio/');
-
-      if (isImage) {
-        const avifOk = await probeImageEncoderSupport('image/avif');
-        const specs: Array<{ label: string; format: string; preset: PresetSettings }> = [
-          {
-            label: 'WebP Balanced (82%)',
-            format: 'WEBP',
-            preset: { ...DEFAULT_PRESET_SETTINGS, imageQuality: 82 },
-          },
-          avifOk
-            ? {
-                label: 'AVIF High Efficiency (74%)',
-                format: 'AVIF',
-                preset: { ...DEFAULT_PRESET_SETTINGS, imageQuality: 74 },
-              }
-            : {
-                label: 'WebP Compact (62%)',
-                format: 'WEBP',
-                preset: { ...DEFAULT_PRESET_SETTINGS, imageQuality: 62 },
-              },
-          {
-            label: 'JPEG High (86%)',
-            format: 'JPEG',
-            preset: { ...DEFAULT_PRESET_SETTINGS, imageQuality: 86 },
-          },
-        ];
-
-        const built: CandidateOutput[] = [];
-        for (const spec of specs) {
-          const t0 = performance.now();
-          const res = await convertClientImage(activeSourceFile, spec.format, spec.preset);
-          const psnr = await computeImagePSNR(activeSourceFile, res.blob);
-          built.push({
-            id: `cand-${built.length}-${Date.now()}`,
-            label: spec.label,
-            targetFormat: spec.format,
-            preset: spec.preset,
-            url: res.url,
-            blob: res.blob,
-            sizeBytes: res.sizeBytes,
-            psnrDb: psnr,
-            elapsedSec: `${((performance.now() - t0) / 1000).toFixed(2)}s`,
-            dimensions: `${res.width} × ${res.height}`,
-          });
-        }
+      if (sourceKind === 'image') {
+        // Genuine parallel image encoding across the OffscreenCanvas worker pool
+        const built = await Promise.all(
+          slots.map(async (slot, idx) => {
+            const preset: PresetSettings = {
+              ...DEFAULT_PRESET_SETTINGS,
+              imageQuality: slot.imageQuality,
+              imageResize: slot.imageResize,
+            };
+            const t0 = performance.now();
+            const res = await convertClientImage(activeSourceFile, slot.targetFormat, preset);
+            const analysis = await analyzeImageQualityAndDiff(
+              activeSourceFile,
+              res.blob,
+              diffGain
+            );
+            return {
+              id: `cand-${idx}-${Date.now()}`,
+              label: slot.label || `${slot.targetFormat} (${slot.imageQuality}%)`,
+              targetFormat: slot.targetFormat,
+              preset,
+              url: res.url,
+              blob: res.blob,
+              sizeBytes: res.sizeBytes,
+              metrics: analysis?.metrics || null,
+              diffDataUrl: analysis?.diffDataUrl || null,
+              elapsedSec: `${((performance.now() - t0) / 1000).toFixed(2)}s`,
+              dimensions: `${res.width} × ${res.height}`,
+            } satisfies CandidateOutput;
+          })
+        );
         setCandidates(built);
         setActiveCandidateId(built[0]?.id || '');
-        onToast(`Encoded ${built.length} real candidates for visual & PSNR comparison`);
-      } else if (isAudio) {
-        const specs = [
-          {
-            label: 'MP3 192 kbps (-16 LUFS)',
-            format: 'MP3',
-            preset: { ...DEFAULT_PRESET_SETTINGS, audioBitrate: '192k' as const, normalizeAudio: true },
-          },
-          {
-            label: 'MP3 128 kbps Compact',
-            format: 'MP3',
-            preset: { ...DEFAULT_PRESET_SETTINGS, audioBitrate: '128k' as const, normalizeAudio: false },
-          },
-        ];
-        const built: CandidateOutput[] = [];
-        for (const spec of specs) {
-          const res = await ffmpegManager.transcodeMedia(activeSourceFile, spec.format, () => {}, spec.preset);
-          built.push({
-            id: `cand-${built.length}-${Date.now()}`,
-            label: spec.label,
-            targetFormat: spec.format,
-            preset: spec.preset,
-            url: res.url,
-            blob: res.blob,
-            sizeBytes: res.sizeBytes,
-            elapsedSec: res.duration,
-          });
-        }
-        setCandidates(built);
-        setActiveCandidateId(built[0]?.id || '');
-        onToast('Audio candidates ready for A/B listening');
+        onToast(`Encoded ${built.length} candidates in parallel with PSNR + SSIM + Diff Heatmap`);
       } else {
-        const specs = [
-          {
-            label: 'MP4 High (CRF 18)',
-            format: 'MP4',
-            preset: { ...DEFAULT_PRESET_SETTINGS, videoBitrate: 'high' as const },
-          },
-          {
-            label: 'MP4 Compact (CRF 28)',
-            format: 'MP4',
-            preset: { ...DEFAULT_PRESET_SETTINGS, videoBitrate: 'compact' as const },
-          },
-        ];
         const built: CandidateOutput[] = [];
-        for (const spec of specs) {
-          const res = await ffmpegManager.transcodeMedia(activeSourceFile, spec.format, () => {}, spec.preset);
+        for (let idx = 0; idx < slots.length; idx++) {
+          const slot = slots[idx];
+          const preset: PresetSettings =
+            sourceKind === 'audio'
+              ? {
+                  ...DEFAULT_PRESET_SETTINGS,
+                  audioBitrate: slot.audioBitrate,
+                  normalizeAudio: idx === 0,
+                }
+              : {
+                  ...DEFAULT_PRESET_SETTINGS,
+                  videoBitrate: slot.videoBitrate,
+                };
+          const res = await ffmpegManager.transcodeMedia(
+            activeSourceFile,
+            slot.targetFormat,
+            () => {},
+            preset
+          );
           built.push({
-            id: `cand-${built.length}-${Date.now()}`,
-            label: spec.label,
-            targetFormat: spec.format,
-            preset: spec.preset,
+            id: `cand-${idx}-${Date.now()}`,
+            label: slot.label || `${slot.targetFormat} #${idx + 1}`,
+            targetFormat: slot.targetFormat,
+            preset,
             url: res.url,
             blob: res.blob,
             sizeBytes: res.sizeBytes,
@@ -200,7 +326,7 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
         }
         setCandidates(built);
         setActiveCandidateId(built[0]?.id || '');
-        onToast('Video comparison encodes complete');
+        onToast(`${sourceKind === 'audio' ? 'Audio' : 'Video'} candidates ready for synced A/B playback`);
       }
     } catch (err: any) {
       onToast(err?.message || 'Quality Lab benchmark failed');
@@ -209,8 +335,35 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
     }
   };
 
+  const toggleSyncedPlayback = () => {
+    const a = mediaARef.current;
+    const b = mediaBRef.current;
+    if (!a || !b) return;
+    if (abPlaying) {
+      a.pause();
+      b.pause();
+      setAbPlaying(false);
+    } else {
+      const targetTime = a.currentTime;
+      b.currentTime = targetTime;
+      a.muted = abActiveTrack !== 'A';
+      b.muted = abActiveTrack !== 'B';
+      void Promise.all([a.play().catch(() => {}), b.play().catch(() => {})]);
+      setAbPlaying(true);
+    }
+  };
+
+  const seekSyncedMedia = (sec: number) => {
+    setAbTime(sec);
+    if (mediaARef.current) mediaARef.current.currentTime = sec;
+    if (mediaBRef.current) mediaBRef.current.currentTime = sec;
+  };
+
   const activeCandidate = candidates.find((c) => c.id === activeCandidateId) || candidates[0] || null;
-  const isImageSource = activeSourceFile?.type.startsWith('image/');
+  const bestSsimId =
+    sourceKind === 'image' && candidates.length > 0
+      ? [...candidates].sort((a, b) => (b.metrics?.ssim ?? 0) - (a.metrics?.ssim ?? 0))[0]?.id
+      : null;
 
   return (
     <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
@@ -233,13 +386,13 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
         <div>
           <p className="text-xs font-medium text-[var(--stator-fg-muted)] mb-1 inline-flex items-center gap-1.5">
             <FlaskConical className="w-3.5 h-3.5" />
-            <span>Encoder comparison &amp; visual verification</span>
+            <span>Encoder comparison, SSIM/PSNR &amp; diff analysis</span>
           </p>
           <h2 className="text-2xl font-semibold tracking-tight text-[var(--stator-fg)]">
             Quality Lab
           </h2>
           <p className="text-xs sm:text-sm text-[var(--stator-fg-muted)] mt-1">
-            Run real parallel encodes across codecs and bitrates, inspect pixel PSNR (dB) on images, and pick the best size-to-quality trade-off.
+            Configure custom candidate slots, encode in parallel, inspect PSNR/SSIM &amp; amplified pixel-diff heatmaps, or audition synced A/B audio and video.
           </p>
         </div>
 
@@ -298,54 +451,138 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
         </div>
       ) : (
         <div className="space-y-6">
-          {/* Source Summary Strip */}
-          <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs">
-              <span className="font-mono uppercase text-[var(--stator-fg-subtle)] mr-2">Reference:</span>
-              <span className="font-semibold text-[var(--stator-fg)]">{activeSourceFile.name}</span>
-              <span className="font-mono text-[var(--stator-fg-muted)] ml-2">
-                {formatFileSize(activeSourceFile.size)}
-              </span>
+          {/* Candidate Matrix Configurator */}
+          <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs">
+                <span className="font-mono uppercase text-[var(--stator-fg-subtle)] mr-2">Reference:</span>
+                <span className="font-semibold text-[var(--stator-fg)]">{activeSourceFile.name}</span>
+                <span className="font-mono text-[var(--stator-fg-muted)] ml-2 tabular-nums">
+                  {formatFileSize(activeSourceFile.size)}
+                </span>
+              </div>
+              {slots.length < 4 && (
+                <button
+                  type="button"
+                  onClick={addSlot}
+                  className="h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add Candidate ({slots.length}/4)</span>
+                </button>
+              )}
             </div>
 
-            {isImageSource && candidates.length > 0 && (
-              <div className="inline-flex rounded-lg border border-[var(--stator-border)] bg-[var(--stator-surface-2)] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('split')}
-                  className={`h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
-                    viewMode === 'split'
-                      ? 'bg-[var(--stator-surface)] text-[var(--stator-fg)] shadow-xs'
-                      : 'text-[var(--stator-fg-muted)]'
-                  }`}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {slots.map((slot, idx) => (
+                <div
+                  key={slot.id}
+                  className="p-2.5 rounded-lg bg-[var(--stator-surface-2)]/60 border border-[var(--stator-border)] space-y-2"
                 >
-                  <SplitSquareHorizontal className="w-3.5 h-3.5" />
-                  <span>Split Slider</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('side-by-side')}
-                  className={`h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
-                    viewMode === 'side-by-side'
-                      ? 'bg-[var(--stator-surface)] text-[var(--stator-fg)] shadow-xs'
-                      : 'text-[var(--stator-fg-muted)]'
-                  }`}
-                >
-                  <Columns className="w-3.5 h-3.5" />
-                  <span>Side-by-Side</span>
-                </button>
-              </div>
-            )}
+                  <div className="flex items-center justify-between gap-1">
+                    <input
+                      type="text"
+                      value={slot.label}
+                      onChange={(e) => updateSlot(slot.id, { label: e.target.value })}
+                      className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-[var(--stator-fg)] focus:outline-none"
+                    />
+                    {slots.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() => removeSlot(slot.id)}
+                        aria-label={`Remove candidate ${idx + 1}`}
+                        className="p-1 text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={slot.targetFormat}
+                      onChange={(e) => updateSlot(slot.id, { targetFormat: e.target.value })}
+                      className="h-7 px-1.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)]"
+                    >
+                      {sourceKind === 'image' ? (
+                        <>
+                          <option value="WEBP">WEBP</option>
+                          <option value="JPEG">JPEG</option>
+                          <option value="PNG">PNG</option>
+                          <option value="AVIF">AVIF</option>
+                        </>
+                      ) : sourceKind === 'audio' ? (
+                        <>
+                          <option value="MP3">MP3</option>
+                          <option value="AAC">AAC</option>
+                          <option value="OGG">OGG</option>
+                          <option value="WAV">WAV</option>
+                        </>
+                      ) : (
+                        <>
+                          <option value="MP4">MP4</option>
+                          <option value="WEBM">WEBM</option>
+                        </>
+                      )}
+                    </select>
+
+                    {sourceKind === 'image' ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={15}
+                          max={100}
+                          value={slot.imageQuality}
+                          onChange={(e) =>
+                            updateSlot(slot.id, {
+                              imageQuality: Math.max(15, Math.min(100, Number(e.target.value) || 80)),
+                            })
+                          }
+                          aria-label="Candidate quality"
+                          className="w-full h-7 px-1.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)]"
+                        />
+                        <span className="text-[10px] font-mono text-[var(--stator-fg-subtle)]">%</span>
+                      </div>
+                    ) : sourceKind === 'audio' ? (
+                      <select
+                        value={slot.audioBitrate}
+                        onChange={(e) =>
+                          updateSlot(slot.id, { audioBitrate: e.target.value as any })
+                        }
+                        className="h-7 px-1.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)]"
+                      >
+                        <option value="320k">320k</option>
+                        <option value="192k">192k</option>
+                        <option value="128k">128k</option>
+                        <option value="64k">64k</option>
+                      </select>
+                    ) : (
+                      <select
+                        value={slot.videoBitrate}
+                        onChange={(e) =>
+                          updateSlot(slot.id, { videoBitrate: e.target.value as any })
+                        }
+                        className="h-7 px-1.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg)]"
+                      >
+                        <option value="high">High</option>
+                        <option value="balanced">Balanced</option>
+                        <option value="compact">Compact</option>
+                      </select>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Candidate Results Grid */}
           {candidates.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
               {candidates.map((cand) => {
                 const deltaPct = Math.round(
                   ((activeSourceFile.size - cand.sizeBytes) / activeSourceFile.size) * 100
                 );
                 const isSelected = cand.id === activeCandidate?.id;
+                const isHighestFidelity = cand.id === bestSsimId;
                 return (
                   <div
                     key={cand.id}
@@ -357,14 +594,16 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-semibold text-[var(--stator-fg)]">{cand.label}</p>
-                        <p className="text-[11px] font-mono text-[var(--stator-fg-muted)] mt-0.5">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[var(--stator-fg)] truncate">
+                          {cand.label}
+                        </p>
+                        <p className="text-[11px] font-mono text-[var(--stator-fg-muted)] mt-0.5 tabular-nums">
                           {cand.dimensions ? `${cand.dimensions} · ` : ''}
                           {cand.elapsedSec}
                         </p>
                       </div>
-                      <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-[var(--stator-surface-2)] text-[var(--stator-fg)]">
+                      <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[var(--stator-surface-2)] text-[var(--stator-fg)] shrink-0">
                         {cand.targetFormat}
                       </span>
                     </div>
@@ -382,10 +621,23 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                       </span>
                     </div>
 
-                    {typeof cand.psnrDb === 'number' && (
-                      <p className="text-[11px] font-mono text-[var(--stator-fg-muted)]">
-                        Pixel Fidelity: <strong>{cand.psnrDb} dB PSNR</strong>
-                      </p>
+                    {cand.metrics && (
+                      <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-[var(--stator-border)] text-[11px] font-mono tabular-nums">
+                        <div>
+                          <span className="text-[var(--stator-fg-subtle)] block text-[10px]">PSNR</span>
+                          <span className="font-semibold text-[var(--stator-fg)]">
+                            {cand.metrics.psnrDb} dB
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[var(--stator-fg-subtle)] block text-[10px]">
+                            SSIM {isHighestFidelity ? '★' : ''}
+                          </span>
+                          <span className="font-semibold text-[var(--stator-fg)]">
+                            {cand.metrics.ssim.toFixed(4)}
+                          </span>
+                        </div>
+                      </div>
                     )}
 
                     <div className="flex items-center gap-1.5 pt-2 border-t border-[var(--stator-border)]">
@@ -396,7 +648,7 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                         className="flex-1 h-8 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1"
                       >
                         <Download className="w-3 h-3" />
-                        <span>Download</span>
+                        <span>Save</span>
                       </a>
                       <button
                         type="button"
@@ -418,8 +670,64 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
 
           {/* Visual / Playback Stage */}
           {activeCandidate && localPreviewUrl && (
-            <div className="rounded-xl bg-[#101112] border border-[#313338] p-4">
-              {isImageSource ? (
+            <div className="rounded-xl bg-[#101112] border border-[#313338] p-4 space-y-3">
+              {sourceKind === 'image' && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex rounded-lg border border-[#313338] bg-[#18191B] p-0.5">
+                    {(
+                      [
+                        { id: 'split', label: 'Split Slider', icon: SplitSquareHorizontal },
+                        { id: 'side-by-side', label: 'Side-by-Side', icon: Columns },
+                        { id: 'diff', label: 'Pixel Diff Heatmap', icon: Flame },
+                      ] as const
+                    ).map((m) => {
+                      const Icon = m.icon;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setViewMode(m.id)}
+                          className={`h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                            viewMode === m.id
+                              ? 'bg-[#292A2D] text-white'
+                              : 'text-[#A0A3A9] hover:text-white'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span>{m.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {viewMode === 'diff' && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono text-[#B4B5B8]">
+                      <span>Gain:</span>
+                      {([4, 8, 16] as const).map((g) => (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => setDiffGain(g)}
+                          className={`h-6 px-2 rounded border cursor-pointer ${
+                            diffGain === g
+                              ? 'bg-[#F4F3F0] text-[#101112] border-transparent font-semibold'
+                              : 'bg-[#18191B] border-[#313338] text-[#B4B5B8]'
+                          }`}
+                        >
+                          {g}×
+                        </button>
+                      ))}
+                      {activeCandidate.metrics && (
+                        <span className="ml-2 text-[#8E9196]">
+                          MAE {activeCandidate.metrics.meanAbsDiff}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {sourceKind === 'image' ? (
                 viewMode === 'split' ? (
                   <BeforeAfterSlider
                     originalUrl={localPreviewUrl}
@@ -428,6 +736,33 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                     convertedLabel={`${activeCandidate.label} · ${formatFileSize(activeCandidate.sizeBytes)}`}
                     heightClass="h-[320px] sm:h-[400px]"
                   />
+                ) : viewMode === 'diff' && activeCandidate.diffDataUrl ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-mono text-[#B4B5B8]">
+                        Candidate: {activeCandidate.label}
+                      </p>
+                      <div className="h-[320px] rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden">
+                        <img
+                          src={activeCandidate.url}
+                          alt="Candidate"
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-mono text-[#B4B5B8]">
+                        Amplified Pixel Difference ({diffGain}× · dark = identical, bright = error)
+                      </p>
+                      <div className="h-[320px] rounded-lg bg-[#101112] border border-[#313338] flex items-center justify-center overflow-hidden">
+                        <img
+                          src={activeCandidate.diffDataUrl}
+                          alt="Pixel difference heatmap"
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-2">
@@ -448,35 +783,140 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                     </div>
                   </div>
                 )
-              ) : activeSourceFile.type.startsWith('audio/') ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[#F4F3F0]">
-                  <div className="p-3 rounded-lg bg-[#1B1C1F] border border-[#313338] space-y-2">
-                    <p className="text-xs font-mono text-[#B4B5B8]">
-                      Original ({formatFileSize(activeSourceFile.size)})
-                    </p>
-                    <audio src={localPreviewUrl} controls className="w-full" />
-                  </div>
-                  <div className="p-3 rounded-lg bg-[#1B1C1F] border border-[#313338] space-y-2">
-                    <p className="text-xs font-mono text-[#B4B5B8]">
-                      {activeCandidate.label} ({formatFileSize(activeCandidate.sizeBytes)})
-                    </p>
-                    <audio src={activeCandidate.url} controls className="w-full" />
-                  </div>
-                </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[#F4F3F0]">
-                  <div className="space-y-2">
-                    <p className="text-xs font-mono text-[#B4B5B8]">
-                      Original ({formatFileSize(activeSourceFile.size)})
-                    </p>
-                    <video src={localPreviewUrl} controls className="w-full max-h-[300px] rounded-lg bg-black" />
+                /* Synced A/B Audio or Video Playback Deck */
+                <div className="space-y-3 text-[#F4F3F0]">
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-[#18191B] border border-[#313338]">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={toggleSyncedPlayback}
+                        className="h-8 px-3 rounded-md bg-[#F4F3F0] text-[#101112] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {abPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                        <span>{abPlaying ? 'Pause Synced A/B' : 'Play Synced A/B'}</span>
+                      </button>
+                      <div className="inline-flex rounded-md border border-[#313338] bg-[#101112] p-0.5 text-[11px] font-mono">
+                        <button
+                          type="button"
+                          onClick={() => setAbActiveTrack('A')}
+                          className={`px-2.5 py-1 rounded inline-flex items-center gap-1 cursor-pointer ${
+                            abActiveTrack === 'A'
+                              ? 'bg-[#292A2D] text-white font-semibold'
+                              : 'text-[#8E9196]'
+                          }`}
+                        >
+                          <Volume2 className="w-3 h-3" />
+                          Listen A (Source)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAbActiveTrack('B')}
+                          className={`px-2.5 py-1 rounded inline-flex items-center gap-1 cursor-pointer ${
+                            abActiveTrack === 'B'
+                              ? 'bg-[#292A2D] text-white font-semibold'
+                              : 'text-[#8E9196]'
+                          }`}
+                        >
+                          <Volume2 className="w-3 h-3" />
+                          Listen B (Candidate)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-1 min-w-[180px] max-w-md">
+                      <span className="text-[11px] font-mono tabular-nums text-[#B4B5B8]">
+                        {abTime.toFixed(1)}s
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={Math.max(1, abDuration)}
+                        step={0.1}
+                        value={abTime}
+                        onChange={(e) => seekSyncedMedia(Number(e.target.value))}
+                        aria-label="Synced A/B timeline scrubber"
+                        className="flex-1 stator-slider"
+                      />
+                      <span className="text-[11px] font-mono tabular-nums text-[#8E9196]">
+                        {abDuration.toFixed(1)}s
+                      </span>
+                    </div>
                   </div>
-                  <div className="space-y-2">
-                    <p className="text-xs font-mono text-[#B4B5B8]">
-                      {activeCandidate.label} ({formatFileSize(activeCandidate.sizeBytes)})
-                    </p>
-                    <video src={activeCandidate.url} controls className="w-full max-h-[300px] rounded-lg bg-black" />
-                  </div>
+
+                  {sourceKind === 'audio' ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div
+                        className={`p-3 rounded-lg bg-[#1B1C1F] border space-y-2 ${
+                          abActiveTrack === 'A' ? 'border-white' : 'border-[#313338]'
+                        }`}
+                      >
+                        <p className="text-xs font-mono text-[#B4B5B8]">
+                          A · Original ({formatFileSize(activeSourceFile.size)})
+                        </p>
+                        <audio
+                          ref={(el) => {
+                            mediaARef.current = el;
+                          }}
+                          src={localPreviewUrl}
+                          controls
+                          onLoadedMetadata={(e) => setAbDuration(e.currentTarget.duration || 0)}
+                          onTimeUpdate={(e) => setAbTime(e.currentTarget.currentTime)}
+                          onEnded={() => setAbPlaying(false)}
+                          className="w-full"
+                        />
+                      </div>
+                      <div
+                        className={`p-3 rounded-lg bg-[#1B1C1F] border space-y-2 ${
+                          abActiveTrack === 'B' ? 'border-white' : 'border-[#313338]'
+                        }`}
+                      >
+                        <p className="text-xs font-mono text-[#B4B5B8]">
+                          B · {activeCandidate.label} ({formatFileSize(activeCandidate.sizeBytes)})
+                        </p>
+                        <audio
+                          ref={(el) => {
+                            mediaBRef.current = el;
+                          }}
+                          src={activeCandidate.url}
+                          controls
+                          className="w-full"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <p className="text-xs font-mono text-[#B4B5B8]">
+                          A · Original ({formatFileSize(activeSourceFile.size)})
+                        </p>
+                        <video
+                          ref={(el) => {
+                            mediaARef.current = el;
+                          }}
+                          src={localPreviewUrl}
+                          controls
+                          onLoadedMetadata={(e) => setAbDuration(e.currentTarget.duration || 0)}
+                          onTimeUpdate={(e) => setAbTime(e.currentTarget.currentTime)}
+                          onEnded={() => setAbPlaying(false)}
+                          className="w-full max-h-[300px] rounded-lg bg-black"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <p className="text-xs font-mono text-[#B4B5B8]">
+                          B · {activeCandidate.label} ({formatFileSize(activeCandidate.sizeBytes)})
+                        </p>
+                        <video
+                          ref={(el) => {
+                            mediaBRef.current = el;
+                          }}
+                          src={activeCandidate.url}
+                          controls
+                          className="w-full max-h-[300px] rounded-lg bg-black"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

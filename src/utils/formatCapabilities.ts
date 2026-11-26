@@ -8,7 +8,7 @@ const RAW_EXTENSIONS = new Set([
 ]);
 
 const SUPPORTED_IMAGE_EXTS = new Set([
-  'PNG', 'JPG', 'JPEG', 'WEBP', 'AVIF', 'GIF', 'BMP', 'ICO', 'SVG',
+  'PNG', 'JPG', 'JPEG', 'WEBP', 'AVIF', 'GIF', 'BMP', 'ICO', 'SVG', 'HEIC', 'HEIF',
 ]);
 
 const SUPPORTED_VIDEO_EXTS = new Set([
@@ -265,6 +265,15 @@ export async function verifyOutputBlob(
       bytes[2] === 0x67 &&
       bytes[3] === 0x53;
     if (!isOgg) return { ok: false, error: 'Output failed OGG header validation.' };
+  } else if (fmt === 'AVIF') {
+    // ISO BMFF ftyp box header at bytes 4..7 ('ftyp')
+    const isFtyp =
+      bytes.length >= 12 &&
+      bytes[4] === 0x66 &&
+      bytes[5] === 0x74 &&
+      bytes[6] === 0x79 &&
+      bytes[7] === 0x70;
+    if (!isFtyp) return { ok: false, error: 'Output failed AVIF ISOBMFF header validation.' };
   } else if (fmt === 'FLAC') {
     const isFlac =
       bytes.length >= 4 &&

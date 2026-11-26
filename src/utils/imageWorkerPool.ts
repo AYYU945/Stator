@@ -6,6 +6,7 @@ export interface ImageConversionResult {
   width: number;
   height: number;
   sizeBytes: number;
+  engineUsed?: 'canvas' | 'wasm-codec';
 }
 
 interface ImageJob {
@@ -62,7 +63,7 @@ class ImageWorkerPool {
   }
 
   private handleWorkerMessage(worker: Worker, e: MessageEvent) {
-    const { id, success, blob, width, height, sizeBytes, error } = e.data || {};
+    const { id, success, blob, width, height, sizeBytes, engineUsed, error } = e.data || {};
     const job = this.jobMap.get(id);
 
     this.busyWorkers.delete(worker);
@@ -74,7 +75,7 @@ class ImageWorkerPool {
         job.reject(new DOMException('Conversion cancelled by user', 'AbortError'));
       } else if (success && blob) {
         const url = URL.createObjectURL(blob);
-        job.resolve({ blob, url, width, height, sizeBytes });
+        job.resolve({ blob, url, width, height, sizeBytes, engineUsed });
       } else {
         job.reject(new Error(error || 'Worker image conversion error'));
       }

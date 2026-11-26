@@ -16,6 +16,8 @@ import {
   Music,
   Plus,
   Trash2,
+  ScanSearch,
+  ImagePlus,
 } from 'lucide-react';
 import {
   DEFAULT_ADJUSTMENTS,
@@ -32,12 +34,17 @@ import {
 } from '../../utils/compressionEngine.ts';
 import { probeImageEncoderSupport } from '../../utils/formatCapabilities.ts';
 import { parseSubtitlesText, serializeCuesToSrt } from '../../utils/subtitles.ts';
+import { hasActiveWatermark } from '../../utils/watermarkRenderer.ts';
+import { svgMarkupToSafeDataUrl } from '../../utils/mediaSecurity.ts';
 import { ToggleSwitch } from '../ui/Primitives.tsx';
+import { ExifInspectorModal } from './ExifInspectorModal.tsx';
 
 export interface StudioInspectorProps {
   item: QueueItem | null;
   onUpdateTargetFormat: (id: string, format: string) => void;
   onUpdatePresetSettings: (id: string, settings: PresetSettings, label?: string) => void;
+  onPreviewPresetSettings?: (id: string, settings: PresetSettings) => void;
+  onCommitPresetGesture?: (id: string, settings: PresetSettings, label?: string) => void;
   onStartConversion: (id: string) => void;
   onCancelConversion: (id: string) => void;
   onReconnectFile: (id: string, file: File) => void;
@@ -51,6 +58,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   item,
   onUpdateTargetFormat,
   onUpdatePresetSettings,
+  onPreviewPresetSettings,
+  onCommitPresetGesture,
   onStartConversion,
   onCancelConversion,
   onReconnectFile,
@@ -63,12 +72,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   const [showTonePanel, setShowTonePanel] = useState(false);
   const [showWatermarkPanel, setShowWatermarkPanel] = useState(false);
   const [showSubtitlesPanel, setShowSubtitlesPanel] = useState(false);
+  const [showExifModal, setShowExifModal] = useState(false);
   const [avifSupported, setAvifSupported] = useState(true);
   const [webpSupported, setWebpSupported] = useState(true);
 
   const reconnectInputRef = useRef<HTMLInputElement>(null);
   const subtitleInputRef = useRef<HTMLInputElement>(null);
   const replaceAudioInputRef = useRef<HTMLInputElement>(null);
+  const watermarkLogoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     probeImageEncoderSupport('image/avif').then(setAvifSupported);
@@ -90,21 +101,49 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   const adjustments = preset.adjustments || { ...DEFAULT_ADJUSTMENTS };
   const watermark = preset.watermark || {
     enabled: false,
+    mode: 'text' as const,
     text: '',
     position: 'bottom-right' as const,
     opacity: 0.75,
+    scale: 1,
+    angle: -30,
   };
+  const wmActive = hasActiveWatermark(watermark);
   const formats = TARGET_FORMAT_OPTIONS[item.typeCategory] || [];
 
   const updatePreset = (patch: Partial<PresetSettings>, label: string) => {
     onUpdatePresetSettings(item.id, { ...preset, ...patch }, label);
   };
 
+  const previewPreset = (patch: Partial<PresetSettings>) => {
+    const next = { ...preset, ...patch };
+    if (onPreviewPresetSettings) {
+      onPreviewPresetSettings(item.id, next);
+    } else {
+      onUpdatePresetSettings(item.id, next);
+    }
+  };
+
+  const commitPreset = (patch: Partial<PresetSettings>, label: string) => {
+    const next = { ...preset, ...patch };
+    if (onCommitPresetGesture) {
+      onCommitPresetGesture(item.id, next, label);
+    } else {
+      onUpdatePresetSettings(item.id, next, label);
+    }
+  };
+
   const feasibility = evaluateTargetSizeFeasibility(
     item.typeCategory,
     preset.targetMaxSizeMb,
     item.durationSeconds,
-    item.sizeBytes
+    item.sizeBytes,
+    {
+      trimStart: preset.trimStart,
+      trimEnd: preset.trimEnd,
+      playbackSpeed: preset.playbackSpeed,
+      audioMuted: preset.videoAudioBitrate === 'mute',
+    }
   );
 
   const handleImportSubtitles = async (file: File) => {
@@ -164,6 +203,59 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           e.target.value = '';
         }}
       />
+      <input
+        ref={watermarkLogoInputRef}
+        type="file"
+        accept="image/png,image/svg+xml,image/webp,image/jpeg"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            const isSvg = f.type === 'image/svg+xml' || /\.svg$/i.test(f.name);
+            if (isSvg) {
+              f.text()
+                .then((raw) => {
+                  const safeUrl = svgMarkupToSafeDataUrl(raw);
+                  updatePreset(
+                    {
+                      watermark: {
+                        ...watermark,
+                        enabled: true,
+                        mode: watermark.mode === 'tiled' ? 'tiled' : 'logo',
+                        logoDataUrl: safeUrl,
+                      },
+                    },
+                    'Upload watermark logo'
+                  );
+                  onToast(`Loaded sanitized SVG watermark logo: ${f.name}`);
+                })
+                .catch(() => {
+                  onToast('Could not read SVG watermark file.');
+                });
+            } else {
+              const reader = new FileReader();
+              reader.onload = () => {
+                if (typeof reader.result === 'string') {
+                  updatePreset(
+                    {
+                      watermark: {
+                        ...watermark,
+                        enabled: true,
+                        mode: watermark.mode === 'tiled' ? 'tiled' : 'logo',
+                        logoDataUrl: reader.result,
+                      },
+                    },
+                    'Upload watermark logo'
+                  );
+                  onToast(`Loaded watermark logo: ${f.name}`);
+                }
+              };
+              reader.readAsDataURL(f);
+            }
+          }
+          e.target.value = '';
+        }}
+      />
 
       {/* Scrollable Inspector Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
@@ -203,12 +295,16 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono font-medium text-[var(--stator-fg)] cursor-pointer"
             >
               {formats.map((fmt) => {
-                const disabled =
-                  (fmt === 'AVIF' && !avifSupported) || (fmt === 'WEBP' && !webpSupported);
+                const disabled = fmt === 'WEBP' && !webpSupported;
+                const isAvifWasm = fmt === 'AVIF' && !avifSupported;
                 return (
                   <option key={fmt} value={fmt} disabled={disabled}>
                     {fmt}
-                    {disabled ? ' (Browser unsupported)' : ''}
+                    {disabled
+                      ? ' (Browser unsupported)'
+                      : isAvifWasm
+                      ? ' (WASM Encoder)'
+                      : ''}
                   </option>
                 );
               })}
@@ -216,9 +312,9 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             {item.typeCategory === 'image' && (!avifSupported || !webpSupported) && (
               <p className="mt-1 text-[11px] text-[var(--stator-fg-subtle)] leading-snug">
                 {!avifSupported && !webpSupported
-                  ? 'Native AVIF and WebP canvas encoding are unavailable in this browser.'
+                  ? 'AVIF uses Stator’s lazy-cached libaom WASM encoder; native WebP canvas encoding is unavailable in this browser.'
                   : !avifSupported
-                  ? 'Native AVIF encoding is unavailable in this browser runtime; WebP, PNG, and JPEG remain full-speed.'
+                  ? 'AVIF exports automatically via Stator’s self-hosted libaom WASM encoder (cached locally after first use).'
                   : 'Native WebP canvas encoding is unavailable in this browser runtime.'}
               </p>
             )}
@@ -266,16 +362,18 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
-                    min={0.5}
+                    min={item.typeCategory === 'image' ? 0.02 : 0.5}
                     max={1500}
-                    step={0.5}
-                    value={preset.targetMaxSizeMb ?? 10}
-                    onChange={(e) =>
+                    step={item.typeCategory === 'image' ? 0.05 : 0.5}
+                    value={preset.targetMaxSizeMb ?? (item.typeCategory === 'image' ? 0.5 : 10)}
+                    onChange={(e) => {
+                      const floor = item.typeCategory === 'image' ? 0.02 : 0.5;
+                      const parsed = Number(e.target.value);
                       updatePreset(
-                        { targetMaxSizeMb: Math.max(0.5, Number(e.target.value) || 1) },
+                        { targetMaxSizeMb: Number.isFinite(parsed) && parsed > 0 ? Math.max(floor, parsed) : floor },
                         'Target size budget'
-                      )
-                    }
+                      );
+                    }}
                     aria-label="Target maximum size in MB"
                     className="w-24 h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono tabular-nums text-[var(--stator-fg)]"
                   />
@@ -300,6 +398,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   Resize
                 </label>
                 <select
+                  aria-label="Image resize preset"
                   value={preset.imageResize}
                   onChange={(e) => updatePreset({ imageResize: e.target.value as any }, 'Resize preset')}
                   className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
@@ -318,6 +417,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   Aspect Crop
                 </label>
                 <select
+                  aria-label="Image aspect crop"
                   value={preset.aspectCrop || 'original'}
                   onChange={(e) => updatePreset({ aspectCrop: e.target.value as any }, 'Aspect crop')}
                   className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
@@ -356,6 +456,22 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               </div>
             )}
 
+            {item.file && (
+              <button
+                type="button"
+                onClick={() => onGenerateIconPack(item)}
+                className="w-full h-8 px-3 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Package className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
+                <span>Generate Favicon &amp; PWA Icon Pack ZIP</span>
+              </button>
+            )}
+          </section>
+        )}
+
+        {/* SHARED VISUAL CONTROLS (IMAGE + VIDEO): ROTATE/FLIP, TONE/FILTERS, WATERMARK */}
+        {(item.typeCategory === 'image' || item.typeCategory === 'video') && (
+          <section className="space-y-2.5 pt-3 border-t border-[var(--stator-border)]">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -415,11 +531,30 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                         max={slider.max}
                         value={adjustments[slider.key]}
                         onChange={(e) =>
-                          updatePreset(
+                          previewPreset({
+                            adjustments: {
+                              ...adjustments,
+                              [slider.key]: Number(e.target.value),
+                            },
+                          })
+                        }
+                        onPointerUp={(e) =>
+                          commitPreset(
                             {
                               adjustments: {
                                 ...adjustments,
-                                [slider.key]: Number(e.target.value),
+                                [slider.key]: Number(e.currentTarget.value),
+                              },
+                            },
+                            `Adjust ${slider.label}`
+                          )
+                        }
+                        onKeyUp={(e) =>
+                          commitPreset(
+                            {
+                              adjustments: {
+                                ...adjustments,
+                                [slider.key]: Number(e.currentTarget.value),
                               },
                             },
                             `Adjust ${slider.label}`
@@ -433,14 +568,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               )}
             </div>
 
-            {/* Watermark Accordion */}
+            {/* Watermark Accordion (Text / Logo Image / Diagonal Tiled) */}
             <div className="rounded-lg border border-[var(--stator-border)] overflow-hidden">
               <button
                 type="button"
                 onClick={() => setShowWatermarkPanel((v) => !v)}
                 className="w-full px-3 py-2 bg-[var(--stator-surface-2)]/60 flex items-center justify-between text-xs font-medium text-[var(--stator-fg)] cursor-pointer"
               >
-                <span>Watermark {watermark.enabled && watermark.text ? '· Active' : ''}</span>
+                <span>Watermark {wmActive ? `· ${(watermark.mode || 'text').toUpperCase()}` : ''}</span>
                 {showWatermarkPanel ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
               </button>
               {showWatermarkPanel && (
@@ -455,83 +590,218 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                       ariaLabel="Enable watermark"
                     />
                   </div>
-                  <input
-                    type="text"
-                    value={watermark.text}
-                    onChange={(e) =>
-                      updatePreset(
-                        { watermark: { ...watermark, enabled: true, text: e.target.value } },
-                        'Edit watermark text'
-                      )
-                    }
-                    placeholder="© Your Name / Brand"
-                    className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
-                  />
-                  <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
-                    <select
-                      value={watermark.position}
-                      onChange={(e) =>
-                        updatePreset(
-                          { watermark: { ...watermark, position: e.target.value as any } },
-                          'Watermark position'
-                        )
-                      }
-                      className="h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
-                    >
-                      <option value="bottom-right">Bottom Right</option>
-                      <option value="bottom-left">Bottom Left</option>
-                      <option value="top-right">Top Right</option>
-                      <option value="top-left">Top Left</option>
-                      <option value="center">Center</option>
-                    </select>
-                    <input
-                      type="color"
-                      value={watermark.color || '#FFFFFF'}
-                      onChange={(e) =>
-                        updatePreset(
-                          { watermark: { ...watermark, enabled: true, color: e.target.value } },
-                          'Watermark color'
-                        )
-                      }
-                      aria-label="Watermark tint color"
-                      title="Watermark text color"
-                      className="w-9 h-8 p-0.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] cursor-pointer"
-                    />
+
+                  {/* Mode Selector */}
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'text', label: 'Text' },
+                        { id: 'logo', label: 'Logo' },
+                        { id: 'tiled', label: 'Tiled' },
+                      ] as const
+                    ).map((m) => {
+                      const active = (watermark.mode || 'text') === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            updatePreset(
+                              { watermark: { ...watermark, enabled: true, mode: m.id } },
+                              `Watermark mode: ${m.label}`
+                            )
+                          }
+                          className={`h-7 rounded text-[11px] font-medium border cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
+                              : 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg-muted)]'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-mono text-[var(--stator-fg-subtle)]">
-                      Opacity {Math.round((watermark.opacity ?? 0.75) * 100)}%
-                    </span>
+
+                  {(watermark.mode || 'text') !== 'logo' && (
                     <input
-                      type="range"
-                      min={0.15}
-                      max={1}
-                      step={0.05}
-                      value={watermark.opacity}
+                      type="text"
+                      value={watermark.text}
                       onChange={(e) =>
                         updatePreset(
-                          { watermark: { ...watermark, opacity: Number(e.target.value) } },
-                          'Watermark opacity'
+                          { watermark: { ...watermark, enabled: true, text: e.target.value } },
+                          'Edit watermark text'
                         )
                       }
-                      className="flex-1 stator-slider"
-                      aria-label="Watermark opacity"
+                      placeholder="© Your Name / Brand"
+                      className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
                     />
+                  )}
+
+                  {((watermark.mode || 'text') === 'logo' || (watermark.mode || 'text') === 'tiled') && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => watermarkLogoInputRef.current?.click()}
+                        className="flex-1 h-8 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        <span>{watermark.logoDataUrl ? 'Replace Logo PNG/SVG' : 'Upload Logo PNG/SVG'}</span>
+                      </button>
+                      {watermark.logoDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updatePreset(
+                              { watermark: { ...watermark, logoDataUrl: undefined } },
+                              'Clear watermark logo'
+                            )
+                          }
+                          className="h-8 px-2 rounded-md border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg-muted)] hover:text-[var(--stator-danger)] cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {(watermark.mode || 'text') !== 'tiled' && (
+                    <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
+                      <select
+                        aria-label="Watermark position"
+                        value={watermark.position}
+                        onChange={(e) =>
+                          updatePreset(
+                            { watermark: { ...watermark, position: e.target.value as any } },
+                            'Watermark position'
+                          )
+                        }
+                        className="h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+                      >
+                        <option value="bottom-right">Bottom Right</option>
+                        <option value="bottom-left">Bottom Left</option>
+                        <option value="top-right">Top Right</option>
+                        <option value="top-left">Top Left</option>
+                        <option value="center">Center</option>
+                      </select>
+                      {(watermark.mode || 'text') === 'text' && (
+                        <input
+                          type="color"
+                          value={watermark.color || '#FFFFFF'}
+                          onChange={(e) =>
+                            updatePreset(
+                              { watermark: { ...watermark, enabled: true, color: e.target.value } },
+                              'Watermark color'
+                            )
+                          }
+                          aria-label="Watermark tint color"
+                          title="Watermark text color"
+                          className="w-9 h-8 p-0.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] cursor-pointer"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className="w-20 text-[10px] font-mono text-[var(--stator-fg-subtle)]">
+                        Opacity {Math.round((watermark.opacity ?? 0.75) * 100)}%
+                      </span>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={1}
+                        step={0.05}
+                        value={watermark.opacity}
+                        onChange={(e) =>
+                          previewPreset({
+                            watermark: { ...watermark, opacity: Number(e.target.value) },
+                          })
+                        }
+                        onPointerUp={(e) =>
+                          commitPreset(
+                            { watermark: { ...watermark, opacity: Number(e.currentTarget.value) } },
+                            'Watermark opacity'
+                          )
+                        }
+                        onKeyUp={(e) =>
+                          commitPreset(
+                            { watermark: { ...watermark, opacity: Number(e.currentTarget.value) } },
+                            'Watermark opacity'
+                          )
+                        }
+                        className="flex-1 stator-slider"
+                        aria-label="Watermark opacity"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-20 text-[10px] font-mono text-[var(--stator-fg-subtle)]">
+                        Scale {(watermark.scale ?? 1).toFixed(1)}×
+                      </span>
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={2.2}
+                        step={0.1}
+                        value={watermark.scale ?? 1}
+                        onChange={(e) =>
+                          previewPreset({
+                            watermark: { ...watermark, scale: Number(e.target.value) },
+                          })
+                        }
+                        onPointerUp={(e) =>
+                          commitPreset(
+                            { watermark: { ...watermark, scale: Number(e.currentTarget.value) } },
+                            'Watermark scale'
+                          )
+                        }
+                        onKeyUp={(e) =>
+                          commitPreset(
+                            { watermark: { ...watermark, scale: Number(e.currentTarget.value) } },
+                            'Watermark scale'
+                          )
+                        }
+                        className="flex-1 stator-slider"
+                        aria-label="Watermark scale"
+                      />
+                    </div>
+                    {(watermark.mode || 'text') === 'tiled' && (
+                      <div className="flex items-center gap-2">
+                        <span className="w-20 text-[10px] font-mono text-[var(--stator-fg-subtle)]">
+                          Angle {watermark.angle ?? -30}°
+                        </span>
+                        <input
+                          type="range"
+                          min={-60}
+                          max={60}
+                          step={5}
+                          value={watermark.angle ?? -30}
+                          onChange={(e) =>
+                            previewPreset({
+                              watermark: { ...watermark, angle: Number(e.target.value) },
+                            })
+                          }
+                          onPointerUp={(e) =>
+                            commitPreset(
+                              { watermark: { ...watermark, angle: Number(e.currentTarget.value) } },
+                              'Watermark angle'
+                            )
+                          }
+                          onKeyUp={(e) =>
+                            commitPreset(
+                              { watermark: { ...watermark, angle: Number(e.currentTarget.value) } },
+                              'Watermark angle'
+                            )
+                          }
+                          className="flex-1 stator-slider"
+                          aria-label="Watermark tilt angle"
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
             </div>
-
-            {item.file && (
-              <button
-                type="button"
-                onClick={() => onGenerateIconPack(item)}
-                className="w-full h-8 px-3 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Package className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
-                <span>Generate Favicon &amp; PWA Icon Pack ZIP</span>
-              </button>
-            )}
           </section>
         )}
 
@@ -544,6 +814,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   Resolution
                 </label>
                 <select
+                  aria-label="Video resolution"
                   value={preset.videoResolution}
                   onChange={(e) => updatePreset({ videoResolution: e.target.value as any }, 'Video resolution')}
                   className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
@@ -561,6 +832,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   Frame Rate
                 </label>
                 <select
+                  aria-label="Video frame rate"
                   value={preset.fpsLimiter}
                   onChange={(e) => updatePreset({ fpsLimiter: e.target.value as any }, 'Frame rate')}
                   className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
@@ -579,6 +851,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   Playback Speed
                 </label>
                 <select
+                  aria-label="Video playback speed"
                   value={String(preset.playbackSpeed || 1)}
                   onChange={(e) => updatePreset({ playbackSpeed: Number(e.target.value) }, 'Video speed')}
                   className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
@@ -596,6 +869,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   Aspect Crop
                 </label>
                 <select
+                  aria-label="Video aspect crop"
                   value={preset.aspectCrop || 'original'}
                   onChange={(e) => updatePreset({ aspectCrop: e.target.value as any }, 'Video aspect crop')}
                   className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
@@ -802,6 +1076,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 </label>
                 <input
                   type="number"
+                  aria-label="Audio fade in seconds"
                   min={0}
                   max={15}
                   step={0.5}
@@ -816,6 +1091,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 </label>
                 <input
                   type="number"
+                  aria-label="Audio fade out seconds"
                   min={0}
                   max={15}
                   step={0.5}
@@ -832,6 +1108,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   EQ Profile
                 </label>
                 <select
+                  aria-label="Audio EQ profile"
                   value={preset.eqPreset || 'flat'}
                   onChange={(e) => updatePreset({ eqPreset: e.target.value as any }, 'Audio EQ')}
                   className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
@@ -848,11 +1125,18 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 </label>
                 <input
                   type="range"
+                  aria-label="Audio volume percentage"
                   min={20}
                   max={200}
                   step={5}
                   value={preset.volumePercent ?? 100}
-                  onChange={(e) => updatePreset({ volumePercent: Number(e.target.value) }, 'Volume gain')}
+                  onChange={(e) => previewPreset({ volumePercent: Number(e.target.value) })}
+                  onPointerUp={(e) =>
+                    commitPreset({ volumePercent: Number(e.currentTarget.value) }, 'Volume gain')
+                  }
+                  onKeyUp={(e) =>
+                    commitPreset({ volumePercent: Number(e.currentTarget.value) }, 'Volume gain')
+                  }
                   className="w-full stator-slider mt-2"
                 />
               </div>
@@ -881,10 +1165,17 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   </div>
                   <input
                     type="range"
+                    aria-label="Image encoder quality"
                     min={10}
                     max={100}
                     value={preset.imageQuality}
-                    onChange={(e) => updatePreset({ imageQuality: Number(e.target.value) }, 'Image quality')}
+                    onChange={(e) => previewPreset({ imageQuality: Number(e.target.value) })}
+                    onPointerUp={(e) =>
+                      commitPreset({ imageQuality: Number(e.currentTarget.value) }, 'Image quality')
+                    }
+                    onKeyUp={(e) =>
+                      commitPreset({ imageQuality: Number(e.currentTarget.value) }, 'Image quality')
+                    }
                     className="w-full stator-slider"
                   />
                 </div>
@@ -897,6 +1188,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                       CRF / Bitrate
                     </label>
                     <select
+                      aria-label="Video CRF or bitrate"
                       value={preset.videoBitrate}
                       onChange={(e) => updatePreset({ videoBitrate: e.target.value as any }, 'Video bitrate')}
                       className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
@@ -912,6 +1204,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                       Video Audio
                     </label>
                     <select
+                      aria-label="Video audio bitrate"
                       value={preset.videoAudioBitrate || 'original'}
                       onChange={(e) => updatePreset({ videoAudioBitrate: e.target.value as any }, 'Video audio bitrate')}
                       className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
@@ -934,6 +1227,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                         Bitrate
                       </label>
                       <select
+                        aria-label="Audio bitrate"
                         value={preset.audioBitrate}
                         onChange={(e) => updatePreset({ audioBitrate: e.target.value as any }, 'Audio bitrate')}
                         className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
@@ -950,6 +1244,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                         Sample Rate
                       </label>
                       <select
+                        aria-label="Audio sample rate"
                         value={preset.audioSampleRate || 'original'}
                         onChange={(e) => updatePreset({ audioSampleRate: e.target.value as any }, 'Sample rate')}
                         className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
@@ -1000,6 +1295,17 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   ariaLabel="Strip EXIF and container metadata"
                 />
               </div>
+
+              {item.file && (
+                <button
+                  type="button"
+                  onClick={() => setShowExifModal(true)}
+                  className="w-full h-8 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ScanSearch className="w-3.5 h-3.5" />
+                  <span>Inspect EXIF &amp; Metadata</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1066,6 +1372,18 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           </a>
         )}
       </div>
+
+      <ExifInspectorModal
+        open={showExifModal}
+        file={item.file || null}
+        category={item.typeCategory}
+        dimensions={item.dimensions}
+        duration={item.duration}
+        streamMetadata={item.streamMetadata}
+        stripMetadataEnabled={Boolean(preset.stripMetadata)}
+        onToggleStripMetadata={(next) => updatePreset({ stripMetadata: next }, 'Strip metadata')}
+        onClose={() => setShowExifModal(false)}
+      />
     </div>
   );
 };

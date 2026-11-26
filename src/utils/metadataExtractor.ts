@@ -1,4 +1,5 @@
 import { formatFileSize } from '../types/queue.ts';
+import { decodeHeicToBitmap, isHeicFile } from './wasmImageCodecs.ts';
 
 export interface ExtractedMetadata {
   dimensions?: string;
@@ -21,7 +22,7 @@ export async function extractFileMetadata(file: File): Promise<ExtractedMetadata
   const sizeFormatted = formatFileSize(file.size);
   const isImage =
     file.type.startsWith('image/') ||
-    /\.(png|jpe?g|webp|avif|gif|bmp|svg|ico)$/i.test(file.name);
+    /\.(png|jpe?g|webp|avif|gif|bmp|svg|ico|heic|heif)$/i.test(file.name);
   const isVideo =
     file.type.startsWith('video/') ||
     /\.(mp4|webm|mkv|mov|avi|wmv|m4v|ts|ogv)$/i.test(file.name);
@@ -31,6 +32,16 @@ export async function extractFileMetadata(file: File): Promise<ExtractedMetadata
 
   if (isImage) {
     try {
+      if (isHeicFile(file, file.name)) {
+        const bitmap = await decodeHeicToBitmap(file);
+        const w = bitmap.width;
+        const h = bitmap.height;
+        bitmap.close();
+        return {
+          dimensions: `${w}x${h}`,
+          technicalTag: `${w}x${h} • ${sizeFormatted}`,
+        };
+      }
       if (typeof createImageBitmap !== 'undefined') {
         const bitmap = await createImageBitmap(file);
         const w = bitmap.width;

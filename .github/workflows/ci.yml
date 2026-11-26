@@ -38,8 +38,15 @@ jobs:
       - name: Production Vite + PWA build
         run: bun run build
 
-      - name: Verify bundled WASM and PWA artifacts
+      - name: Verify bundled WASM, PWA, and license notice artifacts
         run: |
           test -s dist/wasm/core-mt/ffmpeg-core.wasm
           test -s dist/wasm/core-st/ffmpeg-core.wasm
+          test -s dist/wasm/codecs/avif_enc.wasm
+          test -s dist/wasm/codecs/squoosh_oxipng_bg.wasm
+          test -s dist/wasm/codecs/libheif.wasm
+          test -s dist/wasm/codecs/LIBHEIF_LICENSE.txt
+          test -s dist/wasm/codecs/MEDIABUNNY_LICENSE.txt
+          test -s dist/THIRD_PARTY_NOTICES.md
           test -s dist/manifest.webmanifest
+          test -s dist/sw.js
