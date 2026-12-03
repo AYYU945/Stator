@@ -15,8 +15,10 @@ import {
   FileText,
 } from 'lucide-react';
 import { DEFAULT_PRESET_SETTINGS, QueueItem } from '../../types/queue.ts';
-import { STATOR_TRANSITION } from '../../lib/motion.ts';
+import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
+import { playUiSound } from '../../lib/uiSound.ts';
 import { ffmpegManager } from '../../utils/ffmpegManager.ts';
+import { AnimatedCheckmark, ProgressBar } from '../ui/Primitives.tsx';
 import { ImagesToPdfModal } from './ImagesToPdfModal.tsx';
 
 export interface ExportCenterModalProps {
@@ -117,15 +119,15 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[3px]"
         >
           <motion.div
-            initial={{ opacity: 0, y: 8, scale: 0.985 }}
+            initial={{ opacity: 0, y: 12, scale: 0.975 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 6, scale: 0.985 }}
-            transition={STATOR_TRANSITION.overlay}
+            exit={{ opacity: 0, y: 8, scale: 0.98 }}
+            transition={STATOR_SPRING.sheet}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] shadow-2xl overflow-hidden flex flex-col max-h-[86vh]"
+            className="w-full max-w-2xl rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] stator-modal-sheet overflow-hidden flex flex-col max-h-[86vh]"
           >
             <div className="px-5 py-3.5 border-b border-[var(--stator-border)] flex items-center justify-between">
               <div>
@@ -255,62 +257,73 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
             </div>
           ) : (
             queue.map((item) => (
-              <div key={item.id} className="px-5 py-3 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {item.status === 'completed' ? (
-                    <CheckCircle2 className="w-4 h-4 text-[var(--stator-success)] shrink-0" />
-                  ) : item.status === 'converting' ? (
-                    <Loader2 className="w-4 h-4 text-[var(--stator-fg)] animate-spin shrink-0" />
-                  ) : item.status === 'error' ? (
-                    <AlertCircle className="w-4 h-4 text-[var(--stator-danger)] shrink-0" />
-                  ) : (
-                    <Clock className="w-4 h-4 text-[var(--stator-fg-subtle)] shrink-0" />
-                  )}
+              <div key={item.id} className="px-5 py-3 space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {item.status === 'completed' ? (
+                      <span className="w-4 h-4 rounded-full bg-[var(--stator-success)]/15 text-[var(--stator-success)] inline-flex items-center justify-center shrink-0">
+                        <AnimatedCheckmark className="w-3 h-3" />
+                      </span>
+                    ) : item.status === 'converting' ? (
+                      <Loader2 className="w-4 h-4 text-[var(--stator-fg)] animate-spin shrink-0" />
+                    ) : item.status === 'error' ? (
+                      <AlertCircle className="w-4 h-4 text-[var(--stator-danger)] shrink-0" />
+                    ) : (
+                      <Clock className="w-4 h-4 text-[var(--stator-fg-subtle)] shrink-0" />
+                    )}
 
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[var(--stator-fg)] truncate">
-                      {preserveFolders && item.relativePath
-                        ? item.relativePath.replace(/[^/]+$/, item.outputName || item.name)
-                        : item.outputName || item.name}
-                    </p>
-                    <p className="text-[11px] font-mono text-[var(--stator-fg-subtle)] truncate">
-                      {item.targetFormat}
-                      {item.engineUsed ? ` · ${item.engineUsed}` : ''}
-                      {item.status === 'completed' && item.outputSizeFormatted
-                        ? ` · ${item.outputSizeFormatted} · ${item.reductionBadge || ''}`
-                        : item.status === 'converting'
-                        ? ` · ${item.progress}% ${item.eta || ''}`
-                        : item.status === 'error'
-                        ? ` · ${item.errorMessage || 'Error'}`
-                        : item.needsReconnect
-                        ? ' · Reconnect needed'
-                        : ' · Queued'}
-                    </p>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[var(--stator-fg)] truncate">
+                        {preserveFolders && item.relativePath
+                          ? item.relativePath.replace(/[^/]+$/, item.outputName || item.name)
+                          : item.outputName || item.name}
+                      </p>
+                      <p className="text-[11px] font-mono tabular-nums text-[var(--stator-fg-subtle)] truncate">
+                        {item.targetFormat}
+                        {item.engineUsed ? ` · ${item.engineUsed}` : ''}
+                        {item.status === 'completed' && item.outputSizeFormatted
+                          ? ` · ${item.outputSizeFormatted} · ${item.reductionBadge || ''}`
+                          : item.status === 'converting'
+                          ? ` · ${item.progress}% ${item.eta || ''}`
+                          : item.status === 'error'
+                          ? ` · ${item.errorMessage || 'Error'}`
+                          : item.needsReconnect
+                          ? ' · Reconnect needed'
+                          : ' · Queued'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {item.status === 'completed' && item.outputUrl ? (
+                      <a
+                        href={item.outputUrl}
+                        download={item.outputName || item.name}
+                        onClick={() => playUiSound('click')}
+                        className="h-7 px-2.5 rounded-md bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[11px] font-medium inline-flex items-center gap-1 transition-all duration-150 active:scale-[0.985]"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Save</span>
+                      </a>
+                    ) : item.status === 'error' || item.status === 'ready' ? (
+                      <button
+                        type="button"
+                        disabled={item.needsReconnect}
+                        onClick={() => {
+                          playUiSound('click');
+                          onRetryItem(item.id);
+                        }}
+                        className="h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 transition-colors"
+                      >
+                        {item.status === 'error' ? <RotateCcw className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                        <span>{item.status === 'error' ? 'Retry' : 'Run'}</span>
+                      </button>
+                    ) : null}
                   </div>
                 </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {item.status === 'completed' && item.outputUrl ? (
-                    <a
-                      href={item.outputUrl}
-                      download={item.outputName || item.name}
-                      className="h-7 px-2.5 rounded-md bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
-                    >
-                      <Download className="w-3 h-3" />
-                      <span>Save</span>
-                    </a>
-                  ) : item.status === 'error' || item.status === 'ready' ? (
-                    <button
-                      type="button"
-                      disabled={item.needsReconnect}
-                      onClick={() => onRetryItem(item.id)}
-                      className="h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                    >
-                      {item.status === 'error' ? <RotateCcw className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                      <span>{item.status === 'error' ? 'Retry' : 'Run'}</span>
-                    </button>
-                  ) : null}
-                </div>
+                {item.status === 'converting' && (
+                  <ProgressBar percent={item.progress} active heightClass="h-1" />
+                )}
               </div>
             ))
           )}

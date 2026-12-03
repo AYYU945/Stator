@@ -52,15 +52,15 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 35 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,svg,png,wasm,woff2,ico}'],
-          globIgnores: ['**/wasm/codecs/**', '**/assets/*.wasm'],
+          globIgnores: ['**/wasm/codecs/**', '**/wasm/core-*/**', '**/assets/*.wasm'],
           runtimeCaching: [
             {
-              urlPattern: /\/wasm\/codecs\/.*\.wasm$/i,
+              urlPattern: /\/wasm\/(?:codecs|core-(?:mt|st))\/.*\.wasm$/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'stator-wasm-codecs-v1',
+                cacheName: 'stator-wasm-binaries-v1',
                 expiration: {
-                  maxEntries: 12,
+                  maxEntries: 16,
                   maxAgeSeconds: 60 * 60 * 24 * 90,
                 },
                 cacheableResponse: {

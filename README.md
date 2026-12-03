@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-292A2D?style=flat-square)](./LICENSE)
 [![Architecture](https://img.shields.io/badge/processing-100%25%20local%20WASM-292A2D?style=flat-square)](#architecture)
 
-Stator converts, compresses, trims, and compares video, audio, images, PDFs, and animated GIFs directly in browser memory using hardware-accelerated WebCodecs (`mediabunny`), self-hosted FFmpeg WebAssembly (`@ffmpeg/core`), lazy-loaded WASM image codecs (`libheif-js`, `@jsquash/avif`, `@jsquash/oxipng`), and `OffscreenCanvas` Web Workers. There is no backend server, no account system, no telemetry, and no file upload—your media never leaves your device.
+Stator converts, compresses, trims, and compares video, audio, images, PDFs, and animated GIFs directly in browser memory using browser WebCodecs (`mediabunny`), self-hosted FFmpeg WebAssembly (`@ffmpeg/core`), lazy-loaded WASM image codecs (`libheif-js`, `@jsquash/avif`, `@jsquash/oxipng`), and `OffscreenCanvas` Web Workers. There is no backend server, no account system, no telemetry, and no file upload—your media never leaves your device.
 
 [Features](#features) · [Supported Formats](#supported-formats) · [Quick Start](#quick-start) · [Deployment](#deployment--cross-origin-isolation) · [Architecture](#architecture) · [License](#license--attribution)
 
@@ -15,7 +15,7 @@ Stator converts, compresses, trims, and compares video, audio, images, PDFs, and
 ## Why Stator
 
 - **Zero Network Egress:** Media decoding, transcoding, grading, EXIF inspection, and PDF export run 100% client-side. Typography (`@fontsource-variable/*`) and WebAssembly codecs (`/wasm/`) are self-hosted with offline-ready PWA caching via Workbox and lazy on-demand codec caching (`stator-wasm-codecs-v1`).
-- **Universal Codecs + Honest Probing:** Hardware WebCodecs, `SharedArrayBuffer` multi-threading, and native encoders are probed at runtime—falling back seamlessly to self-hosted FFmpeg WASM and lazy WASM image codecs (`AVIF`, `OxiPNG`, `HEIC` decode) with live diagnostics in Engine Diagnostics.
+- **Universal Codecs + Honest Probing:** WebCodecs support, `SharedArrayBuffer` multi-threading, and native encoders are probed at runtime—falling back seamlessly to self-hosted FFmpeg WASM and lazy WASM image codecs (`AVIF`, `OxiPNG`, `HEIC` decode) with live diagnostics in Engine Diagnostics.
 - **Monochrome Luxe Workspace:** Designed around `Soft Ivory` (Light) and `Graphite Black` (Dark) palettes, keyboard-first navigation (`Cmd/Ctrl + K`), density controls, high-contrast focus rings, and full `prefers-reduced-motion` compliance.
 
 ---
@@ -33,7 +33,7 @@ Stator converts, compresses, trims, and compares video, audio, images, PDFs, and
 - **Smart Compression, Watermarking & PDF Export:** Adaptive target-MB budgeting with smart downscaling, text/logo/diagonal-tiled watermarks, EXIF stripping, local **Images → PDF** export (`pdf-lib`), plus `.ICO`, Favicon/PWA ZIP packs, baseline `TIFF`, and 24-bit `BMP`.
 
 ### Video & Audio Studio
-- **WebCodecs GPU + FFmpeg Fallback:** Hardware-accelerated video transcoding via `mediabunny` when eligible, with automatic fallback to multi-threaded `@ffmpeg/core-mt` or single-threaded `@ffmpeg/core`.
+- **WebCodecs + FFmpeg Fallback:** Browser WebCodecs transcoding via `mediabunny` when compatible (including AAC audio support for `MP4`/`MOV` exports), with automatic fallback to multi-threaded `@ffmpeg/core-mt` or single-threaded `@ffmpeg/core`.
 - **Dual-Handle Trim Timeline & Hotkeys:** Filmstrip timeline with keyboard-accessible In/Out handles, `Space` / `J` / `K` / `L` / `I` / `O` / `S` transport & split hotkeys, and audio track replacement.
 - **Subtitles, Multi-Res & Audio Mastering:** `.SRT`/`.VTT` subtitle editing, multi-resolution ZIP exports (`1080p`, `720p`, `480p`), EBU R128 `-16 LUFS` loudness normalization, silence trimming, dynamic compression, and EQ presets.
 
@@ -54,7 +54,7 @@ Stator converts, compresses, trims, and compares video, audio, images, PDFs, and
 | Media Type | Supported Inputs | Export Targets | Notes |
 | --- | --- | --- | --- |
 | **Images** | `PNG`, `JPG`/`JPEG`, `WEBP`, `AVIF`, `HEIC`/`HEIF`, `GIF`, `BMP`, `ICO`, `SVG` | `WEBP`, `PNG` (OxiPNG), `JPEG`, `AVIF` (Native/WASM), `ICO`, `TIFF`, `BMP`, `GIF`, `PDF`, PWA ZIP | `HEIC`, `AVIF`, and `OxiPNG` WASM codecs lazy-load on first use and cache offline; camera RAW (`CR2`, `NEF`, `ARW`, `DNG`, etc.) must be pre-converted. |
-| **Video** | `MP4`, `MOV`, `MKV`, `WEBM`, `AVI`, `M4V`, `FLV`, `TS`, `OGV` | `MP4`, `WEBM`, `MOV`, `MKV`, `AVI`, `GIF`, Multi-Res ZIP | Uses WebCodecs GPU when compatible, otherwise FFmpeg WASM. Soft caution above `500 MB`; `~1.8 GB` WASM32 `MEMFS` memory guardrail. |
+| **Video** | `MP4`, `MOV`, `MKV`, `WEBM`, `AVI`, `M4V`, `FLV`, `TS`, `OGV` | `MP4`, `WEBM`, `MOV`, `MKV`, `AVI`, `GIF`, Multi-Res ZIP | Uses WebCodecs when compatible (AAC-backed `MP4`/`MOV`, `WEBM`, `MKV`), otherwise falls back to FFmpeg WASM. Soft caution above `500 MB`; `~1.8 GB` WASM32 `MEMFS` memory guardrail. |
 | **Audio** | `MP3`, `WAV`, `AAC`, `OGG`, `FLAC`, `M4A`, `OPUS`, `WMA` | `MP3`, `WAV`, `AAC`, `OGG`, `FLAC` | Supports `-16 LUFS` normalization, silence removal, dynamic compression, EQ, fades, and ID3 tags. |
 
 ---

@@ -36,13 +36,20 @@ import {
 } from '../../types/queue.ts';
 import { ProjectRecord } from '../../types/project.ts';
 import { NavToolId } from '../../types/settings.ts';
-import { STATOR_TRANSITION } from '../../lib/motion.ts';
+import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
+import { playUiSound } from '../../lib/uiSound.ts';
 import { applyCompressionGoalToPreset } from '../../utils/compressionEngine.ts';
 import { ffmpegManager } from '../../utils/ffmpegManager.ts';
 import { generateIconPackZip, generateSpriteSheet } from '../../utils/converter.ts';
 import { buildCanvasFilterString } from '../../utils/imageEncoder.ts';
 import { hasActiveWatermark } from '../../utils/watermarkRenderer.ts';
 import { BeforeAfterSlider } from '../inspector/BeforeAfterSlider.tsx';
+import {
+  AccordionPanel,
+  AnimatedCheckmark,
+  ProgressBar,
+  SegmentedControl,
+} from '../ui/Primitives.tsx';
 import { CropOverlayCanvas } from './CropOverlayCanvas.tsx';
 import { AudioWaveformBar } from './AudioWaveformBar.tsx';
 import { StudioInspector } from './StudioInspector.tsx';
@@ -357,7 +364,10 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
         e.preventDefault();
         setIsDragOver(false);
         void extractFilesFromDataTransfer(e.dataTransfer).then((dropped) => {
-          if (dropped.length > 0) onFilesDropped(dropped);
+          if (dropped.length > 0) {
+            playUiSound('click');
+            onFilesDropped(dropped);
+          }
         });
       }}
       className="flex-1 flex flex-col lg:flex-row min-h-[calc(100vh-3.5rem)] w-full overflow-hidden relative"
@@ -369,11 +379,22 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={STATOR_TRANSITION.micro}
-            className="absolute inset-0 z-40 bg-[var(--stator-cta-bg)]/10 border-2 border-dashed border-[var(--stator-cta-bg)] pointer-events-none flex items-center justify-center"
+            className="absolute inset-0 z-40 bg-[var(--stator-bg)]/70 backdrop-blur-[4px] border-2 border-dashed border-[var(--stator-cta-bg)] pointer-events-none flex items-center justify-center p-6"
           >
-            <div className="px-5 py-3 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] shadow-xl text-sm font-semibold text-[var(--stator-fg)]">
-              Drop files into {project?.name || 'Stator Studio'}
-            </div>
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, y: 4 }}
+              transition={STATOR_SPRING.editorial}
+              className="px-6 py-4 rounded-2xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] stator-modal-sheet text-center space-y-1"
+            >
+              <p className="text-sm font-semibold text-[var(--stator-fg)]">
+                Drop files into {project?.name || 'Stator Studio'}
+              </p>
+              <p className="text-xs text-[var(--stator-fg-muted)]">
+                Staged locally in your Media Bin with zero uploads
+              </p>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -433,74 +454,111 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                 </button>
               </div>
             ) : (
-              queue.map((item) => {
-                const isSelected = selectedIds.includes(item.id);
-                const isActive = activeItem?.id === item.id;
-                return (
-                  <div
-                    key={item.id}
-                    className={`group rounded-lg p-2 border transition-colors flex items-center gap-2 ${
-                      isActive
-                        ? 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)]'
-                        : 'bg-transparent border-transparent hover:bg-[var(--stator-surface-2)]'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => toggleSelectId(item.id)}
-                      aria-label={`Select ${item.name}`}
-                      className="text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] cursor-pointer shrink-0"
+              <AnimatePresence initial={false}>
+                {queue.map((item) => {
+                  const isSelected = selectedIds.includes(item.id);
+                  const isActive = activeItem?.id === item.id;
+                  return (
+                    <motion.div
+                      key={item.id}
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, height: 0, overflow: 'hidden' }}
+                      transition={STATOR_TRANSITION.micro}
+                      className={`group relative rounded-lg p-2 border transition-colors ${
+                        isActive
+                          ? 'border-transparent'
+                          : 'bg-transparent border-transparent hover:bg-[var(--stator-surface-2)]/70'
+                      }`}
                     >
-                      {isSelected ? (
-                        <CheckSquare className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
-                      ) : (
-                        <Square className="w-3.5 h-3.5" />
+                      {isActive && (
+                        <motion.span
+                          layoutId="stator-media-bin-active"
+                          transition={STATOR_SPRING.tactile}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] stator-surface-elevated"
+                        />
                       )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onSelectActiveItem(item.id)}
-                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
-                    >
-                      <div className="w-8 h-8 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] overflow-hidden flex items-center justify-center shrink-0">
-                        {item.previewUrl ? (
-                          <img src={item.previewUrl} alt="" className="w-full h-full object-cover" />
-                        ) : item.typeCategory === 'video' ? (
-                          <VideoIcon className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
-                        ) : item.typeCategory === 'audio' ? (
-                          <Music className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
-                        ) : (
-                          <ImageIcon className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-medium text-[var(--stator-fg)] truncate">
-                          {item.name}
-                        </p>
-                        <p className="text-[10px] font-mono text-[var(--stator-fg-subtle)] truncate">
-                          {item.needsReconnect ? (
-                            <span className="text-[var(--stator-warning)]">Reconnect</span>
+                      <div className="relative z-10 flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playUiSound('tick');
+                            toggleSelectId(item.id);
+                          }}
+                          aria-label={`Select ${item.name}`}
+                          className="text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] cursor-pointer shrink-0"
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
                           ) : (
-                            <>
-                              {item.formatBadge} → {item.targetFormat}
-                            </>
+                            <Square className="w-3.5 h-3.5" />
                           )}
-                        </p>
-                      </div>
-                    </button>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onRemoveItem(item.id)}
-                      aria-label={`Remove ${item.name}`}
-                      className="opacity-0 group-hover:opacity-100 p-1 rounded text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                );
-              })
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!isActive) playUiSound('tick');
+                            onSelectActiveItem(item.id);
+                          }}
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden flex items-center justify-center shrink-0">
+                            {item.previewUrl ? (
+                              <img src={item.previewUrl} alt="" className="w-full h-full object-cover" />
+                            ) : item.typeCategory === 'video' ? (
+                              <VideoIcon className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
+                            ) : item.typeCategory === 'audio' ? (
+                              <Music className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
+                            ) : (
+                              <ImageIcon className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1">
+                              <p className="text-xs font-medium text-[var(--stator-fg)] truncate">
+                                {item.name}
+                              </p>
+                              {item.status === 'completed' && (
+                                <AnimatedCheckmark className="w-3 h-3 text-[var(--stator-success)] shrink-0" />
+                              )}
+                            </div>
+                            <p className="text-[10px] font-mono tabular-nums text-[var(--stator-fg-subtle)] truncate">
+                              {item.needsReconnect ? (
+                                <span className="text-[var(--stator-warning)]">Reconnect</span>
+                              ) : item.status === 'converting' ? (
+                                <span>Encoding · {item.progress}%</span>
+                              ) : (
+                                <>
+                                  {item.formatBadge} → {item.targetFormat}
+                                </>
+                              )}
+                            </p>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playUiSound('tick');
+                            onRemoveItem(item.id);
+                          }}
+                          aria-label={`Remove ${item.name}`}
+                          className="opacity-0 group-hover:opacity-100 p-1 rounded text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] transition-opacity cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {item.status === 'converting' && (
+                        <div className="relative z-10 mt-1.5">
+                          <ProgressBar percent={item.progress} active heightClass="h-1" />
+                        </div>
+                      )}
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
             )}
           </div>
 
@@ -548,7 +606,11 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                 <div>
                   <button
                     type="button"
-                    onClick={() => setShowSnapshots((s) => !s)}
+                    aria-expanded={showSnapshots}
+                    onClick={() => {
+                      playUiSound('tick');
+                      setShowSnapshots((s) => !s);
+                    }}
                     className="w-full h-7 px-2 rounded text-[11px] font-mono text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] flex items-center justify-between cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-1">
@@ -556,20 +618,23 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                       Snapshots ({project.snapshots.length})
                     </span>
                   </button>
-                  {showSnapshots && (
+                  <AccordionPanel open={showSnapshots}>
                     <div className="mt-1 space-y-1 max-h-28 overflow-y-auto">
                       {project.snapshots.map((snap) => (
                         <button
                           key={snap.id}
                           type="button"
-                          onClick={() => onRestoreSnapshot(snap.id)}
-                          className="w-full px-2 py-1 rounded bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-left text-[11px] text-[var(--stator-fg)] truncate cursor-pointer"
+                          onClick={() => {
+                            playUiSound('click');
+                            onRestoreSnapshot(snap.id);
+                          }}
+                          className="w-full px-2 py-1 rounded bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-left text-[11px] text-[var(--stator-fg)] truncate transition-colors cursor-pointer"
                         >
                           Restore: {snap.label}
                         </button>
                       ))}
                     </div>
-                  )}
+                  </AccordionPanel>
                 </div>
               )}
             </div>
@@ -674,7 +739,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
         {/* Central Media Viewport */}
         <div className="p-4 sm:p-5 space-y-4">
           {activeTool === 'compressor' && queue.length > 0 && (
-            <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] stator-surface-elevated px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <Minimize2 className="w-4 h-4 text-[var(--stator-fg)] shrink-0" />
                 <div className="min-w-0">
@@ -690,36 +755,41 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                 </div>
               </div>
               {activeItem && (
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {(['smaller', 'balanced', 'highest'] as CompressionGoal[]).map((goal) => {
-                    const isCurrent = (activePreset.compressionGoal || 'balanced') === goal;
-                    return (
-                      <button
-                        key={goal}
-                        type="button"
-                        onClick={() =>
-                          onUpdatePresetSettings(
-                            activeItem.id,
-                            applyCompressionGoalToPreset(activePreset, goal, activeItem.typeCategory),
-                            `Compressor: ${goal}`
-                          )
-                        }
-                        className={`h-7 px-2.5 rounded-md border text-[11px] font-medium capitalize cursor-pointer transition-colors ${
-                          isCurrent
-                            ? 'bg-[var(--stator-cta-bg)] border-transparent text-[var(--stator-cta-fg)]'
-                            : 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
-                        }`}
-                      >
-                        {goal}
-                      </button>
-                    );
-                  })}
-                </div>
+                <SegmentedControl
+                  layoutId="stator-compressor-goal-bar"
+                  ariaLabel="Quick compression goal"
+                  size="sm"
+                  value={
+                    ((['smaller', 'balanced', 'highest'].includes(activePreset.compressionGoal || 'balanced')
+                      ? activePreset.compressionGoal || 'balanced'
+                      : 'balanced') as 'smaller' | 'balanced' | 'highest')
+                  }
+                  onChange={(goal) =>
+                    onUpdatePresetSettings(
+                      activeItem.id,
+                      applyCompressionGoalToPreset(activePreset, goal as CompressionGoal, activeItem.typeCategory),
+                      `Compressor: ${goal}`
+                    )
+                  }
+                  options={[
+                    { value: 'smaller', label: 'Smaller' },
+                    { value: 'balanced', label: 'Balanced' },
+                    { value: 'highest', label: 'Highest' },
+                  ]}
+                />
               )}
             </div>
           )}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={activeItem ? `${activeItem.id}-${activeItem.needsReconnect ? 're' : 'ok'}-${compareMode}` : 'empty-stage'}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={STATOR_TRANSITION.stage}
+            >
           {!activeItem ? (
-            <div className="rounded-xl border border-dashed border-[var(--stator-border-control)] bg-[var(--stator-surface)] py-16 px-6 text-center space-y-3">
+            <div className="rounded-xl border border-dashed border-[var(--stator-border-control)] bg-[var(--stator-surface)] stator-surface-elevated py-16 px-6 text-center space-y-3">
               <p className="text-base font-semibold text-[var(--stator-fg)]">
                 Studio Canvas Empty
               </p>
@@ -730,14 +800,14 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                 <button
                   type="button"
                   onClick={onAddFilesClick}
-                  className="h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium cursor-pointer transition-colors"
+                  className="h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium cursor-pointer transition-all active:scale-[0.985]"
                 >
                   Select Media Files
                 </button>
                 <button
                   type="button"
                   onClick={onLoadSamples}
-                  className="h-9 px-3.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-9 px-3.5 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer transition-colors active:scale-[0.985]"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
                   <span>Load Samples</span>
@@ -745,7 +815,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               </div>
             </div>
           ) : activeItem.needsReconnect ? (
-            <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] py-14 px-6 text-center space-y-3">
+            <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] stator-surface-elevated py-14 px-6 text-center space-y-3">
               <AlertTriangle className="w-8 h-8 text-[var(--stator-warning)] mx-auto" />
               <p className="text-sm font-semibold text-[var(--stator-fg)]">
                 Reconnect “{activeItem.name}” to resume editing
@@ -767,7 +837,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               </label>
             </div>
           ) : activeItem.typeCategory === 'image' && activeItem.previewUrl ? (
-            <div className="rounded-xl bg-[#101112] border border-[#313338] p-3.5 sm:p-4">
+            <div className="rounded-xl bg-[#101112] border border-[#313338] stator-surface-elevated p-3.5 sm:p-4">
               {compareMode === 'split' && activeItem.outputUrl ? (
                 <BeforeAfterSlider
                   originalUrl={activeItem.previewUrl}
@@ -1001,10 +1071,12 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               />
             </div>
           ) : null}
+            </motion.div>
+          </AnimatePresence>
 
           {/* Batch Queue Ledger (shown only when 2+ files or Batch tool active) */}
           {showBatchTable && queue.length > 0 && (
-            <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden">
+            <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] stator-surface-elevated overflow-hidden">
               <div className="px-4 py-2.5 border-b border-[var(--stator-border)] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-xs font-medium text-[var(--stator-fg-muted)]">
@@ -1116,23 +1188,31 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <span className="font-mono text-[10px] text-[var(--stator-fg-subtle)] w-4">
+                        <span className="font-mono tabular-nums text-[10px] text-[var(--stator-fg-subtle)] w-4">
                           {idx + 1}
                         </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-medium text-[var(--stator-fg)] truncate">
-                            {item.name}
-                          </p>
-                          <p className="text-[11px] font-mono text-[var(--stator-fg-subtle)] truncate">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-xs font-medium text-[var(--stator-fg)] truncate">
+                              {item.name}
+                            </p>
+                            {item.status === 'completed' && (
+                              <AnimatedCheckmark className="w-3.5 h-3.5 text-[var(--stator-success)] shrink-0" />
+                            )}
+                          </div>
+                          <p className="text-[11px] font-mono tabular-nums text-[var(--stator-fg-subtle)] truncate">
                             {item.sizeFormatted}
                             {item.status === 'converting'
                               ? ` · ${item.progress}%`
                               : item.status === 'completed'
-                              ? ` · ${item.reductionBadge || 'Done'}`
+                              ? ` → ${item.outputSizeFormatted || ''} ${item.reductionBadge ? `· ${item.reductionBadge}` : '· Done'}`
                               : item.status === 'error'
                               ? ` · ${item.errorMessage}`
                               : ` · ${item.preset || 'Ready'}`}
                           </p>
+                          {item.status === 'converting' && (
+                            <ProgressBar percent={item.progress} active heightClass="h-1" className="max-w-xs" />
+                          )}
                         </div>
                       </div>
 

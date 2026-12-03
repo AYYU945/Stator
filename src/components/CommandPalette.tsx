@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { NavToolId } from '../types/settings.ts';
 import { STATOR_SPRING, STATOR_TRANSITION } from '../lib/motion.ts';
+import { playUiSound } from '../lib/uiSound.ts';
 import {
   LegalRoute,
   STATOR_ISSUES_URL,
@@ -335,6 +336,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         );
       } else if (e.key === 'Enter' && filtered[selectedIndex]) {
         e.preventDefault();
+        playUiSound('tick');
         const chosen = filtered[selectedIndex];
         if (chosen.href) {
           const el = document.querySelector<HTMLAnchorElement>(`[data-cmd-id="${chosen.id}"]`);
@@ -363,14 +365,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/55 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/55 backdrop-blur-[3px]"
         >
           <motion.div
-            initial={{ opacity: 0, y: -10, scale: 0.985 }}
+            initial={{ opacity: 0, y: -12, scale: 0.975 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.985 }}
-            transition={STATOR_TRANSITION.overlay}
-            className="w-full max-w-lg rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] shadow-2xl overflow-hidden"
+            exit={{ opacity: 0, y: -8, scale: 0.98 }}
+            transition={STATOR_SPRING.sheet}
+            className="w-full max-w-lg rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] stator-modal-sheet overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-[var(--stator-border)] flex items-center gap-3">
               <Search className="w-4 h-4 text-[var(--stator-fg-subtle)] shrink-0" />
@@ -460,6 +462,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       type="button"
                       onMouseEnter={() => setSelectedIndex(idx)}
                       onClick={() => {
+                        playUiSound('tick');
                         action.onSelect();
                         onClose();
                       }}

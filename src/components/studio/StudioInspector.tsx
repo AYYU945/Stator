@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
-  ChevronDown,
   ChevronRight,
   RotateCw,
   FlipHorizontal2,
@@ -36,7 +36,17 @@ import { probeImageEncoderSupport } from '../../utils/formatCapabilities.ts';
 import { parseSubtitlesText, serializeCuesToSrt } from '../../utils/subtitles.ts';
 import { hasActiveWatermark } from '../../utils/watermarkRenderer.ts';
 import { svgMarkupToSafeDataUrl } from '../../utils/mediaSecurity.ts';
-import { ToggleSwitch } from '../ui/Primitives.tsx';
+import { STATOR_TRANSITION } from '../../lib/motion.ts';
+import { playUiSound } from '../../lib/uiSound.ts';
+import {
+  AccordionPanel,
+  AnimatedCheckmark,
+  AnimatedNumber,
+  PrecisionSlider,
+  ProgressBar,
+  SegmentedControl,
+  ToggleSwitch,
+} from '../ui/Primitives.tsx';
 import { ExifInspectorModal } from './ExifInspectorModal.tsx';
 
 export interface StudioInspectorProps {
@@ -338,16 +348,17 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   <button
                     key={g.id}
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      playUiSound('tick');
                       onUpdatePresetSettings(
                         item.id,
                         applyCompressionGoalToPreset(preset, g.id, item.typeCategory),
                         `Compression: ${g.label}`
-                      )
-                    }
-                    className={`h-8 px-2 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors ${
+                      );
+                    }}
+                    className={`h-8 px-2 rounded-lg text-[11px] font-medium border cursor-pointer transition-all active:scale-[0.98] ${
                       active
-                        ? 'bg-[var(--stator-cta-bg)] border-transparent text-[var(--stator-cta-fg)]'
+                        ? 'bg-[var(--stator-cta-bg)] border-transparent text-[var(--stator-cta-fg)] stator-surface-elevated'
                         : 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
                     }`}
                   >
@@ -502,39 +513,50 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             <div className="rounded-lg border border-[var(--stator-border)] overflow-hidden">
               <button
                 type="button"
-                onClick={() => setShowTonePanel((v) => !v)}
-                className="w-full px-3 py-2 bg-[var(--stator-surface-2)]/60 flex items-center justify-between text-xs font-medium text-[var(--stator-fg)] cursor-pointer"
+                aria-expanded={showTonePanel}
+                onClick={() => {
+                  playUiSound('tick');
+                  setShowTonePanel((v) => !v);
+                }}
+                className="w-full px-3 py-2 bg-[var(--stator-surface-2)]/60 hover:bg-[var(--stator-surface-2)] flex items-center justify-between text-xs font-medium text-[var(--stator-fg)] transition-colors cursor-pointer"
               >
                 <span>Tone &amp; Filters</span>
-                {showTonePanel ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                <ChevronRight
+                  className={`w-3.5 h-3.5 text-[var(--stator-fg-muted)] transition-transform duration-200 ease-out ${
+                    showTonePanel ? 'rotate-90 text-[var(--stator-fg)]' : ''
+                  }`}
+                />
               </button>
-              {showTonePanel && (
+              <AccordionPanel open={showTonePanel}>
                 <div className="p-3 space-y-2.5 text-[11px]">
                   {(
                     [
-                      { key: 'exposure', label: 'Exposure', min: -50, max: 50 },
-                      { key: 'contrast', label: 'Contrast', min: -50, max: 50 },
-                      { key: 'saturation', label: 'Saturation', min: -100, max: 100 },
-                      { key: 'temperature', label: 'Temperature', min: -50, max: 50 },
-                      { key: 'sharpen', label: 'Sharpen', min: 0, max: 100 },
-                      { key: 'blur', label: 'Blur (px)', min: 0, max: 12 },
+                      { key: 'exposure', label: 'Exposure', min: -50, max: 50, def: 0 },
+                      { key: 'contrast', label: 'Contrast', min: -50, max: 50, def: 0 },
+                      { key: 'saturation', label: 'Saturation', min: -100, max: 100, def: 0 },
+                      { key: 'temperature', label: 'Temperature', min: -50, max: 50, def: 0 },
+                      { key: 'sharpen', label: 'Sharpen', min: 0, max: 100, def: 0 },
+                      { key: 'blur', label: 'Blur (px)', min: 0, max: 12, def: 0 },
                     ] as const
                   ).map((slider) => (
-                    <div key={slider.key} className="space-y-0.5">
-                      <div className="flex justify-between font-mono text-[var(--stator-fg-muted)]">
+                    <div key={slider.key} className="space-y-1">
+                      <div className="flex justify-between font-mono tabular-nums text-[var(--stator-fg-muted)]">
                         <span>{slider.label}</span>
-                        <span>{adjustments[slider.key]}</span>
+                        <span className={adjustments[slider.key] !== slider.def ? 'text-[var(--stator-fg)] font-medium' : ''}>
+                          {adjustments[slider.key]}
+                        </span>
                       </div>
-                      <input
-                        type="range"
+                      <PrecisionSlider
+                        aria-label={slider.label}
                         min={slider.min}
                         max={slider.max}
                         value={adjustments[slider.key]}
-                        onChange={(e) =>
+                        defaultValueForReset={slider.def}
+                        onChange={(val) =>
                           previewPreset({
                             adjustments: {
                               ...adjustments,
-                              [slider.key]: Number(e.target.value),
+                              [slider.key]: val,
                             },
                           })
                         }
@@ -560,25 +582,33 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                             `Adjust ${slider.label}`
                           )
                         }
-                        className="w-full stator-slider"
+                        className="w-full"
                       />
                     </div>
                   ))}
                 </div>
-              )}
+              </AccordionPanel>
             </div>
 
             {/* Watermark Accordion (Text / Logo Image / Diagonal Tiled) */}
             <div className="rounded-lg border border-[var(--stator-border)] overflow-hidden">
               <button
                 type="button"
-                onClick={() => setShowWatermarkPanel((v) => !v)}
-                className="w-full px-3 py-2 bg-[var(--stator-surface-2)]/60 flex items-center justify-between text-xs font-medium text-[var(--stator-fg)] cursor-pointer"
+                aria-expanded={showWatermarkPanel}
+                onClick={() => {
+                  playUiSound('tick');
+                  setShowWatermarkPanel((v) => !v);
+                }}
+                className="w-full px-3 py-2 bg-[var(--stator-surface-2)]/60 hover:bg-[var(--stator-surface-2)] flex items-center justify-between text-xs font-medium text-[var(--stator-fg)] transition-colors cursor-pointer"
               >
                 <span>Watermark {wmActive ? `· ${(watermark.mode || 'text').toUpperCase()}` : ''}</span>
-                {showWatermarkPanel ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                <ChevronRight
+                  className={`w-3.5 h-3.5 text-[var(--stator-fg-muted)] transition-transform duration-200 ease-out ${
+                    showWatermarkPanel ? 'rotate-90 text-[var(--stator-fg)]' : ''
+                  }`}
+                />
               </button>
-              {showWatermarkPanel && (
+              <AccordionPanel open={showWatermarkPanel}>
                 <div className="p-3 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-[var(--stator-fg-muted)]">Enable watermark</span>
@@ -592,36 +622,24 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   </div>
 
                   {/* Mode Selector */}
-                  <div className="grid grid-cols-3 gap-1">
-                    {(
-                      [
-                        { id: 'text', label: 'Text' },
-                        { id: 'logo', label: 'Logo' },
-                        { id: 'tiled', label: 'Tiled' },
-                      ] as const
-                    ).map((m) => {
-                      const active = (watermark.mode || 'text') === m.id;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() =>
-                            updatePreset(
-                              { watermark: { ...watermark, enabled: true, mode: m.id } },
-                              `Watermark mode: ${m.label}`
-                            )
-                          }
-                          className={`h-7 rounded text-[11px] font-medium border cursor-pointer transition-colors ${
-                            active
-                              ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
-                              : 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg-muted)]'
-                          }`}
-                        >
-                          {m.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <SegmentedControl
+                    layoutId="stator-inspector-watermark-mode"
+                    ariaLabel="Watermark mode"
+                    size="xs"
+                    fullWidth
+                    value={(watermark.mode || 'text') as 'text' | 'logo' | 'tiled'}
+                    onChange={(mode) =>
+                      updatePreset(
+                        { watermark: { ...watermark, enabled: true, mode } },
+                        `Watermark mode: ${mode}`
+                      )
+                    }
+                    options={[
+                      { value: 'text', label: 'Text' },
+                      { value: 'logo', label: 'Logo' },
+                      { value: 'tiled', label: 'Tiled' },
+                    ]}
+                  />
 
                   {(watermark.mode || 'text') !== 'logo' && (
                     <input
@@ -704,18 +722,18 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-2">
-                      <span className="w-20 text-[10px] font-mono text-[var(--stator-fg-subtle)]">
+                      <span className="w-20 text-[10px] font-mono tabular-nums text-[var(--stator-fg-subtle)]">
                         Opacity {Math.round((watermark.opacity ?? 0.75) * 100)}%
                       </span>
-                      <input
-                        type="range"
+                      <PrecisionSlider
                         min={0.1}
                         max={1}
                         step={0.05}
                         value={watermark.opacity}
-                        onChange={(e) =>
+                        defaultValueForReset={0.75}
+                        onChange={(val) =>
                           previewPreset({
-                            watermark: { ...watermark, opacity: Number(e.target.value) },
+                            watermark: { ...watermark, opacity: val },
                           })
                         }
                         onPointerUp={(e) =>
@@ -730,23 +748,23 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                             'Watermark opacity'
                           )
                         }
-                        className="flex-1 stator-slider"
+                        className="flex-1"
                         aria-label="Watermark opacity"
                       />
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="w-20 text-[10px] font-mono text-[var(--stator-fg-subtle)]">
+                      <span className="w-20 text-[10px] font-mono tabular-nums text-[var(--stator-fg-subtle)]">
                         Scale {(watermark.scale ?? 1).toFixed(1)}×
                       </span>
-                      <input
-                        type="range"
+                      <PrecisionSlider
                         min={0.5}
                         max={2.2}
                         step={0.1}
                         value={watermark.scale ?? 1}
-                        onChange={(e) =>
+                        defaultValueForReset={1}
+                        onChange={(val) =>
                           previewPreset({
-                            watermark: { ...watermark, scale: Number(e.target.value) },
+                            watermark: { ...watermark, scale: val },
                           })
                         }
                         onPointerUp={(e) =>
@@ -761,24 +779,24 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                             'Watermark scale'
                           )
                         }
-                        className="flex-1 stator-slider"
+                        className="flex-1"
                         aria-label="Watermark scale"
                       />
                     </div>
                     {(watermark.mode || 'text') === 'tiled' && (
                       <div className="flex items-center gap-2">
-                        <span className="w-20 text-[10px] font-mono text-[var(--stator-fg-subtle)]">
+                        <span className="w-20 text-[10px] font-mono tabular-nums text-[var(--stator-fg-subtle)]">
                           Angle {watermark.angle ?? -30}°
                         </span>
-                        <input
-                          type="range"
+                        <PrecisionSlider
                           min={-60}
                           max={60}
                           step={5}
                           value={watermark.angle ?? -30}
-                          onChange={(e) =>
+                          defaultValueForReset={-30}
+                          onChange={(val) =>
                             previewPreset({
-                              watermark: { ...watermark, angle: Number(e.target.value) },
+                              watermark: { ...watermark, angle: val },
                             })
                           }
                           onPointerUp={(e) =>
@@ -793,14 +811,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                               'Watermark angle'
                             )
                           }
-                          className="flex-1 stator-slider"
+                          className="flex-1"
                           aria-label="Watermark tilt angle"
                         />
                       </div>
                     )}
                   </div>
                 </div>
-              )}
+              </AccordionPanel>
             </div>
           </section>
         )}
@@ -896,16 +914,24 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             <div className="rounded-lg border border-[var(--stator-border)] overflow-hidden">
               <button
                 type="button"
-                onClick={() => setShowSubtitlesPanel((v) => !v)}
-                className="w-full px-3 py-2 bg-[var(--stator-surface-2)]/60 flex items-center justify-between text-xs font-medium text-[var(--stator-fg)] cursor-pointer"
+                aria-expanded={showSubtitlesPanel}
+                onClick={() => {
+                  playUiSound('tick');
+                  setShowSubtitlesPanel((v) => !v);
+                }}
+                className="w-full px-3 py-2 bg-[var(--stator-surface-2)]/60 hover:bg-[var(--stator-surface-2)] flex items-center justify-between text-xs font-medium text-[var(--stator-fg)] transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Captions className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
                   Subtitles ({preset.subtitleCues?.length || 0} cues)
                 </span>
-                {showSubtitlesPanel ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                <ChevronRight
+                  className={`w-3.5 h-3.5 text-[var(--stator-fg-muted)] transition-transform duration-200 ease-out ${
+                    showSubtitlesPanel ? 'rotate-90 text-[var(--stator-fg)]' : ''
+                  }`}
+                />
               </button>
-              {showSubtitlesPanel && (
+              <AccordionPanel open={showSubtitlesPanel}>
                 <div className="p-3 space-y-2">
                   <div className="flex items-center gap-1.5">
                     <button
@@ -938,6 +964,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                               <div className="flex items-center gap-1">
                                 <input
                                   type="number"
+                                  aria-label={`Subtitle cue ${idx + 1} start seconds`}
                                   step="0.5"
                                   value={cue.startSec}
                                   onChange={(e) => {
@@ -950,6 +977,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                                 <span>→</span>
                                 <input
                                   type="number"
+                                  aria-label={`Subtitle cue ${idx + 1} end seconds`}
                                   step="0.5"
                                   value={cue.endSec}
                                   onChange={(e) => {
@@ -962,6 +990,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                               </div>
                               <button
                                 type="button"
+                                aria-label={`Remove subtitle cue ${idx + 1}`}
                                 onClick={() => {
                                   const next = (preset.subtitleCues || []).filter((c) => c.id !== cue.id);
                                   updatePreset({ subtitleCues: next }, 'Remove cue');
@@ -973,6 +1002,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                             </div>
                             <input
                               type="text"
+                              aria-label={`Subtitle cue ${idx + 1} text`}
                               value={cue.text}
                               onChange={(e) => {
                                 const next = [...(preset.subtitleCues || [])];
@@ -1003,7 +1033,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     </>
                   )}
                 </div>
-              )}
+              </AccordionPanel>
             </div>
 
             {item.file && (
@@ -1120,24 +1150,24 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1 font-mono tabular-nums">
                   Volume ({preset.volumePercent ?? 100}%)
                 </label>
-                <input
-                  type="range"
+                <PrecisionSlider
                   aria-label="Audio volume percentage"
                   min={20}
                   max={200}
                   step={5}
                   value={preset.volumePercent ?? 100}
-                  onChange={(e) => previewPreset({ volumePercent: Number(e.target.value) })}
+                  defaultValueForReset={100}
+                  onChange={(val) => previewPreset({ volumePercent: val })}
                   onPointerUp={(e) =>
                     commitPreset({ volumePercent: Number(e.currentTarget.value) }, 'Volume gain')
                   }
                   onKeyUp={(e) =>
                     commitPreset({ volumePercent: Number(e.currentTarget.value) }, 'Volume gain')
                   }
-                  className="w-full stator-slider mt-2"
+                  className="w-full mt-2"
                 />
               </div>
             </div>
@@ -1148,35 +1178,43 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
         <section className="pt-3 border-t border-[var(--stator-border)]">
           <button
             type="button"
-            onClick={() => setShowAdvanced((v) => !v)}
-            className="w-full flex items-center justify-between text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
+            aria-expanded={showAdvanced}
+            onClick={() => {
+              playUiSound('tick');
+              setShowAdvanced((v) => !v);
+            }}
+            className="w-full flex items-center justify-between text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] transition-colors cursor-pointer"
           >
             <span>Advanced Technical</span>
-            {showAdvanced ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+            <ChevronRight
+              className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ${
+                showAdvanced ? 'rotate-90 text-[var(--stator-fg)]' : ''
+              }`}
+            />
           </button>
 
-          {showAdvanced && (
+          <AccordionPanel open={showAdvanced}>
             <div className="mt-3 space-y-3 text-xs">
               {item.typeCategory === 'image' && (
                 <div>
-                  <div className="flex justify-between font-mono text-[11px] text-[var(--stator-fg-muted)] mb-1">
+                  <div className="flex justify-between font-mono tabular-nums text-[11px] text-[var(--stator-fg-muted)] mb-1">
                     <span>Encoder Quality</span>
                     <span>{preset.imageQuality}%</span>
                   </div>
-                  <input
-                    type="range"
+                  <PrecisionSlider
                     aria-label="Image encoder quality"
                     min={10}
                     max={100}
                     value={preset.imageQuality}
-                    onChange={(e) => previewPreset({ imageQuality: Number(e.target.value) })}
+                    defaultValueForReset={82}
+                    onChange={(val) => previewPreset({ imageQuality: val })}
                     onPointerUp={(e) =>
                       commitPreset({ imageQuality: Number(e.currentTarget.value) }, 'Image quality')
                     }
                     onKeyUp={(e) =>
                       commitPreset({ imageQuality: Number(e.currentTarget.value) }, 'Image quality')
                     }
-                    className="w-full stator-slider"
+                    className="w-full"
                   />
                 </div>
               )}
@@ -1309,19 +1347,22 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
               <button
                 type="button"
-                onClick={() => onUpdatePresetSettings(item.id, { ...DEFAULT_PRESET_SETTINGS }, 'Reset item edits')}
-                className="w-full h-7 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-[11px] font-mono text-[var(--stator-fg-muted)] inline-flex items-center justify-center gap-1 cursor-pointer"
+                onClick={() => {
+                  playUiSound('click');
+                  onUpdatePresetSettings(item.id, { ...DEFAULT_PRESET_SETTINGS }, 'Reset item edits');
+                }}
+                className="w-full h-7 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-[11px] font-mono text-[var(--stator-fg-muted)] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset Item Edits</span>
               </button>
             </div>
-          )}
+          </AccordionPanel>
         </section>
       </div>
 
       {/* Bottom Sticky Action Footer */}
-      <div className="p-3.5 border-t border-[var(--stator-border)] bg-[var(--stator-surface)] space-y-2 shrink-0">
+      <div className="p-3.5 border-t border-[var(--stator-border)] bg-[var(--stator-surface)] space-y-2.5 shrink-0">
         {item.status === 'error' && item.errorMessage && (
           <div className="p-2.5 rounded-lg bg-[var(--stator-danger-soft)] border border-[var(--stator-danger)]/30 text-[11px] text-[var(--stator-danger)] flex items-start justify-between gap-2">
             <span className="leading-snug">{item.errorMessage}</span>
@@ -1335,20 +1376,33 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           </div>
         )}
         {item.status === 'converting' ? (
-          <button
-            type="button"
-            onClick={() => onCancelConversion(item.id)}
-            className="w-full h-9 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-          >
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>Cancel ({item.progress}%)</span>
-          </button>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--stator-fg-muted)]">
+              <span>Encoding {item.targetFormat}…</span>
+              <span className="text-[var(--stator-fg)] font-semibold">{item.progress}%</span>
+            </div>
+            <ProgressBar percent={item.progress} active heightClass="h-1.5" />
+            <button
+              type="button"
+              onClick={() => {
+                playUiSound('tick');
+                onCancelConversion(item.id);
+              }}
+              className="w-full h-9 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors active:scale-[0.985]"
+            >
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>Cancel ({item.progress}%)</span>
+            </button>
+          </div>
         ) : (
           <button
             type="button"
             disabled={item.needsReconnect}
-            onClick={() => onStartConversion(item.id)}
-            className="w-full h-9 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] disabled:opacity-45 text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            onClick={() => {
+              playUiSound('click');
+              onStartConversion(item.id);
+            }}
+            className="w-full h-9 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] disabled:opacity-45 text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.985]"
           >
             <Zap className="w-3.5 h-3.5 fill-current" />
             <span>
@@ -1361,16 +1415,48 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           </button>
         )}
 
-        {item.status === 'completed' && item.outputUrl && (
-          <a
-            href={item.outputUrl}
-            download={item.outputName || item.name}
-            className="w-full h-8 rounded-lg bg-[#2F6846] hover:bg-[#255438] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download Output ({item.outputSizeFormatted})</span>
-          </a>
-        )}
+        <AnimatePresence>
+          {item.status === 'completed' && item.outputUrl && (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 4 }}
+              transition={STATOR_TRANSITION.stage}
+              className="space-y-2"
+            >
+              {typeof item.outputSizeBytes === 'number' &&
+                typeof item.sizeBytes === 'number' &&
+                item.sizeBytes > 0 && (
+                <div className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[var(--stator-surface-2)]/80 border border-[var(--stator-border)] text-[11px] font-mono tabular-nums">
+                  <span className="inline-flex items-center gap-1.5 text-[var(--stator-fg)]">
+                    <AnimatedCheckmark className="w-3.5 h-3.5 text-[var(--stator-success)]" />
+                    <span>{item.outputSizeFormatted}</span>
+                  </span>
+                  {item.outputSizeBytes < item.sizeBytes ? (
+                    <span className="text-[var(--stator-success)] font-semibold">
+                      ↓ -
+                      <AnimatedNumber
+                        value={Math.round(((item.sizeBytes - item.outputSizeBytes) / item.sizeBytes) * 100)}
+                      />
+                      %
+                    </span>
+                  ) : (
+                    <span className="text-[var(--stator-fg-muted)]">Ready</span>
+                  )}
+                </div>
+              )}
+              <a
+                href={item.outputUrl}
+                download={item.outputName || item.name}
+                onClick={() => playUiSound('click')}
+                className="w-full h-8 rounded-lg bg-[#2F6846] hover:bg-[#255438] text-white stator-surface-elevated text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.985]"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Output ({item.outputSizeFormatted})</span>
+              </a>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       <ExifInspectorModal

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Video,
   Image as ImageIcon,
@@ -24,6 +25,9 @@ import {
 import { ProjectRecord, ProjectType } from '../types/project.ts';
 import { formatRelativeTime } from '../types/history.ts';
 import { DroppedMediaFile, extractFilesFromDataTransfer } from '../utils/folderDrop.ts';
+import { STATOR_SPRING, STATOR_TRANSITION, getRowStaggerDelay } from '../lib/motion.ts';
+import { playUiSound } from '../lib/uiSound.ts';
+import { SegmentedControl } from './ui/Primitives.tsx';
 
 export interface HomeDashboardProps {
   projects: ProjectRecord[];
@@ -147,7 +151,62 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   }, [recentProjectTypes]);
 
   return (
-    <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-7 sm:py-9">
+    <div
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          if (!isDragActive) setIsDragActive(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        const rel = e.relatedTarget as Node | null;
+        if (rel && e.currentTarget.contains(rel)) return;
+        setIsDragActive(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer?.types?.includes('Files')) return;
+        e.preventDefault();
+        setIsDragActive(false);
+        void extractFilesFromDataTransfer(e.dataTransfer).then((dropped) => {
+          if (dropped.length > 0) {
+            playUiSound('click');
+            onImportMediaFiles(dropped);
+          }
+        });
+      }}
+      className="relative w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-7 sm:py-9"
+    >
+      {/* Magnetic Full-Dashboard Drop Veil */}
+      <AnimatePresence>
+        {isDragActive && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={STATOR_TRANSITION.micro}
+            className="fixed inset-0 z-40 pointer-events-none flex items-center justify-center p-6 bg-[var(--stator-bg)]/75 backdrop-blur-[4px]"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, y: 4 }}
+              transition={STATOR_SPRING.editorial}
+              className="w-full max-w-lg rounded-2xl bg-[var(--stator-surface)] border-2 border-dashed border-[var(--stator-cta-bg)] stator-modal-sheet px-8 py-12 text-center space-y-3"
+            >
+              <div className="w-12 h-12 mx-auto rounded-xl bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg)]">
+                <FolderUp className="w-5 h-5" strokeWidth={1.75} />
+              </div>
+              <p className="text-base font-semibold tracking-tight text-[var(--stator-fg)]">
+                Release to open in Stator Studio
+              </p>
+              <p className="text-xs text-[var(--stator-fg-muted)]">
+                Video, audio, images, or entire folders · processed strictly on-device
+              </p>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <input
         ref={mediaInputRef}
         type="file"
@@ -211,9 +270,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   if (dropped.length > 0) onImportMediaFiles(dropped);
                 });
               }}
-              className={`rounded-2xl border border-dashed transition-colors px-6 py-14 sm:py-16 text-center flex flex-col items-center justify-center gap-5 ${
+              className={`rounded-2xl border border-dashed stator-surface-elevated transition-all duration-200 px-6 py-14 sm:py-16 text-center flex flex-col items-center justify-center gap-5 ${
                 isDragActive
-                  ? 'border-[var(--stator-cta-bg)] bg-[var(--stator-surface-2)]'
+                  ? 'border-[var(--stator-cta-bg)] bg-[var(--stator-surface-2)] scale-[0.995]'
                   : 'border-[var(--stator-border-control)] bg-[var(--stator-surface)]'
               }`}
             >
@@ -278,7 +337,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     )}
                   </div>
 
-                  <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+                  <div className="group rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] hover:border-[var(--stator-border-control)] stator-card-interactive p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
                     <div className="flex items-center gap-4 min-w-0">
                       <button
                         type="button"
@@ -290,7 +349,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                           <img
                             src={latestProject.thumbnailDataUrl}
                             alt={latestProject.name}
-                            className="w-full h-full object-cover"
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300 ease-out"
                           />
                         ) : (
                           renderTypeBadgeIcon(latestProject.type, 'w-6 h-6')
@@ -322,11 +381,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => onOpenProject(latestProject.id)}
-                      className="h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-colors active:scale-[0.985]"
+                      onClick={() => {
+                        playUiSound('click');
+                        onOpenProject(latestProject.id);
+                      }}
+                      className="h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-all active:scale-[0.985]"
                     >
                       <span>Continue Editing</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
                     </button>
                   </div>
                 </section>
@@ -377,47 +439,38 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       <option value="name">Name (A–Z)</option>
                     </select>
 
-                    <div className="inline-flex rounded-lg border border-[var(--stator-border-control)] bg-[var(--stator-surface-2)] p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setViewMode('grid')}
-                        aria-label="Grid view"
-                        className={`p-1 rounded-md cursor-pointer transition-colors ${
-                          viewMode === 'grid'
-                            ? 'bg-[var(--stator-surface)] text-[var(--stator-fg)] shadow-2xs'
-                            : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
-                        }`}
-                      >
-                        <LayoutGrid className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setViewMode('list')}
-                        aria-label="List view"
-                        className={`p-1 rounded-md cursor-pointer transition-colors ${
-                          viewMode === 'list'
-                            ? 'bg-[var(--stator-surface)] text-[var(--stator-fg)] shadow-2xs'
-                            : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
-                        }`}
-                      >
-                        <ListIcon className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    <SegmentedControl
+                      layoutId="stator-home-view-mode"
+                      ariaLabel="Project gallery layout"
+                      size="xs"
+                      value={viewMode}
+                      onChange={setViewMode}
+                      options={[
+                        { value: 'grid', label: <LayoutGrid className="w-3.5 h-3.5" />, ariaLabel: 'Grid view', title: 'Grid view' },
+                        { value: 'list', label: <ListIcon className="w-3.5 h-3.5" />, ariaLabel: 'List view', title: 'List view' },
+                      ]}
+                    />
                   </div>
                 </div>
 
                 {filteredProjects.length === 0 ? (
-                  <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] p-8 text-center text-sm text-[var(--stator-fg-muted)]">
+                  <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] stator-surface-elevated p-8 text-center text-sm text-[var(--stator-fg-muted)]">
                     No projects match “{search || typeFilter}”.
                   </div>
                 ) : viewMode === 'grid' ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                    {filteredProjects.map((proj) => {
+                    {filteredProjects.map((proj, idx) => {
                       const missing = countMissingAssets(proj);
                       return (
-                        <div
+                        <motion.div
                           key={proj.id}
-                          className="group rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] hover:border-[var(--stator-border-control)] overflow-hidden flex flex-col transition-colors"
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{
+                            ...STATOR_TRANSITION.stage,
+                            delay: getRowStaggerDelay(idx),
+                          }}
+                          className="group rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] hover:border-[var(--stator-border-control)] stator-card-interactive overflow-hidden flex flex-col"
                         >
                           <button
                             type="button"
@@ -529,49 +582,73 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                 </button>
                               </div>
 
-                              {confirmDeleteId === proj.id ? (
-                                <div className="flex items-center gap-1">
-                                  <button
+                              <AnimatePresence mode="wait" initial={false}>
+                                {confirmDeleteId === proj.id ? (
+                                  <motion.div
+                                    key="confirm"
+                                    initial={{ opacity: 0, scale: 0.94 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    exit={{ opacity: 0, scale: 0.94 }}
+                                    transition={STATOR_TRANSITION.micro}
+                                    className="flex items-center gap-1"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        playUiSound('subtleError');
+                                        onDeleteProject(proj.id);
+                                        setConfirmDeleteId(null);
+                                      }}
+                                      className="px-2 py-1 rounded bg-[var(--stator-danger)] text-white text-[11px] font-medium cursor-pointer active:scale-[0.97]"
+                                    >
+                                      Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(null)}
+                                      className="px-1.5 py-1 rounded text-[11px] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </motion.div>
+                                ) : (
+                                  <motion.button
+                                    key="trash"
+                                    initial={{ opacity: 0 }}
+                                    animate={{ opacity: 1 }}
+                                    exit={{ opacity: 0 }}
+                                    transition={STATOR_TRANSITION.micro}
                                     type="button"
                                     onClick={() => {
-                                      onDeleteProject(proj.id);
-                                      setConfirmDeleteId(null);
+                                      playUiSound('tick');
+                                      setConfirmDeleteId(proj.id);
                                     }}
-                                    className="px-2 py-1 rounded bg-[var(--stator-danger)] text-white text-[11px] font-medium cursor-pointer"
+                                    title="Delete project"
+                                    aria-label={`Delete ${proj.name}`}
+                                    className="p-1.5 rounded-md text-[var(--stator-fg-muted)] hover:text-[var(--stator-danger)] hover:bg-[var(--stator-surface-2)] cursor-pointer transition-colors"
                                   >
-                                    Delete
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteId(null)}
-                                    className="px-1.5 py-1 rounded text-[11px] text-[var(--stator-fg-muted)] cursor-pointer"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(proj.id)}
-                                  title="Delete project"
-                                  aria-label={`Delete ${proj.name}`}
-                                  className="p-1.5 rounded-md text-[var(--stator-fg-muted)] hover:text-[var(--stator-danger)] hover:bg-[var(--stator-surface-2)] cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </motion.button>
+                                )}
+                              </AnimatePresence>
                             </div>
                           </div>
-                        </div>
+                        </motion.div>
                       );
                     })}
                   </div>
                 ) : (
-                  <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] divide-y divide-[var(--stator-border)] overflow-hidden">
-                    {filteredProjects.map((proj) => (
-                      <div
+                  <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] stator-surface-elevated divide-y divide-[var(--stator-border)] overflow-hidden">
+                    {filteredProjects.map((proj, idx) => (
+                      <motion.div
                         key={proj.id}
-                        className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--stator-surface-2)]/40"
+                        initial={{ opacity: 0, y: 5 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          ...STATOR_TRANSITION.micro,
+                          delay: getRowStaggerDelay(idx),
+                        }}
+                        className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--stator-surface-2)]/40 transition-colors"
                       >
                         <button
                           type="button"
@@ -636,7 +713,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                             </button>
                           )}
                         </div>
-                      </div>
+                      </motion.div>
                     ))}
                   </div>
                 )}
@@ -691,12 +768,15 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
         {/* Streamlined Right Creation Rail */}
         <aside className="lg:col-span-4 xl:col-span-3 space-y-4">
-          <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 space-y-4">
+          <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] stator-surface-elevated p-4 space-y-4">
             <div className="space-y-2">
               <button
                 type="button"
-                onClick={onOpenNewProjectModal}
-                className="w-full h-10 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[13px] font-medium inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.985] cursor-pointer"
+                onClick={() => {
+                  playUiSound('tick');
+                  onOpenNewProjectModal();
+                }}
+                className="w-full h-10 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-[13px] font-medium inline-flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>New Project</span>
@@ -704,8 +784,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
               <button
                 type="button"
-                onClick={() => mediaInputRef.current?.click()}
-                className="w-full h-9 px-3 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                onClick={() => {
+                  playUiSound('tick');
+                  mediaInputRef.current?.click();
+                }}
+                className="w-full h-9 px-3 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] stator-surface-elevated text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.985] cursor-pointer"
               >
                 <FolderUp className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
                 <span>Import Media</span>
@@ -723,11 +806,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <button
                     key={type}
                     type="button"
-                    onClick={() => onCreateProject(type)}
-                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[var(--stator-surface-2)] text-left flex items-center gap-2.5 text-[13px] text-[var(--stator-fg)] transition-colors cursor-pointer"
+                    onClick={() => {
+                      playUiSound('click');
+                      onCreateProject(type);
+                    }}
+                    className="group w-full px-2.5 py-2 rounded-lg hover:bg-[var(--stator-surface-2)] text-left flex items-center justify-between gap-2 text-[13px] text-[var(--stator-fg)] transition-colors active:scale-[0.99] cursor-pointer"
                   >
-                    <Icon className="w-4 h-4 text-[var(--stator-fg-muted)] shrink-0" />
-                    <span className="truncate">{meta.label}</span>
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 text-[var(--stator-fg-muted)] group-hover:text-[var(--stator-fg)] transition-colors shrink-0" />
+                      <span className="truncate">{meta.label}</span>
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[var(--stator-fg-muted)] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-180 shrink-0" />
                   </button>
                 );
               })}

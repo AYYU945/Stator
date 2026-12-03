@@ -185,9 +185,41 @@ function parseAudioBitrateBps(label?: string): number | undefined {
 }
 
 /**
- * Hardware-accelerated WebCodecs video transcoding powered by Mediabunny.
- * Throws `WebCodecsFallbackError` if the browser lacks codec support or rejects any track,
- * allowing the caller to transparently fall back to FFmpeg WASM.
+ * MP4 and MOV require AAC audio for broad cross-player compatibility (QuickTime, Safari,
+ * hardware TVs/phones). When WebCodecs cannot produce AAC on a given OS/browser, Stator
+ * prefers falling back to FFmpeg WASM rather than silently muxing Opus inside MP4.
+ */
+export function requiresAacAudioForContainer(targetFormat: string): boolean {
+  const cleanTarget = (targetFormat || '')
+    .toUpperCase()
+    .split(' ')[0]
+    .replace(/[^A-Z0-9]/g, '');
+  return cleanTarget === 'MP4' || cleanTarget === 'MOV';
+}
+
+export function buildWebCodecsAudioOptions(
+  targetFormat: string,
+  preset?: PresetSettings,
+  audioBitrateBps?: number
+): { discard?: true; codec?: 'aac'; bitrate?: number } {
+  if (preset?.videoAudioBitrate === 'mute') {
+    return { discard: true };
+  }
+  const opts: { codec?: 'aac'; bitrate?: number } = {};
+  if (requiresAacAudioForContainer(targetFormat)) {
+    opts.codec = 'aac';
+  }
+  if (typeof audioBitrateBps === 'number' && audioBitrateBps > 0) {
+    opts.bitrate = audioBitrateBps;
+  }
+  return opts;
+}
+
+/**
+ * WebCodecs video transcoding powered by Mediabunny.
+ * Throws `WebCodecsFallbackError` if the browser lacks compatible video/audio codec support
+ * (for example, AAC encoding for MP4/MOV) or rejects any essential track, allowing the caller
+ * to transparently fall back to FFmpeg WASM.
  */
 export async function transcodeWithWebCodecs(
   file: File,
@@ -336,11 +368,14 @@ export async function transcodeWithWebCodecs(
           : undefined)
     );
 
+    const audioOptions = buildWebCodecsAudioOptions(cleanTarget, preset, audioBitrateBps);
+
     const conversion = await Conversion.init({
       input,
       output,
       trim,
       tags: preset?.stripMetadata ? {} : undefined,
+      showWarnings: false,
       video: (track) => {
         const crop = computeCropRectForTrack(
           track.displayWidth || track.codedWidth || 1280,
@@ -390,19 +425,25 @@ export async function transcodeWithWebCodecs(
 
         return videoOpts;
       },
-      audio:
-        preset?.videoAudioBitrate === 'mute'
-          ? { discard: true }
-          : audioBitrateBps
-          ? { bitrate: audioBitrateBps }
-          : {},
+      audio: audioOptions,
     });
 
-    if (!conversion.isValid) {
+    const discardedCoreTrack = conversion.discardedTracks.find(
+      (d) =>
+        d.track.type === 'video' ||
+        (d.track.type === 'audio' && preset?.videoAudioBitrate !== 'mute')
+    );
+    if (!conversion.isValid || discardedCoreTrack) {
       const reasons = conversion.discardedTracks
         .map((d) => `${d.track.type}:${d.reason}`)
         .join(', ');
-      const msg = `WebCodecs cannot satisfy all tracks (${reasons || 'unsupported codec'}). Falling back to FFmpeg WASM.`;
+      const aacNote =
+        discardedCoreTrack?.track.type === 'audio' &&
+        discardedCoreTrack.reason === 'no_encodable_target_codec' &&
+        requiresAacAudioForContainer(cleanTarget)
+          ? ` (browser WebCodecs cannot encode AAC for ${cleanTarget})`
+          : '';
+      const msg = `WebCodecs cannot satisfy compatible tracks${aacNote} (${reasons || 'unsupported codec'}). Falling back to FFmpeg WASM.`;
       ffmpegManager.pushEngineLog('webcodecs', 'warn', msg);
       throw new WebCodecsFallbackError(msg);
     }
@@ -416,7 +457,7 @@ export async function transcodeWithWebCodecs(
       if (signal?.aborted) return;
       const pct = Math.max(1, Math.min(99, Math.round(progress * 100)));
       onProgress(pct, {
-        speed: 'WebCodecs GPU',
+        speed: 'WebCodecs',
         eta: pct >= 95 ? 'Muxing…' : `${100 - pct}% left`,
         workers: 1,
       });
@@ -444,17 +485,26 @@ export async function transcodeWithWebCodecs(
       throw new WebCodecsFallbackError(check.error || 'WebCodecs output verification failed.');
     }
 
+    const hasUtilizedAudio = conversion.utilizedTracks.some((t) => t.type === 'audio');
+    const resolvedAudioCodec =
+      preset?.videoAudioBitrate === 'mute'
+        ? 'Muted'
+        : !hasUtilizedAudio
+        ? 'None'
+        : cleanTarget === 'WEBM'
+        ? 'Opus'
+        : requiresAacAudioForContainer(cleanTarget)
+        ? 'AAC'
+        : (await mb.canEncodeAudio('aac').catch(() => false))
+        ? 'AAC'
+        : 'Opus';
+
     const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
     const { badge } = calculateReductionBadge(file.size, blob.size);
     const outputName = buildOutputFilename(file.name, cleanTarget);
     const streamMetadata: StreamMetadataSummary = {
       videoCodec: cleanTarget === 'WEBM' ? 'VP9 / WebCodecs' : 'H.264 / WebCodecs',
-      audioCodec:
-        preset?.videoAudioBitrate === 'mute'
-          ? 'Muted'
-          : cleanTarget === 'WEBM'
-          ? 'Opus'
-          : 'AAC',
+      audioCodec: resolvedAudioCodec,
       resolution: adaptiveResolution || preset?.videoResolution || 'Source',
       fps: preset?.fpsLimiter !== 'original' ? preset?.fpsLimiter : undefined,
       bitrate: adaptiveVideoBitrateBps ? `${Math.round(adaptiveVideoBitrateBps / 1000)}k` : undefined,

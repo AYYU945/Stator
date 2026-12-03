@@ -81,25 +81,43 @@ export async function extractFileMetadata(file: File): Promise<ExtractedMetadata
       const video = document.createElement('video');
       video.preload = 'metadata';
       const url = URL.createObjectURL(file);
+      let settled = false;
 
       const cleanup = () => {
+        window.clearTimeout(timer);
+        video.onloadedmetadata = null;
+        video.onerror = null;
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch {}
         URL.revokeObjectURL(url);
-        video.src = '';
       };
+
+      const finish = (meta: ExtractedMetadata) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(meta);
+      };
+
+      const timer = window.setTimeout(() => {
+        finish({ technicalTag: sizeFormatted });
+      }, 4000);
 
       video.onloadedmetadata = () => {
         const w = video.videoWidth;
         const h = video.videoHeight;
         const dur = Number.isFinite(video.duration) ? video.duration : undefined;
         const durFormatted = dur ? formatDurationMMSS(dur) : '';
-        cleanup();
 
         const parts: string[] = [];
         if (w && h) parts.push(`${w}x${h}`);
         if (durFormatted) parts.push(durFormatted);
         parts.push(sizeFormatted);
 
-        resolve({
+        finish({
           dimensions: w && h ? `${w}x${h}` : undefined,
           duration: durFormatted || undefined,
           durationSeconds: dur,
@@ -108,8 +126,7 @@ export async function extractFileMetadata(file: File): Promise<ExtractedMetadata
       };
 
       video.onerror = () => {
-        cleanup();
-        resolve({ technicalTag: sizeFormatted });
+        finish({ technicalTag: sizeFormatted });
       };
 
       video.src = url;
@@ -121,22 +138,40 @@ export async function extractFileMetadata(file: File): Promise<ExtractedMetadata
       const audio = document.createElement('audio');
       audio.preload = 'metadata';
       const url = URL.createObjectURL(file);
+      let settled = false;
 
       const cleanup = () => {
+        window.clearTimeout(timer);
+        audio.onloadedmetadata = null;
+        audio.onerror = null;
+        try {
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.load();
+        } catch {}
         URL.revokeObjectURL(url);
-        audio.src = '';
       };
+
+      const finish = (meta: ExtractedMetadata) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(meta);
+      };
+
+      const timer = window.setTimeout(() => {
+        finish({ technicalTag: sizeFormatted });
+      }, 4000);
 
       audio.onloadedmetadata = () => {
         const dur = Number.isFinite(audio.duration) ? audio.duration : undefined;
         const durFormatted = dur ? formatDurationMMSS(dur) : '';
-        cleanup();
 
         const parts: string[] = [];
         if (durFormatted) parts.push(durFormatted);
         parts.push(sizeFormatted);
 
-        resolve({
+        finish({
           duration: durFormatted || undefined,
           durationSeconds: dur,
           technicalTag: parts.join(' • '),
@@ -144,8 +179,7 @@ export async function extractFileMetadata(file: File): Promise<ExtractedMetadata
       };
 
       audio.onerror = () => {
-        cleanup();
-        resolve({ technicalTag: sizeFormatted });
+        finish({ technicalTag: sizeFormatted });
       };
 
       audio.src = url;

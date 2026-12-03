@@ -10,8 +10,9 @@ import {
 } from 'lucide-react';
 import { PresetSettings, DEFAULT_PRESET_SETTINGS, FileTypeCategory } from '../../types/queue.ts';
 import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
+import { playUiSound } from '../../lib/uiSound.ts';
 import { CustomSelect } from '../CustomSelect.tsx';
-import { ToggleSwitch } from '../ui/Primitives.tsx';
+import { PrecisionSlider, ToggleSwitch } from '../ui/Primitives.tsx';
 
 export interface AdvancedPresetsModalProps {
   isOpen: boolean;
@@ -61,11 +62,13 @@ export const AdvancedPresetsModal: React.FC<AdvancedPresetsModalProps> = ({
   }, [isOpen, onClose]);
 
   const handleSave = () => {
+    playUiSound('click');
     onApply(settings, activeItemId);
     onClose();
   };
 
   const handleReset = () => {
+    playUiSound('tick');
     setSettings(DEFAULT_PRESET_SETTINGS);
   };
 
@@ -77,6 +80,7 @@ export const AdvancedPresetsModal: React.FC<AdvancedPresetsModalProps> = ({
   };
 
   const handleResolutionClick = (_resLabel: string, resKey: string, isVideo: boolean) => {
+    playUiSound('tick');
     if (isVideo) {
       setSettings((prev) => {
         const next = { ...prev, videoResolution: resKey as any };
@@ -98,8 +102,6 @@ export const AdvancedPresetsModal: React.FC<AdvancedPresetsModalProps> = ({
     { id: '720p', label: '720p' },
   ];
 
-  const qualityPercentage = ((settings.imageQuality - 10) / 90) * 100;
-
   return (
     <AnimatePresence>
       {isOpen && (
@@ -112,15 +114,15 @@ export const AdvancedPresetsModal: React.FC<AdvancedPresetsModalProps> = ({
           exit={{ opacity: 0 }}
           transition={STATOR_TRANSITION.overlay}
           onClick={onClose}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[3px]"
         >
           <motion.div
-            initial={{ opacity: 0, y: 8, scale: 0.985 }}
+            initial={{ opacity: 0, y: 12, scale: 0.975 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 6, scale: 0.985 }}
-            transition={STATOR_TRANSITION.overlay}
+            exit={{ opacity: 0, y: 8, scale: 0.98 }}
+            transition={STATOR_SPRING.sheet}
             onClick={(e) => e.stopPropagation()}
-            className="bg-[var(--stator-surface)] border-[var(--stator-border-strong)] text-[var(--stator-fg)] border rounded-xl p-5 sm:p-6 max-w-lg w-full shadow-2xl relative overflow-hidden flex flex-col max-h-[90vh]"
+            className="bg-[var(--stator-surface)] border-[var(--stator-border-strong)] text-[var(--stator-fg)] border rounded-xl p-5 sm:p-6 max-w-lg w-full stator-modal-sheet relative overflow-hidden flex flex-col max-h-[90vh]"
           >
             {/* Header */}
             <div className="flex items-center justify-between pb-4 border-b border-[var(--stator-border)]">
@@ -171,7 +173,10 @@ export const AdvancedPresetsModal: React.FC<AdvancedPresetsModalProps> = ({
                     type="button"
                     role="tab"
                     aria-selected={isSelected}
-                    onClick={() => setActiveTab(tab.id)}
+                    onClick={() => {
+                      if (activeTab !== tab.id) playUiSound('tick');
+                      setActiveTab(tab.id);
+                    }}
                     className={`relative flex-1 py-1.5 px-3 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                       isSelected
                         ? 'text-[var(--stator-fg)]'
@@ -214,19 +219,17 @@ export const AdvancedPresetsModal: React.FC<AdvancedPresetsModalProps> = ({
                         </span>
                       </div>
 
-                      <input
-                        type="range"
-                        min="10"
-                        max="100"
-                        step="1"
+                      <PrecisionSlider
+                        min={10}
+                        max={100}
+                        step={1}
                         value={settings.imageQuality}
-                        onChange={(e) =>
-                          setSettings({ ...settings, imageQuality: parseInt(e.target.value, 10) })
+                        defaultValueForReset={85}
+                        onChange={(nextVal) =>
+                          setSettings({ ...settings, imageQuality: nextVal })
                         }
-                        style={{
-                          background: `linear-gradient(to right, var(--stator-cta-bg) ${qualityPercentage}%, var(--stator-border-control) ${qualityPercentage}%)`,
-                        }}
-                        className="w-full stator-slider"
+                        aria-label="Compression Quality"
+                        className="w-full"
                       />
 
                       <div className="flex justify-between items-center text-[10px] text-[var(--stator-fg-subtle)] font-mono tabular-nums pt-0.5">

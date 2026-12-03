@@ -8,7 +8,9 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 import { NavToolId } from '../types/settings.ts';
-import { STATOR_TRANSITION } from '../lib/motion.ts';
+import { STATOR_SPRING, STATOR_TRANSITION } from '../lib/motion.ts';
+import { playUiSound } from '../lib/uiSound.ts';
+import { SegmentedControl } from './ui/Primitives.tsx';
 import type { NavItemConfig } from './layout/Sidebar.tsx';
 
 export interface ToolsDirectoryModalProps {
@@ -86,15 +88,15 @@ export const ToolsDirectoryModal: React.FC<ToolsDirectoryModalProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-[3px]"
         >
           <motion.div
-            initial={{ opacity: 0, y: 8, scale: 0.985 }}
+            initial={{ opacity: 0, y: 12, scale: 0.975 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 6, scale: 0.985 }}
-            transition={STATOR_TRANSITION.overlay}
+            exit={{ opacity: 0, y: 8, scale: 0.98 }}
+            transition={STATOR_SPRING.sheet}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] shadow-2xl overflow-hidden flex flex-col max-h-[84vh]"
+            className="w-full max-w-2xl rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] stator-modal-sheet overflow-hidden flex flex-col max-h-[84vh]"
           >
             <div className="px-5 py-4 border-b border-[var(--stator-border)] flex items-center justify-between gap-3">
               <div>
@@ -127,32 +129,21 @@ export const ToolsDirectoryModal: React.FC<ToolsDirectoryModalProps> = ({
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: 'all', label: 'All Tools' },
-                    { id: 'workflows', label: 'Convert & Optimize' },
-                    { id: 'video', label: 'Video & Motion' },
-                    { id: 'images', label: 'Images' },
-                    { id: 'audio', label: 'Audio' },
-                  ] as const
-                ).map((tab) => {
-                  const active = category === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setCategory(tab.id)}
-                      className={`h-7 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)]'
-                          : 'bg-[var(--stator-surface)] border border-[var(--stator-border)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
+              <div className="overflow-x-auto">
+                <SegmentedControl<'all' | 'workflows' | 'video' | 'images' | 'audio'>
+                  layoutId="tools-directory-category"
+                  size="sm"
+                  ariaLabel="Filter tools by category"
+                  value={category}
+                  onChange={setCategory}
+                  options={[
+                    { value: 'all', label: 'All Tools' },
+                    { value: 'workflows', label: 'Convert & Optimize' },
+                    { value: 'video', label: 'Video & Motion' },
+                    { value: 'images', label: 'Images' },
+                    { value: 'audio', label: 'Audio' },
+                  ]}
+                />
               </div>
             </div>
 
@@ -169,11 +160,12 @@ export const ToolsDirectoryModal: React.FC<ToolsDirectoryModalProps> = ({
                   return (
                     <div
                       key={item.id}
-                      className="group rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] hover:border-[var(--stator-border-control)] p-3.5 flex items-start justify-between gap-3 transition-colors"
+                      className="group rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] hover:border-[var(--stator-border-control)] p-3.5 flex items-start justify-between gap-3 stator-card-interactive"
                     >
                       <button
                         type="button"
                         onClick={() => {
+                          playUiSound('click');
                           onSelectTool(item.id);
                           onClose();
                         }}
@@ -187,7 +179,7 @@ export const ToolsDirectoryModal: React.FC<ToolsDirectoryModalProps> = ({
                             <span className="text-sm font-medium text-[var(--stator-fg)] truncate">
                               {item.label}
                             </span>
-                            <ArrowUpRight className="w-3.5 h-3.5 text-[var(--stator-fg-muted)] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                            <ArrowUpRight className="w-3.5 h-3.5 text-[var(--stator-fg-muted)] opacity-0 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all duration-150 shrink-0" />
                           </div>
                           <p className="text-xs text-[var(--stator-fg-muted)] mt-0.5 line-clamp-2">
                             {item.description || item.group}
@@ -202,7 +194,10 @@ export const ToolsDirectoryModal: React.FC<ToolsDirectoryModalProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => onTogglePinTool(item.id)}
+                        onClick={() => {
+                          playUiSound('tick');
+                          onTogglePinTool(item.id);
+                        }}
                         title={isPinned ? 'Remove from favorites' : 'Pin to favorites'}
                         aria-label={isPinned ? `Unpin ${item.label}` : `Pin ${item.label}`}
                         className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer ${

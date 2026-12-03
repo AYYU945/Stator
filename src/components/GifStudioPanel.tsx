@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Film,
   Plus,
@@ -15,6 +16,7 @@ import {
   Pause,
   Copy,
   Grid,
+  Upload,
 } from 'lucide-react';
 import { ffmpegManager } from '../utils/ffmpegManager.ts';
 import { generateSpriteSheet } from '../utils/converter.ts';
@@ -26,6 +28,13 @@ import {
   saveBrandKit,
   encodePresetRecipeUrl,
 } from '../lib/presets.ts';
+import { STATOR_SPRING, STATOR_TRANSITION, getRowStaggerDelay } from '../lib/motion.ts';
+import { playUiSound } from '../lib/uiSound.ts';
+import {
+  AnimatedCheckmark,
+  ProgressBar,
+  SegmentedControl,
+} from './ui/Primitives.tsx';
 
 interface SequenceFrame {
   id: string;
@@ -233,6 +242,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
   const moveFrame = (index: number, delta: -1 | 1) => {
     const target = index + delta;
     if (target < 0 || target >= frames.length) return;
+    playUiSound('tick');
     setFrames((prev) => {
       const next = [...prev];
       const [item] = next.splice(index, 1);
@@ -244,6 +254,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
   const duplicateFrame = (index: number) => {
     const src = frames[index];
     if (!src) return;
+    playUiSound('tick');
     const copy: SequenceFrame = {
       id: `frame-dup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       file: src.file,
@@ -258,6 +269,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
   };
 
   const removeFrame = (id: string) => {
+    playUiSound('tick');
     setFrames((prev) => {
       const target = prev.find((f) => f.id === id);
       if (target) URL.revokeObjectURL(target.previewUrl);
@@ -266,6 +278,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
   };
 
   const clearFrames = () => {
+    playUiSound('tick');
     setIsPlayingPreview(false);
     frames.forEach((f) => URL.revokeObjectURL(f.previewUrl));
     setFrames([]);
@@ -274,10 +287,12 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
 
   const handleBuildGif = async () => {
     if (frames.length < 2) {
+      playUiSound('subtleError');
       onToast('Add at least 2 images to compile an animation.');
       return;
     }
     try {
+      playUiSound('click');
       setIsBuilding(true);
       setBuildProgress(5);
       const output = await ffmpegManager.createGifFromImages(
@@ -287,8 +302,10 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
       );
       if (resultGif?.url) URL.revokeObjectURL(resultGif.url);
       setResultGif(output);
+      playUiSound('success');
       onToast(`Compiled ${outputFormat} (${formatFileSize(output.sizeBytes)})`);
     } catch (err: any) {
+      playUiSound('subtleError');
       onToast(err?.message || `Failed to build animated ${outputFormat}`);
     } finally {
       setIsBuilding(false);
@@ -368,16 +385,22 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
           />
           <button
             type="button"
-            onClick={handleLoadSampleSequence}
-            className="h-9 px-3 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
+            onClick={() => {
+              playUiSound('click');
+              void handleLoadSampleSequence();
+            }}
+            className="h-9 px-3 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.985] stator-surface-elevated"
           >
             <Sparkles className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
             <span>Load 4 Sample Frames</span>
           </button>
           <button
             type="button"
-            onClick={() => inputRef.current?.click()}
-            className="h-9 px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            onClick={() => {
+              playUiSound('click');
+              inputRef.current?.click();
+            }}
+            className="h-9 px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.985] stator-surface-elevated"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Image Frames</span>
@@ -399,12 +422,40 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
         onDrop={(e) => {
           e.preventDefault();
           setIsDragOverSeq(false);
-          if (e.dataTransfer.files?.length) handleAddFrames(e.dataTransfer.files);
+          if (e.dataTransfer.files?.length) {
+            playUiSound('click');
+            handleAddFrames(e.dataTransfer.files);
+          }
         }}
-        className={`rounded-xl overflow-hidden border bg-[#101112] text-[#F4F3F0] transition-colors ${
+        className={`relative rounded-xl overflow-hidden border bg-[#101112] text-[#F4F3F0] transition-all duration-200 stator-surface-elevated ${
           isDragOverSeq ? 'border-[#EEEDE9] ring-2 ring-[#EEEDE9]/25' : 'border-[#313338]'
         }`}
       >
+        <AnimatePresence>
+          {isDragOverSeq && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={STATOR_TRANSITION.overlay}
+              className="absolute inset-0 z-20 bg-[#101112]/80 backdrop-blur-[3px] flex items-center justify-center p-6 pointer-events-none"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: 6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.97, y: 4 }}
+                transition={STATOR_SPRING.sheet}
+                className="px-6 py-5 rounded-xl bg-[#1B1C1F] border border-[#EEEDE9]/50 text-center space-y-1.5 shadow-lg"
+              >
+                <Upload className="w-5 h-5 mx-auto text-[#F4F3F0]" />
+                <p className="text-sm font-semibold text-[#F4F3F0]">Release frames onto timeline</p>
+                <p className="text-[11px] font-mono text-[#B4B5B8]">
+                  PNG, JPEG, or WebP appended in sequence order
+                </p>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <div className="px-4 sm:px-5 py-3 border-b border-[#313338] bg-[#1B1C1F] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums text-[#B4B5B8]">
             <span className="text-[#F4F3F0] font-medium">
@@ -499,119 +550,168 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
-              {frames.map((frame, index) => (
-                <div
-                  key={frame.id}
-                  className={`rounded-lg border overflow-hidden bg-[#1B1C1F] flex flex-col ${
-                    isPlayingPreview && previewFrameIdx === index
-                      ? 'border-[#EEEDE9] ring-1 ring-[#EEEDE9]'
-                      : 'border-[#313338]'
-                  }`}
-                >
-                  <div
-                    onClick={() => setPreviewFrameIdx(index)}
-                    className="aspect-square stator-checkerboard flex items-center justify-center p-1.5 cursor-pointer"
+              <AnimatePresence initial={false}>
+                {frames.map((frame, index) => (
+                  <motion.div
+                    key={frame.id}
+                    layout
+                    initial={{ opacity: 0, scale: 0.96, y: 6 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.94 }}
+                    transition={{
+                      ...STATOR_SPRING.editorial,
+                      delay: getRowStaggerDelay(index),
+                    }}
+                    className={`rounded-lg border overflow-hidden bg-[#1B1C1F] flex flex-col transition-colors ${
+                      isPlayingPreview && previewFrameIdx === index
+                        ? 'border-[#EEEDE9] ring-1 ring-[#EEEDE9]'
+                        : 'border-[#313338] hover:border-[#46484F]'
+                    }`}
                   >
-                    <img
-                      src={frame.previewUrl}
-                      alt={frame.file.name}
-                      className="w-full h-full object-contain"
-                    />
-                  </div>
-                  <div className="px-2 py-1.5 border-t border-[#313338] space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] font-mono text-[#B4B5B8]">
-                      <span>#{index + 1}</span>
-                      <div className="flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          disabled={index === 0}
-                          onClick={() => moveFrame(index, -1)}
-                          className="p-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
-                          aria-label="Move earlier"
-                        >
-                          <ArrowLeft className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={index === frames.length - 1}
-                          onClick={() => moveFrame(index, 1)}
-                          className="p-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
-                          aria-label="Move later"
-                        >
-                          <ArrowRight className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => duplicateFrame(index)}
-                          className="p-0.5 hover:text-white cursor-pointer"
-                          title="Duplicate frame"
-                          aria-label="Duplicate frame"
-                        >
-                          <Copy className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeFrame(frame.id)}
-                          className="p-0.5 hover:text-rose-400 cursor-pointer"
-                          aria-label="Remove frame"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 text-[10px] font-mono text-[#B4B5B8]">
-                      <span>ms:</span>
-                      <input
-                        type="number"
-                        min={40}
-                        max={2000}
-                        step={20}
-                        value={frame.durationMs}
-                        onChange={(e) => {
-                          const val = Math.max(40, Number(e.target.value) || 80);
-                          setFrames((prev) =>
-                            prev.map((f) => (f.id === frame.id ? { ...f, durationMs: val } : f))
-                          );
-                        }}
-                        aria-label={`Frame ${index + 1} duration milliseconds`}
-                        className="w-full px-1 py-0.5 rounded bg-[#101112] border border-[#313338] text-[10px] text-[#F4F3F0]"
+                    <div
+                      onClick={() => {
+                        playUiSound('tick');
+                        setPreviewFrameIdx(index);
+                      }}
+                      className="aspect-square stator-checkerboard flex items-center justify-center p-1.5 cursor-pointer"
+                    >
+                      <img
+                        src={frame.previewUrl}
+                        alt={frame.file.name}
+                        className="w-full h-full object-contain"
                       />
                     </div>
+                    <div className="px-2 py-1.5 border-t border-[#313338] space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-mono text-[#B4B5B8]">
+                        <span>#{index + 1}</span>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            disabled={index === 0}
+                            onClick={() => moveFrame(index, -1)}
+                            className="p-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
+                            aria-label="Move earlier"
+                          >
+                            <ArrowLeft className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={index === frames.length - 1}
+                            onClick={() => moveFrame(index, 1)}
+                            className="p-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
+                            aria-label="Move later"
+                          >
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => duplicateFrame(index)}
+                            className="p-0.5 hover:text-white cursor-pointer"
+                            title="Duplicate frame"
+                            aria-label="Duplicate frame"
+                          >
+                            <Copy className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeFrame(frame.id)}
+                            className="p-0.5 hover:text-rose-400 cursor-pointer"
+                            aria-label="Remove frame"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 text-[10px] font-mono text-[#B4B5B8]">
+                        <span>ms:</span>
+                        <input
+                          type="number"
+                          min={40}
+                          max={2000}
+                          step={20}
+                          value={frame.durationMs}
+                          onChange={(e) => {
+                            const val = Math.max(40, Number(e.target.value) || 80);
+                            setFrames((prev) =>
+                              prev.map((f) => (f.id === frame.id ? { ...f, durationMs: val } : f))
+                            );
+                          }}
+                          aria-label={`Frame ${index + 1} duration milliseconds`}
+                          className="w-full px-1 py-0.5 rounded bg-[#101112] border border-[#313338] text-[10px] text-[#F4F3F0]"
+                        />
+                      </div>
+                    </div>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+            </div>
+          )}
+
+          <AnimatePresence>
+            {isBuilding && (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={STATOR_TRANSITION.micro}
+                className="p-3.5 rounded-xl bg-[#1B1C1F] border border-[#313338] space-y-2"
+              >
+                <div className="flex items-center justify-between text-xs font-mono tabular-nums text-[#F4F3F0]">
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#B4B5B8]" />
+                    <span>Compiling {outputFormat} sequence…</span>
+                  </span>
+                  <span>{buildProgress}%</span>
+                </div>
+                <ProgressBar
+                  percent={buildProgress}
+                  active
+                  heightClass="h-1.5"
+                  className="!bg-[#101112] !border-[#313338]"
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {resultGif && !isBuilding && (
+              <motion.div
+                initial={{ opacity: 0, y: 8, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 4 }}
+                transition={STATOR_SPRING.editorial}
+                className="p-4 rounded-xl bg-[#1B1C1F] border border-[#313338] flex flex-col sm:flex-row items-center justify-between gap-4"
+              >
+                <div className="flex items-center gap-4 min-w-0">
+                  <div className="w-24 h-24 rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden shrink-0">
+                    <img src={resultGif.url} alt="Compiled output" className="w-full h-full object-contain" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-emerald-400 inline-flex items-center gap-1.5">
+                      <AnimatedCheckmark className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Compiled Output Ready</span>
+                    </span>
+                    <p className="text-sm font-medium text-[#F4F3F0] truncate mt-0.5">
+                      {resultGif.outputName}
+                    </p>
+                    <p className="text-xs font-mono tabular-nums text-[#B4B5B8] mt-0.5">
+                      {resultGif.dimensions} · {formatFileSize(resultGif.sizeBytes)}
+                    </p>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
 
-          {resultGif && (
-            <div className="p-4 rounded-xl bg-[#1B1C1F] border border-[#313338] flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
-                <div className="w-24 h-24 rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden shrink-0">
-                  <img src={resultGif.url} alt="Compiled output" className="w-full h-full object-contain" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-emerald-400">
-                    Compiled Output Ready
-                  </span>
-                  <p className="text-sm font-medium text-[#F4F3F0] truncate mt-0.5">
-                    {resultGif.outputName}
-                  </p>
-                  <p className="text-xs font-mono tabular-nums text-[#B4B5B8] mt-0.5">
-                    {resultGif.dimensions} · {formatFileSize(resultGif.sizeBytes)}
-                  </p>
-                </div>
-              </div>
-
-              <a
-                href={resultGif.url}
-                download={resultGif.outputName}
-                className="h-9 px-4 rounded-lg bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download {outputFormat}</span>
-              </a>
-            </div>
-          )}
+                <a
+                  href={resultGif.url}
+                  download={resultGif.outputName}
+                  onClick={() => playUiSound('click')}
+                  className="h-9 px-4 rounded-lg bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.985]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download {outputFormat}</span>
+                </a>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Bottom HUD Control Bar */}
@@ -622,6 +722,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                 Frame Rate
               </label>
               <select
+                aria-label="Animation frame rate"
                 value={fps}
                 onChange={(e) => setFps(Number(e.target.value))}
                 className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
@@ -639,6 +740,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                 Max Width
               </label>
               <select
+                aria-label="Animation max width"
                 value={maxWidth}
                 onChange={(e) => setMaxWidth(Number(e.target.value))}
                 className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
@@ -654,6 +756,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                 Dither
               </label>
               <select
+                aria-label="Animation dither mode"
                 value={dither}
                 onChange={(e) => setDither(e.target.value as any)}
                 className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs text-[#F4F3F0] cursor-pointer"
@@ -669,6 +772,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                 Playback
               </label>
               <select
+                aria-label="Animation playback loop mode"
                 value={loopMode}
                 onChange={(e) => setLoopMode(e.target.value as any)}
                 className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs text-[#F4F3F0] cursor-pointer"
@@ -683,15 +787,19 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
               <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
                 Output
               </label>
-              <select
-                aria-label="Animation output format"
+              <SegmentedControl<'GIF' | 'WEBP'>
+                layoutId="gif-studio-output-format"
+                tone="darkStage"
+                size="sm"
+                fullWidth
+                ariaLabel="Animation output format"
                 value={outputFormat}
-                onChange={(e) => setOutputFormat(e.target.value as any)}
-                className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
-              >
-                <option value="GIF">Animated GIF</option>
-                <option value="WEBP">Animated WebP</option>
-              </select>
+                onChange={setOutputFormat}
+                options={[
+                  { value: 'GIF', label: 'GIF' },
+                  { value: 'WEBP', label: 'WebP' },
+                ]}
+              />
             </div>
           </div>
 
@@ -699,7 +807,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
             type="button"
             disabled={isBuilding || frames.length < 2}
             onClick={handleBuildGif}
-            className="h-9 px-4 rounded-lg bg-[#EEEDE9] hover:bg-white disabled:opacity-40 text-[#191A1D] text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            className="h-9 px-4 rounded-lg bg-[#EEEDE9] hover:bg-white disabled:opacity-40 text-[#191A1D] text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.985]"
           >
             {isBuilding ? (
               <>
@@ -723,7 +831,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
 
       {/* Creator Recipes & Brand Kit */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <section className="lg:col-span-2 bg-[var(--stator-surface)] border border-[var(--stator-border)] rounded-xl overflow-hidden flex flex-col">
+        <section className="lg:col-span-2 bg-[var(--stator-surface)] border border-[var(--stator-border)] rounded-xl overflow-hidden flex flex-col stator-surface-elevated">
           <div className="px-5 py-3.5 border-b border-[var(--stator-border)] flex items-center justify-between">
             <h3 className="text-sm font-medium text-[var(--stator-fg)]">
               Shareable Creator Presets
@@ -795,7 +903,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
           </div>
         </section>
 
-        <section className="bg-[var(--stator-surface)] border border-[var(--stator-border)] rounded-xl overflow-hidden flex flex-col">
+        <section className="bg-[var(--stator-surface)] border border-[var(--stator-border)] rounded-xl overflow-hidden flex flex-col stator-surface-elevated">
           <div className="px-5 py-3.5 border-b border-[var(--stator-border)] flex items-center gap-2">
             <Palette className="w-4 h-4 text-[var(--stator-fg-muted)] shrink-0" />
             <h3 className="text-sm font-medium text-[var(--stator-fg)]">
@@ -811,6 +919,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                 </label>
                 <input
                   type="text"
+                  aria-label="Studio or channel identifier"
                   value={brandKit.brandName}
                   onChange={(e) => handleSaveBrandKit({ ...brandKit, brandName: e.target.value })}
                   className="w-full h-9 px-3 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
@@ -823,6 +932,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                     Default Framing
                   </label>
                   <select
+                    aria-label="Default framing aspect ratio"
                     value={brandKit.defaultAspect}
                     onChange={(e) =>
                       handleSaveBrandKit({ ...brandKit, defaultAspect: e.target.value as any })
@@ -843,6 +953,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                   </label>
                   <input
                     type="color"
+                    aria-label="Brand reference swatch color"
                     value={brandKit.accentColor}
                     onChange={(e) =>
                       handleSaveBrandKit({ ...brandKit, accentColor: e.target.value })

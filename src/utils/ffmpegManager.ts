@@ -76,6 +76,7 @@ class FFmpegManager {
   }
 
   private setLoadProgress(message: string | null) {
+    if (this.loadProgressText === message) return;
     this.loadProgressText = message;
     this.loadProgressListeners.forEach((listener) => listener(message));
   }
@@ -183,6 +184,7 @@ class FFmpegManager {
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let loaded = 0;
+    let lastEmitAt = 0;
 
     while (true) {
       const { done, value } = await reader.read();
@@ -190,12 +192,16 @@ class FFmpegManager {
       if (value) {
         chunks.push(value);
         loaded += value.byteLength;
-        const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
-        if (total > 0) {
-          const totalMb = (total / (1024 * 1024)).toFixed(1);
-          this.setLoadProgress(`Loading local WASM core (${loadedMb} / ${totalMb} MB)`);
-        } else {
-          this.setLoadProgress(`Loading local WASM core (${loadedMb} MB)`);
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (now - lastEmitAt >= 120 || (total > 0 && loaded >= total)) {
+          lastEmitAt = now;
+          const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
+          if (total > 0) {
+            const totalMb = (total / (1024 * 1024)).toFixed(1);
+            this.setLoadProgress(`Loading local WASM core (${loadedMb} / ${totalMb} MB)`);
+          } else {
+            this.setLoadProgress(`Loading local WASM core (${loadedMb} MB)`);
+          }
         }
       }
     }

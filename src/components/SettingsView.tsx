@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Palette,
   Sliders,
@@ -11,6 +12,7 @@ import {
   XCircle,
   Code2,
   ExternalLink,
+  Volume2,
 } from 'lucide-react';
 import { StatorSettings } from '../types/settings.ts';
 import { ThemeMode } from '../lib/theme.ts';
@@ -26,7 +28,9 @@ import {
   STATOR_REPO_URL,
   STATOR_THIRD_PARTY_NOTICES_URL,
 } from '../lib/links.ts';
-import { ToggleSwitch } from './ui/Primitives.tsx';
+import { STATOR_TRANSITION } from '../lib/motion.ts';
+import { playUiSound } from '../lib/uiSound.ts';
+import { PrecisionSlider, SegmentedControl, ToggleSwitch } from './ui/Primitives.tsx';
 
 export interface SettingsViewProps {
   settings: StatorSettings;
@@ -108,7 +112,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* 1. Appearance */}
-      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-4">
+      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-4 stator-surface-elevated">
         <h3 className="text-sm font-medium text-[var(--stator-fg)] flex items-center gap-2">
           <Palette className="w-4 h-4 text-[var(--stator-fg-muted)]" />
           <span>Appearance &amp; Interface</span>
@@ -116,38 +120,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <label htmlFor="stator-theme-select" className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
+            <span className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
               Color Theme
-            </label>
-            <select
-              id="stator-theme-select"
+            </span>
+            <SegmentedControl<ThemeMode>
+              layoutId="settings-theme-mode"
+              size="md"
+              fullWidth
+              ariaLabel="Color Theme"
               value={theme}
-              onChange={(e) => {
-                const next = e.target.value as ThemeMode;
+              onChange={(next) => {
                 onThemeChange(next);
                 onUpdateSettings({ theme: next });
               }}
-              className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
-            >
-              <option value="system">System Preference</option>
-              <option value="light">Light — Soft Ivory</option>
-              <option value="dark">Dark — Graphite Black</option>
-            </select>
+              options={[
+                { value: 'system', label: 'System' },
+                { value: 'light', label: 'Ivory' },
+                { value: 'dark', label: 'Graphite' },
+              ]}
+            />
           </div>
 
           <div>
-            <label htmlFor="stator-density-select" className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
+            <span className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
               Interface Density
-            </label>
-            <select
-              id="stator-density-select"
+            </span>
+            <SegmentedControl<'comfortable' | 'compact'>
+              layoutId="settings-density-mode"
+              size="md"
+              fullWidth
+              ariaLabel="Interface Density"
               value={settings.density}
-              onChange={(e) => onUpdateSettings({ density: e.target.value as any })}
-              className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
-            >
-              <option value="comfortable">Comfortable</option>
-              <option value="compact">Compact Studio</option>
-            </select>
+              onChange={(next) => onUpdateSettings({ density: next })}
+              options={[
+                { value: 'comfortable', label: 'Comfortable' },
+                { value: 'compact', label: 'Compact' },
+              ]}
+            />
           </div>
 
           <div>
@@ -158,7 +167,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               id="stator-fontscale-select"
               value={settings.fontScale}
               onChange={(e) => onUpdateSettings({ fontScale: Number(e.target.value) as any })}
-              className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] cursor-pointer"
+              className="w-full h-10 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] cursor-pointer"
             >
               <option value={95}>95%</option>
               <option value={100}>100% (Default)</option>
@@ -170,7 +179,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* 2. Studio & Conversion Defaults */}
-      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-4">
+      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-4 stator-surface-elevated">
         <h3 className="text-sm font-medium text-[var(--stator-fg)] flex items-center gap-2">
           <Sliders className="w-4 h-4 text-[var(--stator-fg-muted)]" />
           <span>Studio &amp; Conversion Defaults</span>
@@ -274,7 +283,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* 4. Performance & Hardware Probes */}
-      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-4">
+      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-4 stator-surface-elevated">
         <h3 className="text-sm font-medium text-[var(--stator-fg)] flex items-center gap-2">
           <Cpu className="w-4 h-4 text-[var(--stator-fg-muted)]" />
           <span>Local Workers &amp; Browser Capabilities</span>
@@ -295,40 +304,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }
               className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
             >
-              <option value="auto">Auto (WebCodecs GPU + FFmpeg fallback)</option>
-              <option value="webcodecs">Prefer WebCodecs GPU</option>
+              <option value="auto">Auto (WebCodecs + FFmpeg fallback)</option>
+              <option value="webcodecs">Prefer WebCodecs</option>
               <option value="ffmpeg">FFmpeg WASM Only</option>
             </select>
           </div>
           <div>
             <label htmlFor="stator-max-workers" className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
-              Max Parallel Image Workers ({settings.maxImageWorkers})
+              Max Parallel Image Workers (<span className="font-mono tabular-nums">{settings.maxImageWorkers}</span>)
             </label>
-            <input
+            <PrecisionSlider
               id="stator-max-workers"
-              type="range"
               min={1}
               max={4}
               value={settings.maxImageWorkers}
-              onChange={(e) => onUpdateSettings({ maxImageWorkers: Number(e.target.value) })}
-              className="w-full stator-slider"
+              defaultValueForReset={3}
+              onChange={(nextVal) => onUpdateSettings({ maxImageWorkers: nextVal })}
+              className="w-full"
             />
           </div>
           <div>
             <label htmlFor="stator-cache-threshold" className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
-              Per-Asset Local Cache Threshold ({settings.cacheSmallMediaThresholdMb} MB)
+              Per-Asset Local Cache Threshold (<span className="font-mono tabular-nums">{settings.cacheSmallMediaThresholdMb} MB</span>)
             </label>
-            <input
+            <PrecisionSlider
               id="stator-cache-threshold"
-              type="range"
               min={5}
               max={60}
               step={5}
               value={settings.cacheSmallMediaThresholdMb}
-              onChange={(e) =>
-                onUpdateSettings({ cacheSmallMediaThresholdMb: Number(e.target.value) })
-              }
-              className="w-full stator-slider"
+              defaultValueForReset={20}
+              onChange={(nextVal) => onUpdateSettings({ cacheSmallMediaThresholdMb: nextVal })}
+              className="w-full"
             />
           </div>
         </div>
@@ -362,7 +369,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* 5. Storage & Privacy */}
-      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-4">
+      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-4 stator-surface-elevated">
         <h3 className="text-sm font-medium text-[var(--stator-fg)] flex items-center gap-2">
           <HardDrive className="w-4 h-4 text-[var(--stator-fg-muted)]" />
           <span>Storage &amp; Privacy</span>
@@ -386,7 +393,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--stator-border)]">
-          <div className="text-xs font-mono text-[var(--stator-fg-muted)]">
+          <div className="text-xs font-mono tabular-nums text-[var(--stator-fg-muted)]">
             {footprint
               ? `${footprint.projectCount} saved projects · ${footprint.cachedAssetCount} cached blobs (${formatFileSize(
                   footprint.cachedAssetBytes
@@ -397,71 +404,98 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={requestPersistentStorage}
-              className="h-8 px-3 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] cursor-pointer"
+              onClick={() => {
+                playUiSound('click');
+                void requestPersistentStorage();
+              }}
+              className="h-8 px-3 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] cursor-pointer transition-all duration-150 active:scale-[0.985]"
             >
               Request Persistent Storage
             </button>
 
-            {confirmWipe ? (
-              <div className="flex items-center gap-1.5">
-                <button
+            <AnimatePresence mode="wait" initial={false}>
+              {confirmWipe ? (
+                <motion.div
+                  key="wipe-confirm"
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={STATOR_TRANSITION.micro}
+                  className="flex items-center gap-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiSound('subtleError');
+                      onWipeAllData();
+                      setConfirmWipe(false);
+                      getProjectStorageFootprint().then(setFootprint);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    Confirm Full Wipe
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiSound('tick');
+                      setConfirmWipe(false);
+                    }}
+                    className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface-2)] text-xs text-[var(--stator-fg)] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </motion.div>
+              ) : (
+                <motion.button
+                  key="wipe-trigger"
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={STATOR_TRANSITION.micro}
                   type="button"
                   onClick={() => {
-                    onWipeAllData();
-                    setConfirmWipe(false);
-                    getProjectStorageFootprint().then(setFootprint);
+                    playUiSound('tick');
+                    setConfirmWipe(true);
                   }}
-                  className="h-8 px-3 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium cursor-pointer"
+                  className="h-8 px-3 rounded-lg bg-[var(--stator-danger-soft)] border border-[var(--stator-danger)]/35 text-xs font-medium text-[var(--stator-danger)] cursor-pointer"
                 >
-                  Confirm Full Wipe
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmWipe(false)}
-                  className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface-2)] text-xs text-[var(--stator-fg)] cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmWipe(true)}
-                className="h-8 px-3 rounded-lg bg-[var(--stator-danger-soft)] border border-[var(--stator-danger)]/35 text-xs font-medium text-[var(--stator-danger)] cursor-pointer"
-              >
-                Wipe All Local Data
-              </button>
-            )}
+                  Wipe All Local Data
+                </motion.button>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </section>
 
-      {/* 6. Keyboard & Accessibility */}
-      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-4">
+      {/* 6. Motion, Sound & Accessibility */}
+      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-4 stator-surface-elevated">
         <h3 className="text-sm font-medium text-[var(--stator-fg)] flex items-center gap-2">
           <Accessibility className="w-4 h-4 text-[var(--stator-fg-muted)]" />
-          <span>Motion &amp; Accessibility</span>
+          <span>Motion, Sound &amp; Accessibility</span>
         </h3>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
           <div>
-            <label htmlFor="stator-motion-pref" className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
+            <span className="block text-xs font-medium text-[var(--stator-fg)] mb-1.5">
               Motion Preference
-            </label>
-            <select
-              id="stator-motion-pref"
+            </span>
+            <SegmentedControl<'system' | 'full' | 'reduced'>
+              layoutId="settings-motion-pref"
+              size="md"
+              fullWidth
+              ariaLabel="Motion Preference"
               value={settings.motionPreference}
-              onChange={(e) => onUpdateSettings({ motionPreference: e.target.value as any })}
-              className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
-            >
-              <option value="system">Follow OS Reduced Motion</option>
-              <option value="full">Full Studio Transitions</option>
-              <option value="reduced">Reduced Motion (Always)</option>
-            </select>
+              onChange={(next) => onUpdateSettings({ motionPreference: next })}
+              options={[
+                { value: 'system', label: 'System' },
+                { value: 'full', label: 'Full Motion' },
+                { value: 'reduced', label: 'Reduced' },
+              ]}
+            />
           </div>
 
-          <div className="flex items-center justify-between pt-2 md:pt-5">
+          <div className="flex items-center justify-between gap-3 pt-2 md:pt-5">
             <div>
               <p className="text-xs font-medium text-[var(--stator-fg)]">High-Contrast Keyboard Focus</p>
               <p className="text-[11px] text-[var(--stator-fg-subtle)]">
@@ -475,10 +509,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-[var(--stator-border)]">
+          <div className="flex items-start gap-2.5">
+            <Volume2 className="w-4 h-4 text-[var(--stator-fg-muted)] mt-0.5 shrink-0" />
+            <div>
+              <p className="text-xs font-medium text-[var(--stator-fg)]">
+                Subtle UI Sounds <span className="font-mono text-[10px] text-[var(--stator-fg-subtle)] ml-1">(Muted by default)</span>
+              </p>
+              <p className="text-[11px] text-[var(--stator-fg-subtle)]">
+                Synthesize soft local Web Audio clicks on toggles, detents, and completed conversions — zero external audio files.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {settings.uiSoundsEnabled && (
+              <button
+                type="button"
+                onClick={() => playUiSound('success', true)}
+                className="h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] cursor-pointer transition-colors"
+              >
+                Preview Chime
+              </button>
+            )}
+            <ToggleSwitch
+              checked={settings.uiSoundsEnabled}
+              silent
+              onChange={(next) => {
+                onUpdateSettings({ uiSoundsEnabled: next });
+                if (next) {
+                  playUiSound('click', true);
+                }
+              }}
+              ariaLabel="Subtle UI sounds"
+            />
+          </div>
+        </div>
       </section>
 
       {/* 7. Open Source, License & Legal */}
-      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-3">
+      <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-3 stator-surface-elevated">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium text-[var(--stator-fg)] flex items-center gap-2">
             <Code2 className="w-4 h-4 text-[var(--stator-fg-muted)]" />

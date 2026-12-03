@@ -32,8 +32,10 @@ import {
 } from 'lucide-react';
 import { NavToolId } from '../../types/settings.ts';
 import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
+import { playUiSound } from '../../lib/uiSound.ts';
 import { STATOR_ISSUES_URL, STATOR_REPO_URL } from '../../lib/links.ts';
 import { usePWAInstall } from '../../hooks/usePWAInstall.ts';
+import { AccordionPanel } from '../ui/Primitives.tsx';
 
 export interface NavItemConfig {
   id: NavToolId;
@@ -194,6 +196,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   });
 
   const toggleCategory = (cat: string) => {
+    playUiSound('tick');
     setOpenCategories((prev) => ({ ...prev, [cat]: !prev[cat] }));
   };
 
@@ -271,12 +274,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => {
+            if (!isActive) playUiSound('tick');
             onSelectNav(item.id);
             onCloseMobile();
           }}
           title={compactMode ? item.label : undefined}
           aria-current={isActive ? 'page' : undefined}
-          className={`relative w-full flex items-center gap-2.5 rounded-lg text-[13px] transition-colors cursor-pointer ${
+          className={`relative w-full flex items-center gap-2.5 rounded-lg text-[13px] transition-colors duration-150 cursor-pointer active:scale-[0.99] ${
             compactMode ? 'justify-center h-9 px-0' : 'h-8 px-2.5'
           } ${
             isActive
@@ -289,11 +293,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               layoutId={!compactMode ? `stator-sidebar-active-${layoutPrefix}` : undefined}
               transition={STATOR_SPRING.tactile}
               aria-hidden="true"
-              className="absolute inset-0 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)]"
+              className="absolute inset-0 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] stator-surface-elevated"
             />
           )}
           {isActive && !compactMode && (
-            <span
+            <motion.span
+              layoutId={`stator-sidebar-bar-${layoutPrefix}`}
+              transition={STATOR_SPRING.tactile}
               aria-hidden="true"
               className="relative z-10 w-[2px] h-3.5 rounded-full bg-[var(--stator-cta-bg)] -ml-1 mr-0.5 shrink-0"
             />
@@ -530,20 +536,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <button
                           type="button"
                           onClick={() => toggleCategory(category)}
-                          className="w-full px-2.5 py-1.5 flex items-center justify-between text-[12px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] rounded-md hover:bg-[var(--stator-surface-2)]/50 cursor-pointer"
+                          aria-expanded={isOpen}
+                          className="w-full px-2.5 py-1.5 flex items-center justify-between text-[12px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] rounded-md hover:bg-[var(--stator-surface-2)]/50 transition-colors cursor-pointer"
                         >
                           <span>{category}</span>
-                          {isOpen ? (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          )}
+                          <ChevronRight
+                            className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ${
+                              isOpen ? 'rotate-90 text-[var(--stator-fg)]' : ''
+                            }`}
+                          />
                         </button>
-                        {isOpen && (
-                          <div className="pl-1 space-y-0.5">
+                        <AccordionPanel open={isOpen}>
+                          <div className="pl-1 pt-0.5 space-y-0.5">
                             {catItems.map((item) => renderNavRow(item, false, true, `${prefix}-cat`))}
                           </div>
-                        )}
+                        </AccordionPanel>
                       </div>
                     );
                   })}
@@ -599,7 +606,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Desktop Resizable Sidebar */}
       <aside
         style={{ width: collapsed ? 64 : width }}
-        className="hidden lg:block relative shrink-0 h-screen sticky top-0 z-30 transition-[width] duration-150 ease-out"
+        className="hidden lg:block relative shrink-0 h-screen sticky top-0 z-30 transition-[width] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]"
       >
         {renderSidebarBody(false)}
         {!collapsed && (
@@ -623,15 +630,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
               exit={{ opacity: 0 }}
               transition={STATOR_TRANSITION.overlay}
               onClick={onCloseMobile}
-              className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
+              className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
               aria-hidden="true"
             />
             <motion.aside
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
-              transition={STATOR_TRANSITION.drawer}
-              className="relative z-10 w-[264px] max-w-[84vw] h-full shadow-2xl"
+              transition={STATOR_SPRING.sheet}
+              className="relative z-10 w-[264px] max-w-[84vw] h-full stator-modal-sheet"
             >
               {renderSidebarBody(true)}
             </motion.aside>

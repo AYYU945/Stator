@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { motion } from 'motion/react';
 import {
   Workflow,
   Play,
@@ -32,7 +33,9 @@ import {
   summarizePipelineStepPatch,
 } from '../lib/pipelineRecipes.ts';
 import { encodePresetRecipeUrl } from '../lib/presets.ts';
-import { ToggleSwitch } from './ui/Primitives.tsx';
+import { STATOR_SPRING } from '../lib/motion.ts';
+import { playUiSound } from '../lib/uiSound.ts';
+import { AccordionPanel, PrecisionSlider, ToggleSwitch } from './ui/Primitives.tsx';
 
 export interface SmartPipelinesViewProps {
   queue: QueueItem[];
@@ -85,6 +88,7 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
     if (!activePipeline) return;
     const targetIdx = idx + delta;
     if (targetIdx < 0 || targetIdx >= activePipeline.steps.length) return;
+    playUiSound('tick');
     const nextSteps = [...activePipeline.steps];
     const [moved] = nextSteps.splice(idx, 1);
     nextSteps.splice(targetIdx, 0, moved);
@@ -119,6 +123,7 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
 
   const handleAddStep = () => {
     if (!activePipeline) return;
+    playUiSound('click');
     const step = createPipelineStepFromKind(newStepKind);
     updateActiveRecipe((p) => ({
       ...p,
@@ -334,17 +339,17 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                 <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
                   {f.label}: {adj[f.k]}
                 </label>
-                <input
-                  type="range"
+                <PrecisionSlider
                   min={f.min}
                   max={f.max}
                   value={adj[f.k]}
-                  onChange={(e) =>
+                  defaultValueForReset={0}
+                  onChange={(nextVal) =>
                     updateStepPatch(step.id, {
-                      adjustments: { ...adj, [f.k]: Number(e.target.value) },
+                      adjustments: { ...adj, [f.k]: nextVal },
                     })
                   }
-                  className="w-full stator-slider"
+                  className="w-full"
                 />
               </div>
             ))}
@@ -389,18 +394,18 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
               <span className="text-[10px] font-mono text-[var(--stator-fg-subtle)]">
                 {Math.round((wm.opacity ?? 0.7) * 100)}%
               </span>
-              <input
-                type="range"
+              <PrecisionSlider
                 min={0.15}
                 max={1}
                 step={0.05}
                 value={wm.opacity}
-                onChange={(e) =>
+                defaultValueForReset={0.7}
+                onChange={(nextVal) =>
                   updateStepPatch(step.id, {
-                    watermark: { ...wm, opacity: Number(e.target.value) },
+                    watermark: { ...wm, opacity: nextVal },
                   })
                 }
-                className="flex-1 stator-slider"
+                className="flex-1"
               />
             </div>
           </div>
@@ -546,13 +551,13 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
               <label className="block text-[10px] font-mono text-[var(--stator-fg-subtle)] mb-1">
                 Image Quality ({patch.imageQuality ?? 84}%)
               </label>
-              <input
-                type="range"
+              <PrecisionSlider
                 min={20}
                 max={100}
                 value={patch.imageQuality ?? 84}
-                onChange={(e) => updateStepPatch(step.id, { imageQuality: Number(e.target.value) })}
-                className="w-full stator-slider"
+                defaultValueForReset={84}
+                onChange={(nextVal) => updateStepPatch(step.id, { imageQuality: nextVal })}
+                className="w-full"
               />
             </div>
             <div>
@@ -657,7 +662,7 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left List */}
-        <div className="lg:col-span-4 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] divide-y divide-[var(--stator-border)] overflow-hidden">
+        <div className="lg:col-span-4 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] divide-y divide-[var(--stator-border)] overflow-hidden stator-surface-elevated">
           {pipelines.map((p) => {
             const isSelected = p.id === activePipeline?.id;
             return (
@@ -665,15 +670,24 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                 key={p.id}
                 type="button"
                 onClick={() => {
+                  if (!isSelected) playUiSound('tick');
                   setActiveId(p.id);
                   setExpandedStepId(null);
                 }}
-                className={`w-full p-4 text-left transition-colors cursor-pointer ${
+                className={`relative w-full p-4 text-left transition-colors cursor-pointer ${
                   isSelected
-                    ? 'bg-[var(--stator-surface-2)] border-l-2 border-l-[var(--stator-cta-bg)]'
+                    ? 'bg-[var(--stator-surface-2)]'
                     : 'hover:bg-[var(--stator-surface-2)]/60'
                 }`}
               >
+                {isSelected && (
+                  <motion.span
+                    layoutId="stator-pipeline-active-bar"
+                    transition={STATOR_SPRING.tactile}
+                    aria-hidden="true"
+                    className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--stator-cta-bg)]"
+                  />
+                )}
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--stator-fg)] truncate">
                     {p.name}
@@ -692,7 +706,7 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
 
         {/* Right Visual Pipeline Builder */}
         {activePipeline && (
-          <div className="lg:col-span-8 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden">
+          <div className="lg:col-span-8 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden stator-surface-elevated">
             {/* Editable Recipe Metadata Header */}
             <div className="px-5 py-4 border-b border-[var(--stator-border)] space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -851,8 +865,12 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                         {!activePipeline.isBuiltIn && (
                           <button
                             type="button"
-                            onClick={() => setExpandedStepId(isExpanded ? null : step.id)}
-                            className={`h-7 px-2 rounded border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer ${
+                            aria-expanded={isExpanded}
+                            onClick={() => {
+                              playUiSound('tick');
+                              setExpandedStepId(isExpanded ? null : step.id);
+                            }}
+                            className={`h-7 px-2 rounded border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
                               isExpanded
                                 ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
                                 : 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
@@ -888,7 +906,10 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                         {!activePipeline.isBuiltIn && (
                           <button
                             type="button"
-                            onClick={() => removeStep(step.id)}
+                            onClick={() => {
+                              playUiSound('tick');
+                              removeStep(step.id);
+                            }}
                             aria-label={`Remove ${step.label}`}
                             className="p-1.5 rounded text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] cursor-pointer"
                           >
@@ -898,11 +919,11 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                       </div>
                     </div>
 
-                    {isExpanded && !activePipeline.isBuiltIn && (
-                      <div className="ml-9 p-3 rounded-lg bg-[var(--stator-surface-2)]/60 border border-[var(--stator-border)]">
+                    <AccordionPanel open={isExpanded && !activePipeline.isBuiltIn}>
+                      <div className="ml-9 mt-1 p-3 rounded-lg bg-[var(--stator-surface-2)]/60 border border-[var(--stator-border)]">
                         {renderStepEditor(step)}
                       </div>
-                    )}
+                    </AccordionPanel>
                   </div>
                 );
               })}
@@ -957,10 +978,11 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                 type="button"
                 disabled={compatibleCount === 0}
                 onClick={() => {
+                  playUiSound('click');
                   const compiled = compilePipelineToPreset(activePipeline);
                   onApplyPipelineToQueue(activePipeline, compiled);
                 }}
-                className="h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] disabled:opacity-45 text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] disabled:opacity-45 text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.985] stator-surface-elevated"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>Apply &amp; Stage in Studio</span>

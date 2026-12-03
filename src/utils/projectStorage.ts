@@ -171,14 +171,21 @@ export async function createThumbnailDataUrl(file: File): Promise<string | undef
 
     if (file.type.startsWith('video/')) {
       const url = URL.createObjectURL(file);
+      const video = document.createElement('video');
       try {
-        const video = document.createElement('video');
         video.muted = true;
         video.playsInline = true;
-        video.preload = 'metadata';
+        video.preload = 'auto';
         await new Promise<void>((resolve, reject) => {
-          video.onloadeddata = () => resolve();
-          video.onerror = () => reject(new Error('video thumb failed'));
+          const timer = window.setTimeout(() => reject(new Error('video thumb timeout')), 4000);
+          video.onloadeddata = () => {
+            window.clearTimeout(timer);
+            resolve();
+          };
+          video.onerror = () => {
+            window.clearTimeout(timer);
+            reject(new Error('video thumb failed'));
+          };
           video.src = url;
         });
         if (video.videoWidth > 0 && video.videoHeight > 0) {
@@ -196,6 +203,13 @@ export async function createThumbnailDataUrl(file: File): Promise<string | undef
           }
         }
       } finally {
+        video.onloadeddata = null;
+        video.onerror = null;
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch {}
         URL.revokeObjectURL(url);
       }
     }

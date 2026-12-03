@@ -1,6 +1,7 @@
-import React from 'react';
-import { motion } from 'motion/react';
-import { STATOR_SPRING } from '../../lib/motion.ts';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
+import { playUiSound } from '../../lib/uiSound.ts';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -21,17 +22,17 @@ export const Button: React.FC<ButtonProps> = ({
 
   const variantClass =
     variant === 'primary'
-      ? 'bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] border border-transparent shadow-xs'
+      ? 'bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] border border-transparent stator-surface-elevated'
       : variant === 'danger'
       ? 'bg-[var(--stator-danger-soft)] hover:bg-[var(--stator-danger)] hover:text-white text-[var(--stator-danger)] border border-[var(--stator-danger)]/30'
       : variant === 'ghost'
       ? 'bg-transparent hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] border border-transparent'
-      : 'bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg)] border border-[var(--stator-border-control)] hover:border-[var(--stator-fg-muted)]';
+      : 'bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg)] border border-[var(--stator-border-control)] hover:border-[var(--stator-fg-muted)] stator-surface-elevated';
 
   return (
     <button
       {...rest}
-      className={`inline-flex items-center justify-center rounded-lg font-medium whitespace-nowrap shrink-0 transition-colors transition-transform duration-150 ease-out active:scale-[0.985] disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer ${sizeClass} ${variantClass} ${className}`}
+      className={`inline-flex items-center justify-center rounded-lg font-medium whitespace-nowrap shrink-0 transition-all duration-150 ease-out active:scale-[0.985] disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer ${sizeClass} ${variantClass} ${className}`}
     >
       {children}
     </button>
@@ -43,6 +44,7 @@ export interface ToggleSwitchProps {
   onChange: (next: boolean) => void;
   ariaLabel: string;
   title?: string;
+  silent?: boolean;
 }
 
 export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
@@ -50,6 +52,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   onChange,
   ariaLabel,
   title,
+  silent = false,
 }) => {
   return (
     <motion.button
@@ -59,8 +62,11 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
       aria-label={ariaLabel}
       title={title}
       whileTap={{ scale: 0.94 }}
-      onClick={() => onChange(!checked)}
-      className={`w-10 h-[22px] rounded-full p-0.5 transition-colors duration-150 ease-out cursor-pointer shrink-0 flex items-center border ${
+      onClick={() => {
+        if (!silent) playUiSound('tick');
+        onChange(!checked);
+      }}
+      className={`w-10 h-[22px] rounded-full p-0.5 transition-colors duration-200 ease-out cursor-pointer shrink-0 flex items-center border ${
         checked
           ? 'justify-end bg-[var(--stator-cta-bg)] border-[var(--stator-cta-bg)]'
           : 'justify-start bg-[var(--stator-surface-2)] border-[var(--stator-border-control)]'
@@ -81,11 +87,18 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
 export interface SurfaceProps {
   children: React.ReactNode;
   className?: string;
+  elevated?: boolean;
 }
 
-export const Surface: React.FC<SurfaceProps> = ({ children, className = '' }) => (
+export const Surface: React.FC<SurfaceProps> = ({
+  children,
+  className = '',
+  elevated = true,
+}) => (
   <div
-    className={`bg-[var(--stator-surface)] border border-[var(--stator-border)] rounded-xl ${className}`}
+    className={`bg-[var(--stator-surface)] border border-[var(--stator-border)] rounded-xl ${
+      elevated ? 'stator-surface-elevated' : ''
+    } ${className}`}
   >
     {children}
   </div>
@@ -115,4 +128,323 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
     </div>
     {action && <div className="shrink-0">{action}</div>}
   </div>
+);
+
+export interface AccordionPanelProps {
+  open: boolean;
+  children: React.ReactNode;
+  className?: string;
+}
+
+/**
+ * Smooth spring-eased height + opacity disclosure container.
+ * Uses overflow-hidden strictly during transition so focus rings remain crisp once settled.
+ */
+export const AccordionPanel: React.FC<AccordionPanelProps> = ({
+  open,
+  children,
+  className = '',
+}) => {
+  return (
+    <AnimatePresence initial={false}>
+      {open && (
+        <motion.div
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: 'auto', opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={STATOR_TRANSITION.accordion}
+          className={`overflow-hidden ${className}`}
+        >
+          {children}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: React.ReactNode;
+  ariaLabel?: string;
+  title?: string;
+  disabled?: boolean;
+}
+
+export interface SegmentedControlProps<T extends string> {
+  options: ReadonlyArray<SegmentedOption<T>>;
+  value: T;
+  onChange: (next: T) => void;
+  layoutId: string;
+  ariaLabel?: string;
+  size?: 'xs' | 'sm' | 'md';
+  tone?: 'surface' | 'darkStage';
+  fullWidth?: boolean;
+  className?: string;
+}
+
+/**
+ * Sliding segmented control with tactile spring indicator and subtle optional tick cue.
+ */
+export function SegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  layoutId,
+  ariaLabel,
+  size = 'sm',
+  tone = 'surface',
+  fullWidth = false,
+  className = '',
+}: SegmentedControlProps<T>) {
+  const padClass =
+    size === 'xs'
+      ? 'h-6 px-2 text-[11px]'
+      : size === 'md'
+      ? 'h-9 px-3.5 text-xs'
+      : 'h-7 px-2.5 text-xs';
+
+  const containerTone =
+    tone === 'darkStage'
+      ? 'bg-[#18191B] border-[#313338]'
+      : 'bg-[var(--stator-surface-2)] border-[var(--stator-border)]';
+
+  const activePillTone =
+    tone === 'darkStage'
+      ? 'bg-[#292A2D] shadow-xs'
+      : 'bg-[var(--stator-cta-bg)] stator-surface-elevated';
+
+  const activeTextTone =
+    tone === 'darkStage' ? 'text-white' : 'text-[var(--stator-cta-fg)]';
+
+  const inactiveTextTone =
+    tone === 'darkStage'
+      ? 'text-[#A0A3A9] hover:text-white'
+      : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]';
+
+  return (
+    <div
+      role="tablist"
+      aria-label={ariaLabel}
+      className={`inline-flex items-center p-0.5 rounded-lg border ${containerTone} ${
+        fullWidth ? 'w-full' : ''
+      } ${className}`}
+    >
+      {options.map((opt) => {
+        const isActive = opt.value === value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            aria-label={opt.ariaLabel}
+            title={opt.title}
+            disabled={opt.disabled}
+            onClick={() => {
+              if (!isActive) {
+                playUiSound('tick');
+                onChange(opt.value);
+              }
+            }}
+            className={`relative rounded-md font-medium transition-colors duration-150 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${padClass} ${
+              fullWidth ? 'flex-1' : ''
+            } ${isActive ? activeTextTone : inactiveTextTone}`}
+          >
+            {isActive && (
+              <motion.span
+                layoutId={layoutId}
+                transition={STATOR_SPRING.tactile}
+                aria-hidden="true"
+                className={`absolute inset-0 rounded-md ${activePillTone}`}
+              />
+            )}
+            <span className="relative z-10 inline-flex items-center gap-1.5">{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export interface PrecisionSliderProps
+  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'onChange' | 'value'> {
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (next: number) => void;
+  defaultValueForReset?: number;
+}
+
+/**
+ * Precision range slider with live active fill track (--slider-pct), double-click reset,
+ * and subtle acoustic detent on release.
+ */
+export const PrecisionSlider: React.FC<PrecisionSliderProps> = ({
+  value,
+  min,
+  max,
+  step = 1,
+  onChange,
+  defaultValueForReset,
+  className = '',
+  style,
+  onPointerUp,
+  onDoubleClick,
+  ...rest
+}) => {
+  const span = Math.max(0.0001, max - min);
+  const pct = Math.max(0, Math.min(100, ((value - min) / span) * 100));
+
+  return (
+    <input
+      {...rest}
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={(e) => onChange(Number(e.target.value))}
+      onPointerUp={(e) => {
+        playUiSound('tick');
+        onPointerUp?.(e);
+      }}
+      onDoubleClick={(e) => {
+        if (typeof defaultValueForReset === 'number' && value !== defaultValueForReset) {
+          playUiSound('click');
+          onChange(defaultValueForReset);
+        }
+        onDoubleClick?.(e);
+      }}
+      style={
+        {
+          ...style,
+          '--slider-pct': `${pct.toFixed(2)}%`,
+        } as React.CSSProperties
+      }
+      className={`stator-slider ${className}`}
+    />
+  );
+};
+
+export interface ProgressBarProps {
+  /** Progress percentage from 0 to 100 */
+  percent: number;
+  active?: boolean;
+  tone?: 'default' | 'success';
+  heightClass?: string;
+  className?: string;
+}
+
+/**
+ * Spring-interpolated monochrome progress bar with subtle active shimmer.
+ */
+export const ProgressBar: React.FC<ProgressBarProps> = ({
+  percent,
+  active = false,
+  tone = 'default',
+  heightClass = 'h-1.5',
+  className = '',
+}) => {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const fillClass =
+    tone === 'success' ? 'bg-[var(--stator-success)]' : 'bg-[var(--stator-cta-bg)]';
+
+  return (
+    <div
+      className={`relative w-full ${heightClass} rounded-full bg-[var(--stator-surface-2)] border border-[var(--stator-border)]/70 overflow-hidden ${className}`}
+    >
+      <motion.div
+        className={`relative h-full w-full origin-left rounded-full overflow-hidden ${fillClass} ${
+          active && clamped < 100 ? 'stator-progress-shimmer' : ''
+        }`}
+        initial={false}
+        animate={{ scaleX: clamped / 100 }}
+        transition={STATOR_SPRING.progress}
+      />
+    </div>
+  );
+};
+
+export interface AnimatedNumberProps {
+  value: number;
+  format?: (val: number) => string;
+  durationMs?: number;
+  className?: string;
+}
+
+/**
+ * Smoothly interpolates numeric readouts (byte savings, percentages, counters) in tabular-nums.
+ */
+export const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
+  value,
+  format = (n) => String(Math.round(n)),
+  durationMs = 360,
+  className = '',
+}) => {
+  const prefersReduced = useReducedMotion();
+  const [displayValue, setDisplayValue] = useState<number>(value);
+  const prevRef = useRef<number>(value);
+
+  useEffect(() => {
+    const startVal = prevRef.current;
+    const endVal = value;
+    if (prefersReduced || Math.abs(endVal - startVal) < 0.01) {
+      prevRef.current = endVal;
+      setDisplayValue(endVal);
+      return;
+    }
+
+    let rafId = 0;
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      // Cubic ease-out
+      const eased = 1 - Math.pow(1 - t, 3);
+      const current = startVal + (endVal - startVal) * eased;
+      setDisplayValue(current);
+      if (t < 1) {
+        rafId = requestAnimationFrame(step);
+      } else {
+        prevRef.current = endVal;
+        setDisplayValue(endVal);
+      }
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [value, durationMs, prefersReduced]);
+
+  return <span className={`tabular-nums ${className}`}>{format(displayValue)}</span>;
+};
+
+export interface AnimatedCheckmarkProps {
+  className?: string;
+}
+
+/**
+ * Crisp SVG path-drawn completion checkmark for finished conversions and saved states.
+ */
+export const AnimatedCheckmark: React.FC<AnimatedCheckmarkProps> = ({
+  className = 'w-3.5 h-3.5',
+}) => (
+  <svg
+    viewBox="0 0 16 16"
+    fill="none"
+    aria-hidden="true"
+    className={className}
+  >
+    <motion.path
+      d="M3.2 8.4L6.5 11.7L12.8 4.8"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      initial={{ pathLength: 0, opacity: 0.4 }}
+      animate={{ pathLength: 1, opacity: 1 }}
+      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+    />
+  </svg>
 );

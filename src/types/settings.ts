@@ -29,6 +29,7 @@ export interface StatorSettings {
   sidebarWidth: number; // 200..300
   motionPreference: MotionPreference;
   highContrastFocus: boolean;
+  uiSoundsEnabled: boolean;
 
   // Studio
   pinnedTools: NavToolId[];
@@ -59,6 +60,7 @@ export const DEFAULT_STATOR_SETTINGS: StatorSettings = {
   sidebarWidth: 224,
   motionPreference: 'system',
   highContrastFocus: false,
+  uiSoundsEnabled: false,
   pinnedTools: ['converter', 'compressor', 'images', 'video', 'audio'],
   recentTools: ['video', 'images', 'audio'],
   recentProjectTypes: ['video', 'image', 'audio'],

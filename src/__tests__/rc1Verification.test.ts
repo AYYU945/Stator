@@ -10,6 +10,10 @@ import { sanitizeStatorSettings } from '../lib/settingsStore.ts';
 import { buildFFmpegTranscodeArgs } from '../utils/ffmpegArgs.ts';
 import { migrateProjectRecord, parseProjectBundleJson } from '../utils/projectStorage.ts';
 import { hasValidWasmMagicBytes } from '../utils/wasmImageCodecs.ts';
+import {
+  requiresAacAudioForContainer,
+  buildWebCodecsAudioOptions,
+} from '../utils/webCodecsEngine.ts';
 import { DEFAULT_PRESET_SETTINGS } from '../types/queue.ts';
 
 describe('Stator 1.0 RC1 Security, Persistence & Codec Regression Suite', () => {
@@ -214,6 +218,31 @@ describe('Stator 1.0 RC1 Security, Persistence & Codec Regression Suite', () => 
       expect(hasValidWasmMagicBytes(validWasm)).toBe(true);
       expect(hasValidWasmMagicBytes(htmlFallback)).toBe(false);
       expect(hasValidWasmMagicBytes(tooShort)).toBe(false);
+    });
+  });
+
+  describe('WebCodecs AAC compatibility policy for MP4/MOV', () => {
+    it('requires AAC audio for MP4 and MOV containers while allowing Opus in WebM/MKV', () => {
+      expect(requiresAacAudioForContainer('MP4')).toBe(true);
+      expect(requiresAacAudioForContainer('MOV')).toBe(true);
+      expect(requiresAacAudioForContainer('WEBM')).toBe(false);
+      expect(requiresAacAudioForContainer('MKV')).toBe(false);
+    });
+
+    it('requests codec aac for unmuted MP4/MOV, discards when muted, and leaves WebM unrestricted', () => {
+      expect(buildWebCodecsAudioOptions('MP4', DEFAULT_PRESET_SETTINGS, 128_000)).toEqual({
+        codec: 'aac',
+        bitrate: 128_000,
+      });
+      expect(buildWebCodecsAudioOptions('MOV', DEFAULT_PRESET_SETTINGS)).toEqual({
+        codec: 'aac',
+      });
+      expect(
+        buildWebCodecsAudioOptions('MP4', { ...DEFAULT_PRESET_SETTINGS, videoAudioBitrate: 'mute' })
+      ).toEqual({ discard: true });
+      expect(buildWebCodecsAudioOptions('WEBM', DEFAULT_PRESET_SETTINGS, 128_000)).toEqual({
+        bitrate: 128_000,
+      });
     });
   });
 });

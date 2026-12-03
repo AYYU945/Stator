@@ -6,6 +6,7 @@ import {
 } from '../types/settings.ts';
 import { ProjectType } from '../types/project.ts';
 import { getStoredTheme } from './theme.ts';
+import { setUiSoundsEnabled } from './uiSound.ts';
 
 const SETTINGS_STORAGE_KEY = 'stator_settings_v3';
 
@@ -69,6 +70,9 @@ export function sanitizeStatorSettings(raw: unknown): StatorSettings {
   }
   if (typeof input.highContrastFocus === 'boolean') {
     base.highContrastFocus = input.highContrastFocus;
+  }
+  if (typeof input.uiSoundsEnabled === 'boolean') {
+    base.uiSoundsEnabled = input.uiSoundsEnabled;
   }
   if (Array.isArray(input.pinnedTools)) {
     base.pinnedTools = input.pinnedTools
@@ -159,11 +163,13 @@ export function saveStatorSettings(settings: StatorSettings): void {
 }
 
 export function applyDocumentSettings(settings: StatorSettings): void {
+  setUiSoundsEnabled(settings.uiSoundsEnabled);
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.style.setProperty('--stator-font-scale', String(settings.fontScale / 100));
   root.setAttribute('data-density', settings.density);
   root.setAttribute('data-focus-ring', settings.highContrastFocus ? 'high' : 'normal');
+  root.setAttribute('data-motion', settings.motionPreference);
 }
 
 export function applyFilenameTemplate(

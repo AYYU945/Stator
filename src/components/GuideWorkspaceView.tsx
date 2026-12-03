@@ -29,6 +29,8 @@ import { BrowserCapabilitiesReport, probeBrowserCapabilities } from '../utils/ca
 import { EngineLogEntry, EngineLogLevel, EngineLogSource, ffmpegManager, WasmStatus } from '../utils/ffmpegManager.ts';
 import { getWasmCodecCacheStatus, WasmCodecCacheStatus } from '../utils/wasmImageCodecs.ts';
 import { formatFileSize } from '../types/queue.ts';
+import { playUiSound } from '../lib/uiSound.ts';
+import { SegmentedControl } from './ui/Primitives.tsx';
 
 export interface GuideWorkspaceViewProps {
   onBackToConverter: () => void;
@@ -45,9 +47,9 @@ const ARCHITECTURE_PILLARS = [
   },
   {
     num: '02',
-    title: 'WebCodecs GPU + Multi-Threaded FFmpeg',
-    spec: 'Hardware Acceleration + COOP/COEP Fallback',
-    body: 'Stator prefers hardware-accelerated WebCodecs when compatible with the target format and filter chain, and transparently falls back to multi-threaded @ffmpeg/core-mt (or single-threaded @ffmpeg/core) when complex filters or codecs are needed.',
+    title: 'WebCodecs + Multi-Threaded FFmpeg',
+    spec: 'Browser Codecs + COOP/COEP Fallback',
+    body: 'Stator uses browser WebCodecs when compatible with the target format, audio codec (such as AAC for MP4/MOV), and filter chain, and transparently falls back to multi-threaded @ffmpeg/core-mt (or single-threaded @ffmpeg/core) when complex filters or broader codec compatibility are needed.',
   },
   {
     num: '03',
@@ -215,7 +217,7 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
   const technicalFaqs: Array<{ q: string; a: React.ReactNode }> = [
     {
       q: 'Can I use Stator completely offline?',
-      a: 'Yes. Stator is an installable Progressive Web App (PWA) that precaches its UI, self-hosted fonts, and FFmpeg WebAssembly cores locally via a Service Worker, and runtime-caches optional image WASM codecs after first use.',
+      a: 'Yes. Stator is an installable Progressive Web App (PWA) that precaches its UI and self-hosted fonts locally via a Service Worker, and runtime-caches FFmpeg and image WebAssembly binaries after first use.',
     },
     {
       q: 'Why does AVIF or WebCodecs availability depend on my browser?',
@@ -336,7 +338,7 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
       {/* Live Engine Diagnostics Matrix & Console */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Hardware & Browser Capability Matrix */}
-        <div className="lg:col-span-5 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden">
+        <div className="lg:col-span-5 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden stator-surface-elevated">
           <div className="px-4 py-3 border-b border-[var(--stator-border)] flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Cpu className="w-4 h-4 text-[var(--stator-fg-muted)]" />
@@ -408,7 +410,7 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
         </div>
 
         {/* Live Engine Log Console */}
-        <div className="lg:col-span-7 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden flex flex-col">
+        <div className="lg:col-span-7 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden flex flex-col stator-surface-elevated">
           <div className="px-4 py-3 border-b border-[var(--stator-border)] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Terminal className="w-4 h-4 text-[var(--stator-fg-muted)]" />
@@ -423,7 +425,10 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
             <div className="flex flex-wrap items-center gap-1.5">
               <select
                 value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value as any)}
+                onChange={(e) => {
+                  playUiSound('tick');
+                  setSourceFilter(e.target.value as any);
+                }}
                 aria-label="Filter logs by engine source"
                 className="h-7 px-2 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)] cursor-pointer"
               >
@@ -434,22 +439,27 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
                 <option value="system">System</option>
               </select>
 
-              <select
+              <SegmentedControl<'all' | EngineLogLevel>
+                layoutId="guide-console-level-filter"
+                size="xs"
+                ariaLabel="Filter logs by severity"
                 value={levelFilter}
-                onChange={(e) => setLevelFilter(e.target.value as any)}
-                aria-label="Filter logs by severity"
-                className="h-7 px-2 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)] cursor-pointer"
-              >
-                <option value="all">All Levels</option>
-                <option value="info">Info</option>
-                <option value="warn">Warnings</option>
-                <option value="error">Errors</option>
-              </select>
+                onChange={setLevelFilter}
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'info', label: 'Info' },
+                  { value: 'warn', label: 'Warn' },
+                  { value: 'error', label: 'Err' },
+                ]}
+              />
 
               <button
                 type="button"
-                onClick={() => void handleCopyLogs()}
-                className="h-7 px-2 rounded bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
+                onClick={() => {
+                  playUiSound('tick');
+                  void handleCopyLogs();
+                }}
+                className="h-7 px-2 rounded bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer transition-colors"
               >
                 {copiedLogs ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                 <span>{copiedLogs ? 'Copied' : 'Copy'}</span>
@@ -457,9 +467,12 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => ffmpegManager.clearLogs()}
+                onClick={() => {
+                  playUiSound('tick');
+                  ffmpegManager.clearLogs();
+                }}
                 disabled={logs.length === 0}
-                className="h-7 px-2 rounded bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] disabled:opacity-40 border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
+                className="h-7 px-2 rounded bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] disabled:opacity-40 border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <Trash2 className="w-3 h-3" />
                 <span>Clear</span>
@@ -589,7 +602,7 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
                   href={item.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-3.5 py-2.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border)] hover:border-[var(--stator-border-control)] flex items-center justify-between gap-2 text-xs font-medium text-[var(--stator-fg)] transition-colors"
+                  className="px-3.5 py-2.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border)] hover:border-[var(--stator-border-control)] flex items-center justify-between gap-2 text-xs font-medium text-[var(--stator-fg)] stator-card-interactive"
                 >
                   <span className="inline-flex items-center gap-2 min-w-0 truncate">
                     <Icon className="w-3.5 h-3.5 text-[var(--stator-fg-muted)] shrink-0" />

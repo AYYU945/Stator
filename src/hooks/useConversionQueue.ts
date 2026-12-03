@@ -378,15 +378,6 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
 
       setQueue((prev) => [...prev, ...acceptedItems]);
 
-      const hasMediaStream = acceptedItems.some(
-        (item) => item.typeCategory === 'video' || item.typeCategory === 'audio'
-      );
-      if (hasMediaStream) {
-        ffmpegManager.load().catch((err) => {
-          console.warn('WASM warmup notice:', err);
-        });
-      }
-
       acceptedItems.forEach((item) => {
         if (!item.file) return;
         const sourceFile = item.file;
@@ -1021,7 +1012,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
             engineUsed,
             codecDetail:
               engineUsed === 'webcodecs'
-                ? `${item.targetFormat} (WebCodecs GPU)`
+                ? `${item.targetFormat} (WebCodecs)`
                 : item.targetFormat.toUpperCase().includes('MP4')
                 ? `H.264 / AAC (${effectivePreset.videoBitrate.toUpperCase()})`
                 : `${item.targetFormat} Engine`,

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Search,
   Pin,
@@ -14,6 +15,9 @@ import {
 } from 'lucide-react';
 import { ProjectRecord, ProjectType } from '../types/project.ts';
 import { formatRelativeTime } from '../types/history.ts';
+import { STATOR_TRANSITION, getRowStaggerDelay } from '../lib/motion.ts';
+import { playUiSound } from '../lib/uiSound.ts';
+import { SegmentedControl } from './ui/Primitives.tsx';
 
 export interface ProjectsViewProps {
   projects: ProjectRecord[];
@@ -117,40 +121,45 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(['all', 'video', 'image', 'audio', 'gif', 'batch', 'blank'] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTypeFilter(t)}
-              className={`h-8 px-3 rounded-lg text-xs font-medium capitalize cursor-pointer transition-colors ${
-                typeFilter === t
-                  ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)]'
-                  : 'bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
-              }`}
-            >
-              {t}
-            </button>
-          ))}
+        <div className="overflow-x-auto max-w-full">
+          <SegmentedControl
+            layoutId="stator-projects-type-filter"
+            ariaLabel="Filter projects by type"
+            size="sm"
+            value={typeFilter}
+            onChange={setTypeFilter}
+            options={(['all', 'video', 'image', 'audio', 'gif', 'batch', 'blank'] as const).map((t) => ({
+              value: t,
+              label: <span className="capitalize">{t}</span>,
+            }))}
+          />
         </div>
       </div>
 
       {filtered.length === 0 ? (
-        <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] py-14 px-6 text-center">
+        <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] stator-surface-elevated py-14 px-6 text-center">
           <p className="text-sm font-medium text-[var(--stator-fg)]">No matching local projects</p>
           <p className="text-xs text-[var(--stator-fg-muted)] mt-1">
             Create a project or import a saved `.stator.json` file to populate your workspace.
           </p>
         </div>
       ) : (
-        <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] divide-y divide-[var(--stator-border)] overflow-hidden">
-          {filtered.map((proj) => {
-            const missingCount = proj.assets.filter((a) => !a.hasCachedBlob).length;
-            return (
-              <div
-                key={proj.id}
-                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[var(--stator-surface-2)]/40"
-              >
+        <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] stator-surface-elevated divide-y divide-[var(--stator-border)] overflow-hidden">
+          <AnimatePresence initial={false}>
+            {filtered.map((proj, idx) => {
+              const missingCount = proj.assets.filter((a) => !a.hasCachedBlob).length;
+              return (
+                <motion.div
+                  key={proj.id}
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, height: 0, overflow: 'hidden' }}
+                  transition={{
+                    ...STATOR_TRANSITION.micro,
+                    delay: getRowStaggerDelay(idx),
+                  }}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[var(--stator-surface-2)]/40 transition-colors"
+                >
                 <div className="flex items-center gap-3.5 min-w-0 flex-1">
                   <div className="w-16 h-11 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] overflow-hidden flex items-center justify-center text-[11px] font-mono uppercase text-[var(--stator-fg-muted)] shrink-0">
                     {proj.thumbnailDataUrl ? (
@@ -263,40 +272,59 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   >
                     <Download className="w-3.5 h-3.5" />
                   </button>
-                  {confirmDeleteId === proj.id ? (
-                    <div className="flex items-center gap-1">
-                      <button
+                  <AnimatePresence mode="wait" initial={false}>
+                    {confirmDeleteId === proj.id ? (
+                      <motion.div
+                        key="confirm"
+                        initial={{ opacity: 0, scale: 0.94 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.94 }}
+                        transition={STATOR_TRANSITION.micro}
+                        className="flex items-center gap-1"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playUiSound('subtleError');
+                            onDeleteProject(proj.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="h-8 px-2.5 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium cursor-pointer active:scale-[0.98]"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="h-8 px-2 text-xs text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </motion.div>
+                    ) : (
+                      <motion.button
+                        key="trash"
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={STATOR_TRANSITION.micro}
                         type="button"
                         onClick={() => {
-                          onDeleteProject(proj.id);
-                          setConfirmDeleteId(null);
+                          playUiSound('tick');
+                          setConfirmDeleteId(proj.id);
                         }}
-                        className="h-8 px-2.5 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium cursor-pointer"
+                        aria-label="Delete project"
+                        className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-danger)] transition-colors cursor-pointer active:scale-[0.96]"
                       >
-                        Confirm
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="h-8 px-2 text-xs text-[var(--stator-fg-muted)] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(proj.id)}
-                      aria-label="Delete project"
-                      className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-danger)] cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </motion.button>
+                    )}
+                  </AnimatePresence>
                 </div>
-              </div>
+              </motion.div>
             );
           })}
+          </AnimatePresence>
         </div>
       )}
     </div>

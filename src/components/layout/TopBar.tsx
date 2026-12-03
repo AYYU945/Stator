@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Menu,
   ChevronRight,
@@ -14,7 +15,10 @@ import {
   Plus,
 } from 'lucide-react';
 import { ThemeMode } from '../../lib/theme.ts';
+import { STATOR_TRANSITION } from '../../lib/motion.ts';
+import { playUiSound } from '../../lib/uiSound.ts';
 import { PWAInstallButton } from '../PWAInstallButton.tsx';
+import { AnimatedCheckmark } from '../ui/Primitives.tsx';
 
 export interface TopBarProps {
   viewTitle: string;
@@ -78,6 +82,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   const toggleLightDark = () => {
+    playUiSound('tick');
     onThemeChange(isDark ? 'light' : 'dark');
   };
 
@@ -146,22 +151,47 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             )}
 
-            <span className="hidden lg:inline-block whitespace-nowrap shrink-0 text-xs text-[var(--stator-fg-muted)] ml-1.5">
-              ·{' '}
-              {saveStatus === 'ephemeral'
-                ? 'Ephemeral session'
-                : saveStatus === 'saving'
-                ? 'Saving…'
-                : saveStatus === 'unsaved'
-                ? 'Unsaved edits'
-                : 'Saved'}
-            </span>
+            <div className="hidden lg:inline-flex items-center whitespace-nowrap shrink-0 text-xs text-[var(--stator-fg-muted)] ml-1.5">
+              <span className="mr-1.5 opacity-60">·</span>
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={saveStatus}
+                  initial={{ opacity: 0, y: 2 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -2 }}
+                  transition={STATOR_TRANSITION.micro}
+                  className="inline-flex items-center gap-1"
+                >
+                  {saveStatus === 'saved' && (
+                    <AnimatedCheckmark className="w-3 h-3 text-[var(--stator-success)]" />
+                  )}
+                  <span>
+                    {saveStatus === 'ephemeral'
+                      ? 'Ephemeral session'
+                      : saveStatus === 'saving'
+                      ? 'Saving…'
+                      : saveStatus === 'unsaved'
+                      ? 'Unsaved edits'
+                      : 'Saved'}
+                  </span>
+                </motion.span>
+              </AnimatePresence>
+            </div>
           </div>
         ) : (
           <div className="flex items-center gap-2 min-w-0">
-            <h1 className="text-sm font-medium tracking-tight text-[var(--stator-fg)] truncate">
-              {viewTitle}
-            </h1>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.h1
+                key={viewTitle}
+                initial={{ opacity: 0, y: 3 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={STATOR_TRANSITION.micro}
+                className="text-sm font-medium tracking-tight text-[var(--stator-fg)] truncate"
+              >
+                {viewTitle}
+              </motion.h1>
+            </AnimatePresence>
           </div>
         )}
       </div>
@@ -193,10 +223,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             {onSaveSnapshot && (
               <button
                 type="button"
-                onClick={onSaveSnapshot}
+                onClick={() => {
+                  playUiSound('click');
+                  onSaveSnapshot();
+                }}
                 title="Save non-destructive project snapshot"
                 aria-label="Save project snapshot"
-                className="h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] inline-flex items-center gap-1.5 transition-colors active:scale-[0.98] cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5" />
                 <span className="hidden xl:inline">Snapshot</span>
@@ -209,10 +242,13 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
-          onClick={onOpenCommandPalette}
+          onClick={() => {
+            playUiSound('tick');
+            onOpenCommandPalette();
+          }}
           title="Command Palette (Ctrl/Cmd+K)"
           aria-label="Open Command Palette"
-          className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
+          className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] stator-surface-elevated text-xs font-mono text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] inline-flex items-center gap-1 transition-all active:scale-[0.98] cursor-pointer"
         >
           <Command className="w-3 h-3" />
           <span className="hidden sm:inline">K</span>
@@ -223,17 +259,31 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={toggleLightDark}
           title={isDark ? 'Switch to Soft Ivory (Light)' : 'Switch to Graphite Black (Dark)'}
           aria-label={isDark ? 'Switch to Light theme' : 'Switch to Dark theme'}
-          className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
+          className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] stator-surface-elevated text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer overflow-hidden"
         >
-          {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.span
+              key={isDark ? 'sun' : 'moon'}
+              initial={{ opacity: 0, rotate: -35, scale: 0.75 }}
+              animate={{ opacity: 1, rotate: 0, scale: 1 }}
+              exit={{ opacity: 0, rotate: 35, scale: 0.75 }}
+              transition={STATOR_TRANSITION.micro}
+              className="inline-flex items-center justify-center"
+            >
+              {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            </motion.span>
+          </AnimatePresence>
           <span className="hidden md:inline">{isDark ? 'Light' : 'Dark'}</span>
         </button>
 
         {isHomeView && (
           <button
             type="button"
-            onClick={onOpenNewProjectModal}
-            className="lg:hidden h-8 px-3 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            onClick={() => {
+              playUiSound('tick');
+              onOpenNewProjectModal();
+            }}
+            className="lg:hidden h-8 px-3 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>New</span>
@@ -243,8 +293,11 @@ export const TopBar: React.FC<TopBarProps> = ({
         {showContextualExport && (
           <button
             type="button"
-            onClick={onOpenExportCenter}
-            className="h-8 px-3 sm:px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            onClick={() => {
+              playUiSound('tick');
+              onOpenExportCenter();
+            }}
+            className="h-8 px-3 sm:px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export</span>

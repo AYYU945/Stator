@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   FlaskConical,
   Upload,
@@ -24,6 +25,14 @@ import { convertClientImage } from '../utils/converter.ts';
 import { analyzeImageQualityAndDiff, ImageQualityMetrics } from '../utils/qualityMetrics.ts';
 import { ffmpegManager } from '../utils/ffmpegManager.ts';
 import { BeforeAfterSlider } from './inspector/BeforeAfterSlider.tsx';
+import { STATOR_SPRING, STATOR_TRANSITION, getRowStaggerDelay } from '../lib/motion.ts';
+import { playUiSound } from '../lib/uiSound.ts';
+import {
+  AnimatedCheckmark,
+  AnimatedNumber,
+  PrecisionSlider,
+  SegmentedControl,
+} from './ui/Primitives.tsx';
 
 interface CandidateSlotConfig {
   id: string;
@@ -291,6 +300,7 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
         );
         setCandidates(built);
         setActiveCandidateId(built[0]?.id || '');
+        playUiSound('success');
         onToast(`Encoded ${built.length} candidates in parallel with PSNR + SSIM + Diff Heatmap`);
       } else {
         const built: CandidateOutput[] = [];
@@ -326,9 +336,11 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
         }
         setCandidates(built);
         setActiveCandidateId(built[0]?.id || '');
+        playUiSound('success');
         onToast(`${sourceKind === 'audio' ? 'Audio' : 'Video'} candidates ready for synced A/B playback`);
       }
     } catch (err: any) {
+      playUiSound('subtleError');
       onToast(err?.message || 'Quality Lab benchmark failed');
     } finally {
       setIsRunning(false);
@@ -452,7 +464,7 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
       ) : (
         <div className="space-y-6">
           {/* Candidate Matrix Configurator */}
-          <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 space-y-3">
+          <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 space-y-3 stator-surface-elevated">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs">
                 <span className="font-mono uppercase text-[var(--stator-fg-subtle)] mr-2">Reference:</span>
@@ -577,17 +589,26 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
           {/* Candidate Results Grid */}
           {candidates.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-              {candidates.map((cand) => {
+              {candidates.map((cand, idx) => {
                 const deltaPct = Math.round(
                   ((activeSourceFile.size - cand.sizeBytes) / activeSourceFile.size) * 100
                 );
                 const isSelected = cand.id === activeCandidate?.id;
                 const isHighestFidelity = cand.id === bestSsimId;
                 return (
-                  <div
+                  <motion.div
                     key={cand.id}
-                    onClick={() => setActiveCandidateId(cand.id)}
-                    className={`rounded-xl bg-[var(--stator-surface)] border p-4 space-y-3 cursor-pointer transition-colors ${
+                    initial={{ opacity: 0, y: 10, scale: 0.985 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{
+                      ...STATOR_SPRING.editorial,
+                      delay: getRowStaggerDelay(idx),
+                    }}
+                    onClick={() => {
+                      playUiSound('tick');
+                      setActiveCandidateId(cand.id);
+                    }}
+                    className={`rounded-xl bg-[var(--stator-surface)] border p-4 space-y-3 cursor-pointer stator-card-interactive ${
                       isSelected
                         ? 'border-[var(--stator-cta-bg)] ring-1 ring-[var(--stator-cta-bg)]/25'
                         : 'border-[var(--stator-border)] hover:border-[var(--stator-border-control)]'
@@ -595,8 +616,11 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold text-[var(--stator-fg)] truncate">
-                          {cand.label}
+                        <p className="text-xs font-semibold text-[var(--stator-fg)] truncate inline-flex items-center gap-1.5">
+                          {isSelected && (
+                            <AnimatedCheckmark className="w-3.5 h-3.5 text-[var(--stator-cta-bg)] shrink-0" />
+                          )}
+                          <span className="truncate">{cand.label}</span>
                         </p>
                         <p className="text-[11px] font-mono text-[var(--stator-fg-muted)] mt-0.5 tabular-nums">
                           {cand.dimensions ? `${cand.dimensions} · ` : ''}
@@ -617,7 +641,12 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                           deltaPct >= 0 ? 'text-[var(--stator-success)]' : 'text-[var(--stator-warning)]'
                         }`}
                       >
-                        {deltaPct >= 0 ? `↓ -${deltaPct}%` : `↑ +${Math.abs(deltaPct)}%`}
+                        <AnimatedNumber
+                          value={Math.abs(deltaPct)}
+                          format={(n) =>
+                            deltaPct >= 0 ? `↓ -${Math.round(n)}%` : `↑ +${Math.round(n)}%`
+                          }
+                        />
                       </span>
                     </div>
 
@@ -644,8 +673,11 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                       <a
                         href={cand.url}
                         download={`${activeSourceFile.name.replace(/\.[^/.]+$/, '')}.${cand.targetFormat.toLowerCase()}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className="flex-1 h-8 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playUiSound('click');
+                        }}
+                        className="flex-1 h-8 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 transition-all duration-150 active:scale-[0.985]"
                       >
                         <Download className="w-3 h-3" />
                         <span>Save</span>
@@ -654,15 +686,16 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          playUiSound('click');
                           onApplyCandidatePreset(cand.targetFormat, cand.preset);
                         }}
-                        className="flex-1 h-8 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                        className="flex-1 h-8 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer transition-all duration-150 active:scale-[0.985]"
                       >
                         <Check className="w-3 h-3" />
                         <span>Use Preset</span>
                       </button>
                     </div>
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>
@@ -670,173 +703,205 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
 
           {/* Visual / Playback Stage */}
           {activeCandidate && localPreviewUrl && (
-            <div className="rounded-xl bg-[#101112] border border-[#313338] p-4 space-y-3">
+            <div className="rounded-xl bg-[#101112] border border-[#313338] p-4 space-y-3 stator-surface-elevated">
               {sourceKind === 'image' && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex rounded-lg border border-[#313338] bg-[#18191B] p-0.5">
-                    {(
-                      [
-                        { id: 'split', label: 'Split Slider', icon: SplitSquareHorizontal },
-                        { id: 'side-by-side', label: 'Side-by-Side', icon: Columns },
-                        { id: 'diff', label: 'Pixel Diff Heatmap', icon: Flame },
-                      ] as const
-                    ).map((m) => {
-                      const Icon = m.icon;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => setViewMode(m.id)}
-                          className={`h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
-                            viewMode === m.id
-                              ? 'bg-[#292A2D] text-white'
-                              : 'text-[#A0A3A9] hover:text-white'
-                          }`}
-                        >
-                          <Icon className="w-3.5 h-3.5" />
-                          <span>{m.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <SegmentedControl<'split' | 'side-by-side' | 'diff'>
+                    layoutId="quality-lab-view-mode"
+                    tone="darkStage"
+                    size="sm"
+                    ariaLabel="Comparison view mode"
+                    value={viewMode}
+                    onChange={setViewMode}
+                    options={[
+                      {
+                        value: 'split',
+                        label: (
+                          <>
+                            <SplitSquareHorizontal className="w-3.5 h-3.5" />
+                            <span>Split Slider</span>
+                          </>
+                        ),
+                      },
+                      {
+                        value: 'side-by-side',
+                        label: (
+                          <>
+                            <Columns className="w-3.5 h-3.5" />
+                            <span>Side-by-Side</span>
+                          </>
+                        ),
+                      },
+                      {
+                        value: 'diff',
+                        label: (
+                          <>
+                            <Flame className="w-3.5 h-3.5" />
+                            <span>Pixel Diff Heatmap</span>
+                          </>
+                        ),
+                      },
+                    ]}
+                  />
 
-                  {viewMode === 'diff' && (
-                    <div className="flex items-center gap-1.5 text-[11px] font-mono text-[#B4B5B8]">
-                      <span>Gain:</span>
-                      {([4, 8, 16] as const).map((g) => (
-                        <button
-                          key={g}
-                          type="button"
-                          onClick={() => setDiffGain(g)}
-                          className={`h-6 px-2 rounded border cursor-pointer ${
-                            diffGain === g
-                              ? 'bg-[#F4F3F0] text-[#101112] border-transparent font-semibold'
-                              : 'bg-[#18191B] border-[#313338] text-[#B4B5B8]'
-                          }`}
-                        >
-                          {g}×
-                        </button>
-                      ))}
-                      {activeCandidate.metrics && (
-                        <span className="ml-2 text-[#8E9196]">
-                          MAE {activeCandidate.metrics.meanAbsDiff}
-                        </span>
-                      )}
-                    </div>
-                  )}
+                  <AnimatePresence>
+                    {viewMode === 'diff' && (
+                      <motion.div
+                        initial={{ opacity: 0, x: 6 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        exit={{ opacity: 0, x: 6 }}
+                        transition={STATOR_TRANSITION.micro}
+                        className="flex items-center gap-2 text-[11px] font-mono text-[#B4B5B8]"
+                      >
+                        <span>Gain:</span>
+                        <SegmentedControl<'4' | '8' | '16'>
+                          layoutId="quality-lab-diff-gain"
+                          tone="darkStage"
+                          size="xs"
+                          ariaLabel="Pixel diff amplification gain"
+                          value={String(diffGain) as '4' | '8' | '16'}
+                          onChange={(v) => setDiffGain(Number(v) as 4 | 8 | 16)}
+                          options={[
+                            { value: '4', label: '4×' },
+                            { value: '8', label: '8×' },
+                            { value: '16', label: '16×' },
+                          ]}
+                        />
+                        {activeCandidate.metrics && (
+                          <span className="ml-1 text-[#8E9196] tabular-nums">
+                            MAE {activeCandidate.metrics.meanAbsDiff}
+                          </span>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               )}
 
               {sourceKind === 'image' ? (
-                viewMode === 'split' ? (
-                  <BeforeAfterSlider
-                    originalUrl={localPreviewUrl}
-                    convertedUrl={activeCandidate.url}
-                    originalLabel={`Source · ${formatFileSize(activeSourceFile.size)}`}
-                    convertedLabel={`${activeCandidate.label} · ${formatFileSize(activeCandidate.sizeBytes)}`}
-                    heightClass="h-[320px] sm:h-[400px]"
-                  />
-                ) : viewMode === 'diff' && activeCandidate.diffDataUrl ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <p className="text-[11px] font-mono text-[#B4B5B8]">
-                        Candidate: {activeCandidate.label}
-                      </p>
-                      <div className="h-[320px] rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden">
-                        <img
-                          src={activeCandidate.url}
-                          alt="Candidate"
-                          className="max-h-full max-w-full object-contain"
-                        />
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={`${viewMode}-${activeCandidate.id}`}
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={STATOR_TRANSITION.stage}
+                  >
+                    {viewMode === 'split' ? (
+                      <BeforeAfterSlider
+                        originalUrl={localPreviewUrl}
+                        convertedUrl={activeCandidate.url}
+                        originalLabel={`Source · ${formatFileSize(activeSourceFile.size)}`}
+                        convertedLabel={`${activeCandidate.label} · ${formatFileSize(activeCandidate.sizeBytes)}`}
+                        heightClass="h-[320px] sm:h-[400px]"
+                      />
+                    ) : viewMode === 'diff' && activeCandidate.diffDataUrl ? (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] font-mono text-[#B4B5B8]">
+                            Candidate: {activeCandidate.label}
+                          </p>
+                          <div className="h-[320px] rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden">
+                            <img
+                              src={activeCandidate.url}
+                              alt="Candidate"
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          </div>
+                        </div>
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] font-mono text-[#B4B5B8]">
+                            Amplified Pixel Difference ({diffGain}× · dark = identical, bright = error)
+                          </p>
+                          <div className="h-[320px] rounded-lg bg-[#101112] border border-[#313338] flex items-center justify-center overflow-hidden">
+                            <img
+                              src={activeCandidate.diffDataUrl}
+                              alt="Pixel difference heatmap"
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                    <div className="space-y-1.5">
-                      <p className="text-[11px] font-mono text-[#B4B5B8]">
-                        Amplified Pixel Difference ({diffGain}× · dark = identical, bright = error)
-                      </p>
-                      <div className="h-[320px] rounded-lg bg-[#101112] border border-[#313338] flex items-center justify-center overflow-hidden">
-                        <img
-                          src={activeCandidate.diffDataUrl}
-                          alt="Pixel difference heatmap"
-                          className="max-h-full max-w-full object-contain"
-                        />
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <p className="text-[11px] font-mono text-[#B4B5B8]">
+                            Reference ({formatFileSize(activeSourceFile.size)})
+                          </p>
+                          <div className="h-[320px] rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden">
+                            <img src={localPreviewUrl} alt="Original" className="max-h-full max-w-full object-contain" />
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <p className="text-[11px] font-mono text-[#B4B5B8]">
+                            {activeCandidate.label} ({formatFileSize(activeCandidate.sizeBytes)})
+                          </p>
+                          <div className="h-[320px] rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden">
+                            <img src={activeCandidate.url} alt="Candidate" className="max-h-full max-w-full object-contain" />
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <p className="text-[11px] font-mono text-[#B4B5B8]">
-                        Reference ({formatFileSize(activeSourceFile.size)})
-                      </p>
-                      <div className="h-[320px] rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden">
-                        <img src={localPreviewUrl} alt="Original" className="max-h-full max-w-full object-contain" />
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <p className="text-[11px] font-mono text-[#B4B5B8]">
-                        {activeCandidate.label} ({formatFileSize(activeCandidate.sizeBytes)})
-                      </p>
-                      <div className="h-[320px] rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden">
-                        <img src={activeCandidate.url} alt="Candidate" className="max-h-full max-w-full object-contain" />
-                      </div>
-                    </div>
-                  </div>
-                )
+                    )}
+                  </motion.div>
+                </AnimatePresence>
               ) : (
                 /* Synced A/B Audio or Video Playback Deck */
                 <div className="space-y-3 text-[#F4F3F0]">
                   <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-[#18191B] border border-[#313338]">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={toggleSyncedPlayback}
-                        className="h-8 px-3 rounded-md bg-[#F4F3F0] text-[#101112] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        onClick={() => {
+                          playUiSound('tick');
+                          toggleSyncedPlayback();
+                        }}
+                        className="h-8 px-3 rounded-md bg-[#F4F3F0] hover:bg-white text-[#101112] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.985]"
                       >
                         {abPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                         <span>{abPlaying ? 'Pause Synced A/B' : 'Play Synced A/B'}</span>
                       </button>
-                      <div className="inline-flex rounded-md border border-[#313338] bg-[#101112] p-0.5 text-[11px] font-mono">
-                        <button
-                          type="button"
-                          onClick={() => setAbActiveTrack('A')}
-                          className={`px-2.5 py-1 rounded inline-flex items-center gap-1 cursor-pointer ${
-                            abActiveTrack === 'A'
-                              ? 'bg-[#292A2D] text-white font-semibold'
-                              : 'text-[#8E9196]'
-                          }`}
-                        >
-                          <Volume2 className="w-3 h-3" />
-                          Listen A (Source)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAbActiveTrack('B')}
-                          className={`px-2.5 py-1 rounded inline-flex items-center gap-1 cursor-pointer ${
-                            abActiveTrack === 'B'
-                              ? 'bg-[#292A2D] text-white font-semibold'
-                              : 'text-[#8E9196]'
-                          }`}
-                        >
-                          <Volume2 className="w-3 h-3" />
-                          Listen B (Candidate)
-                        </button>
-                      </div>
+                      <SegmentedControl<'A' | 'B'>
+                        layoutId="quality-lab-ab-track"
+                        tone="darkStage"
+                        size="xs"
+                        ariaLabel="Synced A/B monitor channel"
+                        value={abActiveTrack}
+                        onChange={setAbActiveTrack}
+                        options={[
+                          {
+                            value: 'A',
+                            label: (
+                              <>
+                                <Volume2 className="w-3 h-3" />
+                                <span className="font-mono">Listen A (Source)</span>
+                              </>
+                            ),
+                          },
+                          {
+                            value: 'B',
+                            label: (
+                              <>
+                                <Volume2 className="w-3 h-3" />
+                                <span className="font-mono">Listen B (Candidate)</span>
+                              </>
+                            ),
+                          },
+                        ]}
+                      />
                     </div>
 
                     <div className="flex items-center gap-2 flex-1 min-w-[180px] max-w-md">
                       <span className="text-[11px] font-mono tabular-nums text-[#B4B5B8]">
                         {abTime.toFixed(1)}s
                       </span>
-                      <input
-                        type="range"
+                      <PrecisionSlider
                         min={0}
                         max={Math.max(1, abDuration)}
                         step={0.1}
                         value={abTime}
-                        onChange={(e) => seekSyncedMedia(Number(e.target.value))}
+                        onChange={seekSyncedMedia}
                         aria-label="Synced A/B timeline scrubber"
-                        className="flex-1 stator-slider"
+                        className="flex-1"
                       />
                       <span className="text-[11px] font-mono tabular-nums text-[#8E9196]">
                         {abDuration.toFixed(1)}s

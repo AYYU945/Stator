@@ -18,7 +18,8 @@ import { HistoryEntry, formatRelativeTime } from '../types/history.ts';
 import { FileTypeCategory, formatFileSize } from '../types/queue.ts';
 import { getHistoryStorageUsage } from '../utils/historyStorage.ts';
 import { STATOR_SPRING, STATOR_TRANSITION, getRowStaggerDelay } from '../lib/motion.ts';
-import { ToggleSwitch } from './ui/Primitives.tsx';
+import { playUiSound } from '../lib/uiSound.ts';
+import { ProgressBar, ToggleSwitch } from './ui/Primitives.tsx';
 
 export interface HistoryWorkspaceViewProps {
   history: HistoryEntry[];
@@ -140,36 +141,55 @@ export const HistoryWorkspaceView: React.FC<HistoryWorkspaceViewProps> = ({
             </button>
           )}
 
-          {onWipeAllData &&
-            (confirmWipe ? (
-              <div className="flex items-center gap-1.5">
-                <button
+          {onWipeAllData && (
+            <AnimatePresence mode="wait" initial={false}>
+              {confirmWipe ? (
+                <motion.div
+                  key="confirm-wipe"
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.95 }}
+                  transition={STATOR_TRANSITION.micro}
+                  className="flex items-center gap-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiSound('subtleError');
+                      onWipeAllData();
+                      setConfirmWipe(false);
+                    }}
+                    className="min-h-[38px] px-3.5 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium cursor-pointer active:scale-[0.98]"
+                  >
+                    Confirm Full Wipe
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmWipe(false)}
+                    className="min-h-[38px] px-3 rounded-lg bg-[var(--stator-surface-2)] text-[var(--stator-fg)] text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </motion.div>
+              ) : (
+                <motion.button
+                  key="trigger-wipe"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={STATOR_TRANSITION.micro}
                   type="button"
                   onClick={() => {
-                    onWipeAllData();
-                    setConfirmWipe(false);
+                    playUiSound('tick');
+                    setConfirmWipe(true);
                   }}
-                  className="min-h-[38px] px-3.5 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium cursor-pointer active:scale-[0.98]"
+                  className="min-h-[38px] px-3.5 rounded-lg bg-[var(--stator-danger-soft)] border border-[var(--stator-danger)]/35 text-[var(--stator-danger)] text-xs font-medium cursor-pointer transition-colors active:scale-[0.98]"
                 >
-                  Confirm Full Wipe
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmWipe(false)}
-                  className="min-h-[38px] px-3 rounded-lg bg-[var(--stator-surface-2)] text-[var(--stator-fg)] text-xs cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmWipe(true)}
-                className="min-h-[38px] px-3.5 rounded-lg bg-[var(--stator-danger-soft)] border border-[var(--stator-danger)]/35 text-[var(--stator-danger)] text-xs font-medium cursor-pointer transition-colors active:scale-[0.98]"
-              >
-                Wipe All Local Data
-              </button>
-            ))}
+                  Wipe All Local Data
+                </motion.button>
+              )}
+            </AnimatePresence>
+          )}
         </div>
       </div>
 
@@ -207,19 +227,12 @@ export const HistoryWorkspaceView: React.FC<HistoryWorkspaceViewProps> = ({
               {formatFileSize(usage.usedBytes)} / 250 MB ({usage.percentUsed}%)
             </span>
           </div>
-          <div className="h-2 w-full rounded-full bg-[var(--stator-surface-2)] border border-[var(--stator-border)] overflow-hidden">
-            <div
-              className="h-full bg-[var(--stator-cta-bg)] origin-left transition-transform duration-150"
-              style={{
-                transform: `scaleX(${Math.max(0, Math.min(1, usage.percentUsed / 100))})`,
-              }}
-            />
-          </div>
+          <ProgressBar percent={usage.percentUsed} heightClass="h-2" />
         </div>
       </div>
 
       {/* Ledger Table & Filters */}
-      <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] overflow-hidden">
+      <div className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] stator-surface-elevated overflow-hidden">
         {history.length > 0 && (
           <div className="px-4 sm:px-5 py-3 border-b border-[var(--stator-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-sm">
@@ -254,7 +267,10 @@ export const HistoryWorkspaceView: React.FC<HistoryWorkspaceViewProps> = ({
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    onClick={() => setCategoryFilter(tab.id)}
+                    onClick={() => {
+                      if (!isActive) playUiSound('tick');
+                      setCategoryFilter(tab.id);
+                    }}
                     className={`relative px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                       isActive
                         ? 'text-[var(--stator-cta-fg)]'

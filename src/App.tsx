@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { MotionConfig, motion, AnimatePresence } from 'motion/react';
-import { CheckCircle2, RotateCcw } from 'lucide-react';
+import { AlertCircle, RotateCcw } from 'lucide-react';
 import { Sidebar, NAV_ITEMS } from './components/layout/Sidebar.tsx';
 import { TopBar } from './components/layout/TopBar.tsx';
 import { HomeDashboard } from './components/HomeDashboard.tsx';
@@ -46,6 +46,8 @@ import { buildOutputFilename } from './utils/formatCapabilities.ts';
 import { useTheme } from './lib/theme.ts';
 import { useStatorSettings } from './lib/settingsStore.ts';
 import { STATOR_TRANSITION } from './lib/motion.ts';
+import { playUiSound } from './lib/uiSound.ts';
+import { AnimatedCheckmark } from './components/ui/Primitives.tsx';
 import { NavToolId } from './types/settings.ts';
 import { ProjectType } from './types/project.ts';
 import { IncomingMediaInput, useConversionQueue } from './hooks/useConversionQueue.ts';
@@ -361,6 +363,21 @@ export default function App() {
 
   const readyCount = queue.filter((i) => i.status === 'ready' && !i.needsReconnect).length;
   const completedCount = queue.filter((i) => i.status === 'completed').length;
+  const prevCompletedCountRef = useRef(completedCount);
+  useEffect(() => {
+    if (completedCount > prevCompletedCountRef.current) {
+      playUiSound('success');
+    }
+    prevCompletedCountRef.current = completedCount;
+  }, [completedCount]);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    if (/fail|error|invalid|could not|unable|unsupported/i.test(toastMessage)) {
+      playUiSound('subtleError');
+    }
+  }, [toastMessage]);
+
   const isStudioView = legalRoute === 'none' && STUDIO_TOOL_IDS.has(activeNav);
   const motionMode =
     settings.motionPreference === 'reduced'
@@ -474,9 +491,9 @@ export default function App() {
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={legalRoute !== 'none' ? legalRoute : isStudioView ? 'studio' : activeNav}
-                initial={{ opacity: 0, y: 4 }}
+                initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
+                exit={{ opacity: 0, y: -3 }}
                 transition={STATOR_TRANSITION.view}
                 className="flex-1 flex flex-col min-w-0"
               >
@@ -750,26 +767,45 @@ export default function App() {
         <AnimatePresence>
           {toastMessage && (
             <motion.div
+              key={toastMessage}
               role="status"
               aria-live="polite"
-              initial={{ opacity: 0, y: 10, scale: 0.97 }}
+              initial={{ opacity: 0, y: 14, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.97 }}
-              transition={STATOR_TRANSITION.overlay}
-              className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] text-[var(--stator-fg)] shadow-xl text-xs font-medium"
+              transition={STATOR_TRANSITION.toast}
+              className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] text-[var(--stator-fg)] stator-surface-floating text-xs font-medium"
             >
-              <CheckCircle2 className="w-4 h-4 text-[var(--stator-success)] shrink-0" />
-              <span>{toastMessage}</span>
-              {canUndoClear && (
-                <button
-                  type="button"
-                  onClick={handleUndoClearQueue}
-                  className="ml-1 px-2 py-0.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-[var(--stator-fg)] border border-[var(--stator-border)] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Undo</span>
-                </button>
-              )}
+              <div className="flex items-center gap-2.5 px-3.5 py-2.5">
+                {/fail|error|invalid|could not|unable|unsupported/i.test(toastMessage) ? (
+                  <AlertCircle className="w-4 h-4 text-[var(--stator-danger)] shrink-0" />
+                ) : (
+                  <span className="w-4 h-4 rounded-full bg-[var(--stator-success-soft)] text-[var(--stator-success)] flex items-center justify-center shrink-0">
+                    <AnimatedCheckmark className="w-3 h-3" />
+                  </span>
+                )}
+                <span>{toastMessage}</span>
+                {canUndoClear && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiSound('click');
+                      handleUndoClearQueue();
+                    }}
+                    className="ml-1 px-2 py-0.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-[var(--stator-fg)] border border-[var(--stator-border)] inline-flex items-center gap-1 transition-colors active:scale-[0.97] cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Undo</span>
+                  </button>
+                )}
+              </div>
+              <motion.div
+                aria-hidden="true"
+                initial={{ scaleX: 1 }}
+                animate={{ scaleX: 0 }}
+                transition={{ duration: 3.6, ease: 'linear' }}
+                className="h-[2px] w-full origin-left bg-[var(--stator-fg)]/20"
+              />
             </motion.div>
           )}
         </AnimatePresence>

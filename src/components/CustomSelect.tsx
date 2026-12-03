@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ChevronDown, Check, Lock } from 'lucide-react';
 import { STATOR_TRANSITION } from '../lib/motion.ts';
+import { playUiSound } from '../lib/uiSound.ts';
 
 export interface SelectOption {
   value: string;
@@ -81,6 +82,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   }, [isOpen, options, value, onChange]);
 
   const handleSelect = (optionValue: string) => {
+    playUiSound('tick');
     onChange(optionValue);
     setIsOpen(false);
     triggerRef.current?.focus();
@@ -93,10 +95,13 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         id={id}
         type="button"
         disabled={disabled}
-        onClick={() => setIsOpen((prev) => !prev)}
+        onClick={() => {
+          playUiSound('tick');
+          setIsOpen((prev) => !prev);
+        }}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
-        className={`w-full h-9 flex items-center justify-between px-3 bg-[var(--stator-surface)] border border-[var(--stator-border-control)] hover:border-[var(--stator-border-strong)] rounded-lg text-xs sm:text-[13px] text-[var(--stator-fg)] transition-colors cursor-pointer active:scale-[0.99] ${
+        className={`w-full h-9 flex items-center justify-between px-3 bg-[var(--stator-surface)] border border-[var(--stator-border-control)] hover:border-[var(--stator-border-strong)] rounded-lg text-xs sm:text-[13px] text-[var(--stator-fg)] transition-all duration-150 cursor-pointer active:scale-[0.99] stator-surface-elevated ${
           disabled ? 'opacity-50 cursor-not-allowed' : ''
         }`}
       >
@@ -114,12 +119,12 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         {isOpen && (
           <motion.div
             role="listbox"
-            initial={{ opacity: 0, y: -4, scale: 0.985 }}
+            initial={{ opacity: 0, y: -4, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.985 }}
             transition={STATOR_TRANSITION.micro}
             style={{ transformOrigin: 'top center' }}
-            className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] text-[var(--stator-fg)] rounded-xl shadow-xl p-1 max-h-60 overflow-y-auto space-y-0.5"
+            className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] text-[var(--stator-fg)] rounded-xl stator-surface-floating p-1 max-h-60 overflow-y-auto space-y-0.5"
           >
             {options.map((option) => {
               const isSelected = option.value === value;
