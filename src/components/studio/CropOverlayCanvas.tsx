@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Crop, ZoomIn, ZoomOut, Grid, RotateCcw, Pipette, X } from 'lucide-react';
 import {
   CensorRegion,
@@ -8,7 +8,12 @@ import {
   RotationDegrees,
   WatermarkConfig,
 } from '../../types/queue.ts';
-import { buildEffectsCssFilter } from '../../utils/pixelEffects.ts';
+import {
+  applyCanvasDecorations,
+  applyPixelEffectsBuffer,
+  buildEffectsCssFilter,
+  hasPixelOnlyEffects,
+} from '../../utils/pixelEffects.ts';
 import {
   applyCropDragDelta,
   CropDragEdge,
@@ -56,11 +61,92 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
 }) => {
   const [cropMode, setCropMode] = useState(false);
   const [zoom, setZoom] = useState<1 | 1.5 | 2>(1);
+  const [liveEffectUrl, setLiveEffectUrl] = useState<string | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
 
   const activeCrop = cropRect || { x: 0.08, y: 0.08, w: 0.84, h: 0.84 };
   const censorRegions = effects?.censorRegions || [];
+
+  const needsPixelPreview = hasPixelOnlyEffects(effects) && !eyedropperActive;
+  const effectiveCheckerboard = showCheckerboard || Boolean(effects?.bgRemoval?.enabled);
+
+  // Live debounced stage preview for pixel-buffer effects (Smart BG removal, pixel art, halftone, distortion, etc.)
+  useEffect(() => {
+    if (!needsPixelPreview || !effects || !imageUrl) {
+      setLiveEffectUrl(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        if (cancelled) return;
+        const maxEdge = 680;
+        const scale = Math.min(1, maxEdge / Math.max(1, img.naturalWidth, img.naturalHeight));
+        const w = Math.max(4, Math.round(img.naturalWidth * scale));
+        const h = Math.max(4, Math.round(img.naturalHeight * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, w, h);
+
+        // Apply pixel-level effects (omit CSS-duplicated color/preset/censor overlays which stay crisp on top)
+        const previewEffects: MediaEffectsConfig = {
+          ...effects,
+          colorMode: 'none',
+          hueRotate: 0,
+          stylePreset:
+            effects.stylePreset === 'posterize' ||
+            effects.stylePreset === 'solarize' ||
+            effects.stylePreset === 'emboss'
+              ? effects.stylePreset
+              : 'none',
+          borderRadiusPx: 0,
+          borderWidthPx: 0,
+          censorRegions: [],
+        };
+
+        const imgData = ctx.getImageData(0, 0, w, h);
+        applyPixelEffectsBuffer(imgData.data, w, h, previewEffects);
+        ctx.putImageData(imgData, 0, 0);
+        if (effects.reflectionEnabled) {
+          applyCanvasDecorations(ctx, w, h, previewEffects);
+        }
+
+        if (!cancelled) {
+          setLiveEffectUrl(canvas.toDataURL('image/png'));
+        }
+      };
+      img.src = imageUrl;
+    }, 90);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    needsPixelPreview,
+    imageUrl,
+    effects?.bgRemoval?.enabled,
+    effects?.bgRemoval?.mode,
+    effects?.bgRemoval?.targetColor,
+    effects?.bgRemoval?.tolerance,
+    effects?.bgRemoval?.feather,
+    effects?.bgRemoval?.edgeProtect,
+    effects?.pixelArtSize,
+    effects?.halftoneSize,
+    effects?.noiseAmount,
+    effects?.distortion,
+    effects?.distortionStrength,
+    effects?.stylePreset,
+    effects?.posterizeLevels,
+    effects?.reflectionEnabled,
+  ]);
 
   const filterCss = buildEffectsCssFilter(adjustments, effects);
   const totalRotation = (rotation || 0) + (customAngle || 0);
@@ -274,7 +360,7 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
       {/* Interactive Image Frame */}
       <div
         className={`relative w-full h-[290px] sm:h-[360px] rounded-xl border border-[#313338] overflow-hidden flex items-center justify-center ${
-          showCheckerboard ? 'stator-checkerboard' : 'bg-[#101112]'
+          effectiveCheckerboard ? 'stator-checkerboard' : 'bg-[#101112]'
         }`}
       >
         <div
@@ -289,7 +375,7 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
         >
           <img
             ref={imgRef}
-            src={imageUrl}
+            src={liveEffectUrl || imageUrl}
             alt={alt}
             draggable={false}
             onClick={handleImageClickEyedropper}

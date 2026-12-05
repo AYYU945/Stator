@@ -19,6 +19,7 @@ import { STATOR_TRANSITION } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { PWAInstallButton } from '../PWAInstallButton.tsx';
 import { AnimatedCheckmark } from '../ui/Primitives.tsx';
+import { NumberRoll, useScrollPast } from '../ui/MotionPrimitives.tsx';
 
 export interface TopBarProps {
   viewTitle: string;
@@ -86,11 +87,19 @@ export const TopBar: React.FC<TopBarProps> = ({
     onThemeChange(isDark ? 'light' : 'dark');
   };
 
+  const isScrolled = useScrollPast(8);
   const showContextualExport = isStudioView || completedCount > 0 || readyCount > 0;
   const activeCount = completedCount > 0 ? completedCount : readyCount;
 
   return (
-    <header className="h-14 w-full bg-[var(--stator-surface)] border-b border-[var(--stator-border)] px-3.5 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-20 shrink-0">
+    <motion.header
+      initial={{ opacity: 0, y: -6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={STATOR_TRANSITION.view}
+      className={`h-14 w-full border-b border-[var(--stator-border)] px-3.5 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-20 shrink-0 transition-[background-color,box-shadow,backdrop-filter] duration-200 ${
+        isScrolled ? 'stator-navbar-scrolled' : 'bg-[var(--stator-surface)]'
+      }`}
+    >
       {/* Left: Mobile drawer + Breadcrumb / Editable Project Title */}
       <div className="flex items-center gap-2.5 min-w-0">
         <button
@@ -107,7 +116,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={onNavigateHome}
-              className="hidden sm:inline text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer shrink-0"
+              className="hidden sm:inline text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] stator-link-underline cursor-pointer shrink-0"
             >
               Projects
             </button>
@@ -297,18 +306,18 @@ export const TopBar: React.FC<TopBarProps> = ({
               playUiSound('tick');
               onOpenExportCenter();
             }}
-            className="h-8 px-3 sm:px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
+            className="stator-light-sweep h-8 px-3 sm:px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export</span>
             {activeCount > 0 && (
               <span className="font-mono tabular-nums text-[11px] opacity-80">
-                ({activeCount})
+                (<NumberRoll value={activeCount} />)
               </span>
             )}
           </button>
         )}
       </div>
-    </header>
+    </motion.header>
   );
 };

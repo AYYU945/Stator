@@ -52,9 +52,11 @@ export interface CensorRegion {
 
 export interface BgRemovalConfig {
   enabled: boolean;
-  targetColor: string; // hex e.g. #FFFFFF
-  tolerance: number; // 0..100
+  mode?: 'smart' | 'chroma';
+  targetColor: string; // hex e.g. #FFFFFF (used in chroma mode)
+  tolerance: number; // 0..100 (sensitivity in smart mode, tolerance in chroma mode)
   feather: number; // 0..30
+  edgeProtect?: number; // 0..100 (smart mode Sobel edge barrier)
 }
 
 export type EffectColorMode = 'none' | 'grayscale' | 'sepia' | 'monochrome' | 'invert';
@@ -103,9 +105,11 @@ export const DEFAULT_MEDIA_EFFECTS: MediaEffectsConfig = {
   reflectionEnabled: false,
   bgRemoval: {
     enabled: false,
+    mode: 'smart',
     targetColor: '#FFFFFF',
-    tolerance: 24,
-    feather: 6,
+    tolerance: 36,
+    feather: 4,
+    edgeProtect: 55,
   },
   censorRegions: [],
 };

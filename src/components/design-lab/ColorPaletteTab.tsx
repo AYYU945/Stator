@@ -7,6 +7,7 @@ import {
   formatPaletteAsTailwindTheme,
 } from '../../utils/colorPaletteEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider } from '../ui/Primitives.tsx';
 
 export interface ColorPaletteTabProps {
@@ -34,8 +35,9 @@ export const ColorPaletteTab: React.FC<ColorPaletteTabProps> = ({ onToast }) => 
     setSwatches(extractPaletteFromRgba(rgbaRef.current, swatchCount));
   }, [swatchCount]);
 
-  const loadFile = async (file: File) => {
+  const loadFile = async (file: File, fromTray = false) => {
     try {
+      if (!fromTray) registerLocalFile(file);
       const bmp = await createImageBitmap(file);
       const maxDim = 256;
       const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
@@ -61,11 +63,18 @@ export const ColorPaletteTab: React.FC<ColorPaletteTabProps> = ({ onToast }) => 
       });
       setFileName(file.name);
       setSwatches(extractPaletteFromRgba(data, swatchCount));
-      playUiSound('click');
+      if (!fromTray) playUiSound('click');
     } catch {
       onToast('Could not decode image for color extraction.');
     }
   };
+
+  const { registerLocalFile } = useAutoSyncSharedFile(
+    { categories: ['image'], excludeSvg: true },
+    (file) => {
+      void loadFile(file, true);
+    }
+  );
 
   const copyText = async (text: string, label: string, hexKey?: string) => {
     try {

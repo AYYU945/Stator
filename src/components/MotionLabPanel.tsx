@@ -4,8 +4,16 @@ import { TimedTextTab } from './motion-lab/TimedTextTab.tsx';
 import { StoryboardTab } from './motion-lab/StoryboardTab.tsx';
 import { PipSplitTab } from './motion-lab/PipSplitTab.tsx';
 import { WaveformVideoTab } from './motion-lab/WaveformVideoTab.tsx';
+import { ClipMergerTab } from './motion-lab/ClipMergerTab.tsx';
+import { SrtEditorTab } from './motion-lab/SrtEditorTab.tsx';
 
-export type MotionLabTabId = 'timed-text' | 'storyboard' | 'pip-split' | 'waveform-video';
+export type MotionLabTabId =
+  | 'timed-text'
+  | 'clip-merger'
+  | 'srt-editor'
+  | 'storyboard'
+  | 'pip-split'
+  | 'waveform-video';
 
 export interface MotionLabPanelProps {
   initialTab?: MotionLabTabId;
@@ -32,10 +40,10 @@ export const MotionLabPanel: React.FC<MotionLabPanelProps> = ({
             Motion Lab
           </h2>
           <p className="text-xs text-[var(--stator-fg-muted)]">
-            Timed caption burn-in, video contact sheets, picture-in-picture compositing, and audiogram video rendering.
+            Multi-clip video stitching, SRT/VTT subtitling, timed caption burn-in, contact sheets, PiP compositing, and audiograms.
           </p>
         </div>
-        <div className="overflow-x-auto pb-0.5">
+        <div className="overflow-x-auto pb-0.5 max-w-full">
           <SegmentedControl
             layoutId="stator-motion-lab-tabs"
             ariaLabel="Motion Lab tool tabs"
@@ -44,6 +52,8 @@ export const MotionLabPanel: React.FC<MotionLabPanelProps> = ({
             onChange={setActiveTab}
             options={[
               { value: 'timed-text', label: 'Timed Captions' },
+              { value: 'clip-merger', label: 'Clip Merger' },
+              { value: 'srt-editor', label: 'SRT Editor' },
               { value: 'storyboard', label: 'Storyboard' },
               { value: 'pip-split', label: 'PiP & Split' },
               { value: 'waveform-video', label: 'Waveform MP4' },
@@ -54,6 +64,12 @@ export const MotionLabPanel: React.FC<MotionLabPanelProps> = ({
 
       {activeTab === 'timed-text' && (
         <TimedTextTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+      )}
+      {activeTab === 'clip-merger' && (
+        <ClipMergerTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+      )}
+      {activeTab === 'srt-editor' && (
+        <SrtEditorTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
       )}
       {activeTab === 'storyboard' && <StoryboardTab onToast={onToast} />}
       {activeTab === 'pip-split' && (

@@ -19,6 +19,7 @@ import {
   renderBgRemovedComposite,
 } from '../../utils/bgRemoverEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
 
 export interface BgRemoverTabProps {
@@ -33,10 +34,11 @@ export const BgRemoverTab: React.FC<BgRemoverTabProps> = ({
   const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [sourceDims, setSourceDims] = useState<{ w: number; h: number } | null>(null);
   const [mode, setMode] = useState<BgRemoverMode>('smart-matting');
-  const [sensitivity, setSensitivity] = useState(34);
-  const [edgeSoftness, setEdgeSoftness] = useState(2);
-  const [despillStrength, setDespillStrength] = useState(35);
-  const [edgeProtect, setEdgeProtect] = useState(45);
+  const [sensitivity, setSensitivity] = useState(36);
+  const [edgeSoftness, setEdgeSoftness] = useState(1);
+  const [despillStrength, setDespillStrength] = useState(40);
+  const [edgeProtect, setEdgeProtect] = useState(55);
+  const [removeInteriorHoles, setRemoveInteriorHoles] = useState(false);
   const [useManualChroma, setUseManualChroma] = useState(false);
   const [chromaColor, setChromaColor] = useState('#FFFFFF');
 
@@ -64,6 +66,13 @@ export const BgRemoverTab: React.FC<BgRemoverTabProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bgImgInputRef = useRef<HTMLInputElement>(null);
 
+  const { registerLocalFile } = useAutoSyncSharedFile(
+    { categories: ['image'], excludeSvg: true },
+    (file) => {
+      void loadSourceImage(file, true);
+    }
+  );
+
   const redrawCanvas = () => {
     const canvas = previewCanvasRef.current;
     const srcRgba = sourceRgbaRef.current;
@@ -81,7 +90,14 @@ export const BgRemoverTab: React.FC<BgRemoverTabProps> = ({
       return;
     }
 
-    const cutout = buildCutoutImageData(srcRgba, mask, bgRgbRef.current, despillStrength);
+    const cutout = buildCutoutImageData(
+      srcRgba,
+      mask,
+      bgRgbRef.current,
+      despillStrength,
+      sourceDims.w,
+      sourceDims.h
+    );
     renderBgRemovedComposite(canvas, cutout, sourceDims.w, sourceDims.h, {
       fillType,
       solidColor,
@@ -101,6 +117,7 @@ export const BgRemoverTab: React.FC<BgRemoverTabProps> = ({
       edgeSoftness,
       despillStrength,
       edgeProtect,
+      removeInteriorHoles,
       chromaColor: useManualChroma ? chromaColor : undefined,
     });
     alphaMaskRef.current = res.alphaMask;
@@ -111,8 +128,9 @@ export const BgRemoverTab: React.FC<BgRemoverTabProps> = ({
     redrawCanvas();
   };
 
-  const loadSourceImage = async (file: File) => {
+  const loadSourceImage = async (file: File, fromTray = false) => {
     try {
+      if (!fromTray) registerLocalFile(file);
       const bmp = await createImageBitmap(file);
       // Cap interactive working buffer to 1600px max dimension for smooth real-time brush + matting
       const maxEdge = 1600;
@@ -146,7 +164,16 @@ export const BgRemoverTab: React.FC<BgRemoverTabProps> = ({
     if (!sourceDims || !sourceRgbaRef.current) return;
     runAutoMask();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceDims, mode, sensitivity, edgeSoftness, edgeProtect, useManualChroma, chromaColor]);
+  }, [
+    sourceDims,
+    mode,
+    sensitivity,
+    edgeSoftness,
+    edgeProtect,
+    removeInteriorHoles,
+    useManualChroma,
+    chromaColor,
+  ]);
 
   // Re-render composite when fill / despill / compare changes (preserves manual brush strokes!)
   useEffect(() => {
@@ -504,6 +531,17 @@ export const BgRemoverTab: React.FC<BgRemoverTabProps> = ({
                 onChange={setDespillStrength}
               />
             </div>
+
+            {mode === 'smart-matting' && (
+              <label className="text-[11px] text-[var(--stator-fg-muted)] flex items-center gap-2 cursor-pointer pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={removeInteriorHoles}
+                  onChange={(e) => setRemoveInteriorHoles(e.target.checked)}
+                />
+                <span>Punch enclosed interior holes (logos/rings)</span>
+              </label>
+            )}
 
             <div className="flex items-center justify-between pt-1">
               <label className="text-[11px] text-[var(--stator-fg-muted)] flex items-center gap-2 cursor-pointer">

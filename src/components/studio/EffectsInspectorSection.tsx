@@ -482,72 +482,99 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
             )}
           </div>
 
-          {/* Chroma Background Removal (Image) */}
+          {/* Smart Subject & Chroma Background Removal (Image) */}
           {isImage && (
             <div className="space-y-2.5 pt-2.5 border-t border-[var(--stator-border)]">
               <div className="flex items-center justify-between">
                 <span className="font-medium text-[var(--stator-fg-muted)]">
-                  Background Removal (Chroma)
+                  Background Removal
                 </span>
                 <ToggleSwitch
                   checked={Boolean(bgRemoval.enabled)}
                   onChange={(enabled) =>
                     patchEffects(
-                      { bgRemoval: { ...bgRemoval, enabled } },
+                      {
+                        bgRemoval: {
+                          ...bgRemoval,
+                          mode: bgRemoval.mode || 'smart',
+                          edgeProtect: bgRemoval.edgeProtect ?? 55,
+                          enabled,
+                        },
+                      },
                       'Toggle background removal'
                     )
                   }
-                  ariaLabel="Enable background color removal"
+                  ariaLabel="Enable background removal"
                 />
               </div>
 
               {bgRemoval.enabled && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="color"
-                      value={bgRemoval.targetColor || '#FFFFFF'}
-                      onChange={(e) =>
-                        patchEffects(
-                          { bgRemoval: { ...bgRemoval, targetColor: e.target.value } },
-                          'Background chroma color'
-                        )
-                      }
-                      aria-label="Target background color"
-                      className="w-8 h-7 p-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] cursor-pointer shrink-0"
-                    />
-                    <span className="font-mono text-[10px] text-[var(--stator-fg-muted)] uppercase">
-                      {bgRemoval.targetColor}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playUiSound('tick');
-                        onToggleEyedropper();
-                      }}
-                      className={`ml-auto h-7 px-2 rounded-md border text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                        eyedropperActive
-                          ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
-                          : 'bg-[var(--stator-surface-2)] text-[var(--stator-fg)] border-[var(--stator-border-control)] hover:bg-[var(--stator-border)]'
-                      }`}
-                    >
-                      <Pipette className="w-3 h-3" />
-                      <span>{eyedropperActive ? 'Click Image…' : 'Pick Color'}</span>
-                    </button>
-                  </div>
+                <div className="space-y-2.5">
+                  <SegmentedControl
+                    layoutId="stator-core-bg-removal-mode"
+                    ariaLabel="Core studio background removal mode"
+                    size="xs"
+                    fullWidth
+                    value={bgRemoval.mode || 'smart'}
+                    onChange={(mode) =>
+                      patchEffects(
+                        { bgRemoval: { ...bgRemoval, mode: mode as 'smart' | 'chroma' } },
+                        `Background removal: ${mode}`
+                      )
+                    }
+                    options={[
+                      { value: 'smart', label: 'Smart Subject' },
+                      { value: 'chroma', label: 'Color Key' },
+                    ]}
+                  />
+
+                  {(bgRemoval.mode || 'smart') === 'chroma' && (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="color"
+                        value={bgRemoval.targetColor || '#FFFFFF'}
+                        onChange={(e) =>
+                          patchEffects(
+                            { bgRemoval: { ...bgRemoval, targetColor: e.target.value } },
+                            'Background chroma color'
+                          )
+                        }
+                        aria-label="Target background color"
+                        className="w-8 h-7 p-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] cursor-pointer shrink-0"
+                      />
+                      <span className="font-mono text-[10px] text-[var(--stator-fg-muted)] uppercase">
+                        {bgRemoval.targetColor}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playUiSound('tick');
+                          onToggleEyedropper();
+                        }}
+                        className={`ml-auto h-7 px-2 rounded-md border text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                          eyedropperActive
+                            ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
+                            : 'bg-[var(--stator-surface-2)] text-[var(--stator-fg)] border-[var(--stator-border-control)] hover:bg-[var(--stator-border)]'
+                        }`}
+                      >
+                        <Pipette className="w-3 h-3" />
+                        <span>{eyedropperActive ? 'Click Image…' : 'Pick Color'}</span>
+                      </button>
+                    </div>
+                  )}
 
                   <div className="space-y-1">
                     <div className="flex justify-between font-mono tabular-nums text-[var(--stator-fg-muted)]">
-                      <span>Tolerance</span>
+                      <span>{(bgRemoval.mode || 'smart') === 'smart' ? 'Sensitivity' : 'Tolerance'}</span>
                       <span>{bgRemoval.tolerance}</span>
                     </div>
                     <PrecisionSlider
                       aria-label="Background removal tolerance"
-                      min={0}
-                      max={100}
+                      min={5}
+                      max={95}
                       step={1}
                       value={bgRemoval.tolerance}
-                      defaultValueForReset={24}
+                      defaultValueForReset={36}
                       onChange={(val) =>
                         previewPatch({ bgRemoval: { ...bgRemoval, tolerance: val } })
                       }
@@ -577,6 +604,49 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
                     />
                   </div>
 
+                  {(bgRemoval.mode || 'smart') === 'smart' && (
+                    <div className="space-y-1">
+                      <div className="flex justify-between font-mono tabular-nums text-[var(--stator-fg-muted)]">
+                        <span>Edge Protection</span>
+                        <span>{bgRemoval.edgeProtect ?? 55}%</span>
+                      </div>
+                      <PrecisionSlider
+                        aria-label="Background edge protection"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={bgRemoval.edgeProtect ?? 55}
+                        defaultValueForReset={55}
+                        onChange={(val) =>
+                          previewPatch({ bgRemoval: { ...bgRemoval, edgeProtect: val } })
+                        }
+                        onPointerUp={(e) =>
+                          commitPatch(
+                            {
+                              bgRemoval: {
+                                ...bgRemoval,
+                                edgeProtect: Number(e.currentTarget.value),
+                              },
+                            },
+                            'Background edge protection'
+                          )
+                        }
+                        onKeyUp={(e) =>
+                          commitPatch(
+                            {
+                              bgRemoval: {
+                                ...bgRemoval,
+                                edgeProtect: Number(e.currentTarget.value),
+                              },
+                            },
+                            'Background edge protection'
+                          )
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
                   <div className="space-y-1">
                     <div className="flex justify-between font-mono tabular-nums text-[var(--stator-fg-muted)]">
                       <span>Edge Feather</span>
@@ -588,7 +658,7 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
                       max={30}
                       step={1}
                       value={bgRemoval.feather}
-                      defaultValueForReset={6}
+                      defaultValueForReset={4}
                       onChange={(val) =>
                         previewPatch({ bgRemoval: { ...bgRemoval, feather: val } })
                       }
@@ -618,7 +688,7 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
                     />
                   </div>
                   <p className="text-[10px] text-[var(--stator-fg-subtle)] leading-snug">
-                    Export as PNG, WebP, or AVIF to keep the transparent cutout.
+                    Live preview updates on stage. For manual Erase/Restore brush refinement, open Design Lab → BG Remover. Export PNG, WebP, or AVIF to keep transparency.
                   </p>
                 </div>
               )}

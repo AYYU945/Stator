@@ -28,6 +28,15 @@ import { DroppedMediaFile, extractFilesFromDataTransfer } from '../utils/folderD
 import { STATOR_SPRING, STATOR_TRANSITION, getRowStaggerDelay } from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
 import { SegmentedControl } from './ui/Primitives.tsx';
+import {
+  HeroWordReveal,
+  InteractiveCard,
+  MagneticCta,
+  NumberRoll,
+  ScrollReveal,
+} from './ui/MotionPrimitives.tsx';
+import { UnifiedStudioMode } from '../lib/sharedMediaContext.tsx';
+import { UNIFIED_STUDIO_MODES } from './studio/UnifiedStudioBar.tsx';
 
 export interface HomeDashboardProps {
   projects: ProjectRecord[];
@@ -45,6 +54,7 @@ export interface HomeDashboardProps {
   onImportMediaFiles: (files: Array<File | DroppedMediaFile>) => void;
   onLoadSamples: () => void;
   onOpenAllProjects: () => void;
+  onLaunchUnifiedMode?: (mode: UnifiedStudioMode) => void;
 }
 
 const PROJECT_TYPE_LABELS: Record<ProjectType, string> = {
@@ -98,6 +108,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onImportMediaFiles,
   onLoadSamples,
   onOpenAllProjects,
+  onLaunchUnifiedMode,
 }) => {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | ProjectType>('all');
@@ -234,16 +245,27 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       {/* Main Split: Central Studio Dashboard + Condensed Right Creation Rail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
         <div className="lg:col-span-8 xl:col-span-9 space-y-8 min-w-0">
-          {/* Calm Editorial Hero Header */}
-          <header className="space-y-2">
-            <h2 className="text-[30px] sm:text-[34px] font-semibold tracking-[-0.025em] leading-[1.15] text-[var(--stator-fg)] text-balance">
-              {isReturningUser ? 'Welcome back.' : 'Create something.'}
-            </h2>
-            <p className="text-[14px] sm:text-[15px] text-[var(--stator-fg-muted)] max-w-2xl">
+          {/* Calm Editorial Hero Header with WordByWordReveal + Subtle Architectural Grid */}
+          <header className="relative space-y-2 pt-1">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-x-6 -top-6 -bottom-4 stator-grid-backdrop opacity-80 -z-10"
+            />
+            <HeroWordReveal
+              as="h2"
+              text={isReturningUser ? 'Welcome back.' : 'Create something.'}
+              className="text-[30px] sm:text-[36px] font-semibold tracking-[-0.025em] leading-[1.14] text-[var(--stator-fg)] text-balance"
+            />
+            <motion.p
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ ...STATOR_TRANSITION.stage, delay: 0.08 }}
+              className="text-[14px] sm:text-[15px] text-[var(--stator-fg-muted)] max-w-2xl"
+            >
               {isReturningUser
-                ? 'Pick up where you left off, or start something new.'
-                : 'Your media workspace starts here. Drop video, audio, or images anywhere—every byte stays on your device.'}
-            </p>
+                ? 'Pick up where you left off, or jump into any tool across the unified Studio.'
+                : 'Your all-in-one local media studio. Drop video, audio, images, or PDFs anywhere—every byte stays on your device.'}
+            </motion.p>
             {ephemeralMode && (
               <p className="text-xs text-[var(--stator-fg-muted)] pt-1">
                 Ephemeral session active · Local project persistence is paused.
@@ -252,8 +274,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </header>
 
           {!isReturningUser ? (
-            /* FIRST-LAUNCH STATE: Tranquil Primary Intake Canvas */
-            <section
+            /* FIRST-LAUNCH STATE: Tranquil Primary Intake Canvas + All-in-One Studio Launch Grid */
+            <div className="space-y-8">
+            <motion.section
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ ...STATOR_TRANSITION.view, delay: 0.12 }}
               onDragOver={(e) => {
                 e.preventDefault();
                 if (!isDragActive) setIsDragActive(true);
@@ -272,7 +298,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               }}
               className={`rounded-2xl border border-dashed stator-surface-elevated transition-all duration-200 px-6 py-14 sm:py-16 text-center flex flex-col items-center justify-center gap-5 ${
                 isDragActive
-                  ? 'border-[var(--stator-cta-bg)] bg-[var(--stator-surface-2)] scale-[0.995]'
+                  ? 'border-[var(--stator-cta-bg)] bg-[var(--stator-surface-2)] scale-[0.995] stator-border-flow-active'
                   : 'border-[var(--stator-border-control)] bg-[var(--stator-surface)]'
               }`}
             >
@@ -285,19 +311,22 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   {isDragActive ? 'Drop files or folders to open Studio' : 'Drop media files, folders, or browse from disk'}
                 </p>
                 <p className="text-[13px] text-[var(--stator-fg-muted)] leading-relaxed">
-                  MP4, MOV, MKV, WAV, MP3, FLAC, PNG, JPEG, WebP, AVIF, or HEIC · Paste with ⌘V
+                  MP4, MOV, MKV, WAV, MP3, FLAC, PNG, JPEG, WebP, AVIF, HEIC, SVG, or PDF · Paste with ⌘V
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-                <button
+                <MagneticCta
                   type="button"
-                  onClick={() => mediaInputRef.current?.click()}
-                  className="h-10 px-5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[13px] font-medium inline-flex items-center gap-2 transition-colors active:scale-[0.985] cursor-pointer"
+                  onClick={() => {
+                    playUiSound('click');
+                    mediaInputRef.current?.click();
+                  }}
+                  className="h-10 px-5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-[13px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
                   <span>Import Media</span>
-                </button>
+                </MagneticCta>
                 <button
                   type="button"
                   onClick={onOpenNewProjectModal}
@@ -311,11 +340,69 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <button
                 type="button"
                 onClick={onLoadSamples}
-                className="text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] underline underline-offset-4 cursor-pointer"
+                className="text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] stator-link-underline cursor-pointer"
               >
                 Try sample media
               </button>
-            </section>
+            </motion.section>
+
+            {onLaunchUnifiedMode && (
+              <ScrollReveal variant="fadeUp" delay={0.08} className="space-y-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="text-[16px] font-medium tracking-tight text-[var(--stator-fg)]">
+                    All-in-One Studio Workspaces
+                  </h3>
+                  <span className="text-xs text-[var(--stator-fg-muted)]">
+                    Shared media tray stays synced across all 6 modes
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                  {UNIFIED_STUDIO_MODES.map((mode, idx) => {
+                    const Icon = mode.icon;
+                    return (
+                      <motion.div
+                        key={mode.id}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ ...STATOR_TRANSITION.stage, delay: getRowStaggerDelay(idx) }}
+                      >
+                        <InteractiveCard
+                          onClick={() => {
+                            playUiSound('click');
+                            onLaunchUnifiedMode(mode.id);
+                          }}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onLaunchUnifiedMode(mode.id);
+                            }
+                          }}
+                          className="group rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 flex items-start justify-between gap-3 cursor-pointer h-full"
+                        >
+                          <div className="relative z-10 flex items-start gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg)] shrink-0">
+                              <Icon className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="text-[13px] font-semibold text-[var(--stator-fg)] truncate">
+                                {mode.label}
+                              </p>
+                              <p className="text-xs text-[var(--stator-fg-muted)] leading-snug">
+                                {mode.hint}
+                              </p>
+                            </div>
+                          </div>
+                          <ArrowRight className="relative z-10 w-3.5 h-3.5 text-[var(--stator-fg-muted)] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200 shrink-0 mt-1" />
+                        </InteractiveCard>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              </ScrollReveal>
+            )}
+            </div>
           ) : (
             /* RETURNING-USER FLOW */
             <div className="space-y-9">
@@ -332,12 +419,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         onClick={onOpenAllProjects}
                         className="text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
                       >
-                        View all ({projects.length})
+                        View all (<NumberRoll value={projects.length} />)
                       </button>
                     )}
                   </div>
 
-                  <div className="group rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] hover:border-[var(--stator-border-control)] stator-card-interactive p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+                  <InteractiveCard className="group rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] hover:border-[var(--stator-border-control)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
                     <div className="flex items-center gap-4 min-w-0">
                       <button
                         type="button"
@@ -385,12 +472,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         playUiSound('click');
                         onOpenProject(latestProject.id);
                       }}
-                      className="h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-all active:scale-[0.985]"
+                      className="relative z-10 stator-light-sweep h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-all active:scale-[0.985]"
                     >
                       <span>Continue Editing</span>
                       <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
                     </button>
-                  </div>
+                  </InteractiveCard>
                 </section>
               )}
 
@@ -770,17 +857,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         <aside className="lg:col-span-4 xl:col-span-3 space-y-4">
           <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] stator-surface-elevated p-4 space-y-4">
             <div className="space-y-2">
-              <button
+              <MagneticCta
                 type="button"
                 onClick={() => {
                   playUiSound('tick');
                   onOpenNewProjectModal();
                 }}
-                className="w-full h-10 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-[13px] font-medium inline-flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer"
+                className="w-full h-10 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-[13px] font-medium inline-flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>New Project</span>
-              </button>
+              </MagneticCta>
 
               <button
                 type="button"

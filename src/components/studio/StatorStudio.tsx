@@ -892,6 +892,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                           bgRemoval: {
                             ...(prevEffects.bgRemoval || DEFAULT_MEDIA_EFFECTS.bgRemoval!),
                             enabled: true,
+                            mode: 'chroma',
                             targetColor: hex,
                           },
                         },

@@ -5,6 +5,7 @@ import {
   DeepMediaAnalysisReport,
 } from '../../utils/devToolsEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useSharedMedia } from '../../lib/sharedMediaContext.tsx';
 import { Button, ToggleSwitch } from '../ui/Primitives.tsx';
 
 export interface StreamAnalyzerTabProps {
@@ -20,7 +21,13 @@ export const StreamAnalyzerTab: React.FC<StreamAnalyzerTabProps> = ({ onToast })
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleAnalyze = async (file: File) => {
+  const sharedMedia = useSharedMedia();
+  const activeTrayMedia = sharedMedia?.findCompatibleAsset({
+    categories: ['video', 'audio', 'image'],
+  });
+
+  const handleAnalyze = async (file: File, fromTray = false) => {
+    if (!fromTray) sharedMedia?.registerFiles([file], true);
     setAnalyzing(true);
     setProgress(5);
     try {
@@ -92,6 +99,16 @@ export const StreamAnalyzerTab: React.FC<StreamAnalyzerTabProps> = ({ onToast })
               </>
             )}
           </Button>
+          {activeTrayMedia && !analyzing && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleAnalyze(activeTrayMedia.file, true)}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span className="truncate max-w-[180px]">Analyze {activeTrayMedia.name}</span>
+            </Button>
+          )}
           <div className="flex items-center gap-2 text-xs text-[var(--stator-fg-muted)]">
             <span>Measure EBU R128 LUFS</span>
             <ToggleSwitch

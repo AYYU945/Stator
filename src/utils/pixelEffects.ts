@@ -4,6 +4,11 @@ import {
   MediaAdjustments,
   MediaEffectsConfig,
 } from '../types/queue.ts';
+import {
+  buildCutoutImageData,
+  computeBackgroundRemovalMask,
+  perceptualColorDistance,
+} from './bgRemoverEngine.ts';
 
 export function hasActiveMediaEffects(effects?: MediaEffectsConfig): boolean {
   if (!effects) return false;
@@ -20,6 +25,25 @@ export function hasActiveMediaEffects(effects?: MediaEffectsConfig): boolean {
       effects.reflectionEnabled ||
       effects.bgRemoval?.enabled ||
       (effects.censorRegions && effects.censorRegions.length > 0)
+  );
+}
+
+/**
+ * Returns true when any active effect requires pixel-buffer canvas rendering
+ * (cannot be represented accurately by CSS filters alone).
+ */
+export function hasPixelOnlyEffects(effects?: MediaEffectsConfig): boolean {
+  if (!effects) return false;
+  return Boolean(
+    effects.bgRemoval?.enabled ||
+      (effects.pixelArtSize || 0) >= 2 ||
+      (effects.halftoneSize || 0) >= 3 ||
+      (effects.noiseAmount || 0) >= 1 ||
+      (effects.distortion !== 'none' && (effects.distortionStrength || 0) > 0) ||
+      effects.stylePreset === 'posterize' ||
+      effects.stylePreset === 'solarize' ||
+      effects.stylePreset === 'emboss' ||
+      effects.reflectionEnabled
   );
 }
 
@@ -142,7 +166,7 @@ export function detectAutoCropBounds(
 }
 
 /**
- * Removes a target solid/chroma background color with smooth alpha feathering.
+ * Removes a target solid/chroma background color with perceptual distance & smooth alpha feathering.
  */
 export function applyChromaBgRemoval(
   data: Uint8ClampedArray,
@@ -150,15 +174,13 @@ export function applyChromaBgRemoval(
 ): void {
   if (!bg.enabled) return;
   const [tr, tg, tb] = parseHexColor(bg.targetColor);
-  const maxDist = (Math.max(1, bg.tolerance) / 100) * 441.67; // max Euclidean RGB dist = sqrt(3*255^2)
-  const featherSpan = (Math.max(0, bg.feather) / 100) * 180;
+  // Redmean perceptual max distance is ~765
+  const maxDist = (Math.max(1, bg.tolerance) / 100) * 420;
+  const featherSpan = (Math.max(0, bg.feather) / 100) * 210;
 
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] === 0) continue;
-    const dr = data[i] - tr;
-    const dg = data[i + 1] - tg;
-    const db = data[i + 2] - tb;
-    const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+    const dist = perceptualColorDistance(data[i], data[i + 1], data[i + 2], tr, tg, tb);
     if (dist <= maxDist) {
       data[i + 3] = 0;
     } else if (featherSpan > 0 && dist < maxDist + featherSpan) {
@@ -369,9 +391,22 @@ export function applyPixelEffectsBuffer(
 ): void {
   if (!effects) return;
 
-  // 1. Chroma / solid background removal first
+  // 1. Background removal (Smart Subject v2 by default, or manual Color Key)
   if (effects.bgRemoval?.enabled) {
-    applyChromaBgRemoval(data, effects.bgRemoval);
+    const bgMode = effects.bgRemoval.mode || 'smart';
+    if (bgMode === 'smart' && width >= 4 && height >= 4) {
+      const res = computeBackgroundRemovalMask(data, width, height, {
+        mode: 'smart-matting',
+        sensitivity: Math.max(5, Math.min(95, effects.bgRemoval.tolerance ?? 36)),
+        edgeSoftness: Math.min(8, Math.round((effects.bgRemoval.feather ?? 4) / 3)),
+        despillStrength: 40,
+        edgeProtect: effects.bgRemoval.edgeProtect ?? 55,
+      });
+      const cutout = buildCutoutImageData(data, res.alphaMask, res.bgRgb, 40, width, height);
+      data.set(cutout);
+    } else {
+      applyChromaBgRemoval(data, effects.bgRemoval);
+    }
   }
 
   // 2. Geometric distortion

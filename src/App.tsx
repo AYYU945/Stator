@@ -14,6 +14,23 @@ import { ToolsDirectoryModal } from './components/ToolsDirectoryModal.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { StatusFooter } from './components/StatusFooter.tsx';
 import { LegalRoute, legalRouteToPath, parseLegalRoute } from './lib/links.ts';
+import {
+  SharedMediaProvider,
+  UnifiedStudioMode,
+  navToolToUnifiedMode,
+  unifiedModeToDefaultNav,
+  useSharedMedia,
+} from './lib/sharedMediaContext.tsx';
+import { UnifiedStudioBar, getUnifiedModeDirection } from './components/studio/UnifiedStudioBar.tsx';
+import { SharedMediaTray } from './components/studio/SharedMediaTray.tsx';
+import {
+  BootLoadingScreen,
+  ErrorShakeBox,
+  FilmNoiseOverlay,
+  RouteTransition,
+  SectionProgressBar,
+  WorkspaceSkeleton,
+} from './components/ui/MotionPrimitives.tsx';
 
 const GifStudioPanel = lazy(() =>
   import('./components/GifStudioPanel.tsx').then((m) => ({ default: m.GifStudioPanel }))
@@ -464,6 +481,20 @@ export default function App() {
   }, [toastMessage]);
 
   const isStudioView = legalRoute === 'none' && STUDIO_TOOL_IDS.has(activeNav);
+  const activeUnifiedMode: UnifiedStudioMode | null =
+    legalRoute === 'none' ? navToolToUnifiedMode(activeNav) : null;
+  const prevUnifiedModeRef = useRef<UnifiedStudioMode | null>(activeUnifiedMode);
+  const routeDirection = getUnifiedModeDirection(prevUnifiedModeRef.current, activeUnifiedMode);
+  useEffect(() => {
+    prevUnifiedModeRef.current = activeUnifiedMode;
+  }, [activeUnifiedMode]);
+
+  const handleSwitchUnifiedMode = (mode: UnifiedStudioMode) => {
+    exitLegalRoute();
+    const targetNav = unifiedModeToDefaultNav(mode);
+    handleSelectNav(targetNav);
+  };
+
   const motionMode =
     settings.motionPreference === 'reduced'
       ? 'always'
@@ -473,6 +504,19 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion={motionMode}>
+      <SharedMediaProvider
+        queue={queue}
+        activeStageItemId={activeStageItemId}
+        onSelectStageItem={setActiveStageItemId}
+        onIncomingMediaFiles={(files) => {
+          void handleFilesSelected(files);
+        }}
+        onRemoveQueueItem={handleRemoveItem}
+        onSwitchStudioMode={handleSwitchUnifiedMode}
+        onToast={showToast}
+      >
+      <BootLoadingScreen disabled={settings.motionPreference === 'reduced'} />
+      <FilmNoiseOverlay />
       <div className="min-h-screen bg-[var(--stator-bg)] text-[var(--stator-fg)] flex font-sans selection:bg-[var(--stator-cta-bg)] selection:text-[var(--stator-cta-fg)]">
         <input
           ref={globalFileInputRef}
@@ -570,25 +614,23 @@ export default function App() {
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           />
 
+          <SectionProgressBar />
           <OfflineIndicator />
 
+          {activeUnifiedMode && (
+            <UnifiedStudioBarContainer
+              activeMode={activeUnifiedMode}
+              onSelectMode={handleSwitchUnifiedMode}
+            />
+          )}
+
           <main className="flex-1 flex flex-col min-w-0">
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={legalRoute !== 'none' ? legalRoute : isStudioView ? 'studio' : activeNav}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -3 }}
-                transition={STATOR_TRANSITION.view}
-                className="flex-1 flex flex-col min-w-0"
-              >
-            <Suspense
-              fallback={
-                <div className="flex-1 flex items-center justify-center py-20 text-xs font-mono text-[var(--stator-fg-muted)]">
-                  Loading workspace module…
-                </div>
-              }
+            <RouteTransition
+              routeKey={legalRoute !== 'none' ? legalRoute : isStudioView ? 'studio' : activeNav}
+              direction={routeDirection}
+              className="flex-1 flex flex-col min-w-0"
             >
+            <Suspense fallback={<WorkspaceSkeleton />}>
             {legalRoute === 'privacy' ? (
               <PrivacyPolicy
                 onBack={() => navigateLegal('none')}
@@ -627,6 +669,7 @@ export default function App() {
                   }
                 }}
                 onOpenAllProjects={() => setActiveNav('projects')}
+                onLaunchUnifiedMode={handleSwitchUnifiedMode}
               />
             ) : activeNav === 'projects' ? (
               <ProjectsView
@@ -735,7 +778,11 @@ export default function App() {
               </div>
             ) : activeNav === 'pdf-dev-lab' ? (
               <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-                <PdfDevLabPanel initialTab={pdfDevLabTab} onToast={showToast} />
+                <PdfDevLabPanel
+                  initialTab={pdfDevLabTab}
+                  onOpenFileInStudio={(file) => void handleIncomingMediaFiles([file])}
+                  onToast={showToast}
+                />
               </div>
             ) : activeNav === 'quality-lab' ? (
               <QualityLabView
@@ -815,8 +862,8 @@ export default function App() {
               />
             )}
             </Suspense>
-              </motion.div>
-            </AnimatePresence>
+            </RouteTransition>
+            {activeUnifiedMode && <SharedMediaTray />}
           </main>
 
           <StatusFooter />
@@ -895,42 +942,69 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.97 }}
               transition={STATOR_TRANSITION.toast}
-              className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] text-[var(--stator-fg)] stator-surface-floating text-xs font-medium"
+              className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)]"
             >
-              <div className="flex items-center gap-2.5 px-3.5 py-2.5">
-                {/fail|error|invalid|could not|unable|unsupported/i.test(toastMessage) ? (
-                  <AlertCircle className="w-4 h-4 text-[var(--stator-danger)] shrink-0" />
-                ) : (
-                  <span className="w-4 h-4 rounded-full bg-[var(--stator-success-soft)] text-[var(--stator-success)] flex items-center justify-center shrink-0">
-                    <AnimatedCheckmark className="w-3 h-3" />
-                  </span>
-                )}
-                <span>{toastMessage}</span>
-                {canUndoClear && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playUiSound('click');
-                      handleUndoClearQueue();
-                    }}
-                    className="ml-1 px-2 py-0.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-[var(--stator-fg)] border border-[var(--stator-border)] inline-flex items-center gap-1 transition-colors active:scale-[0.97] cursor-pointer"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>Undo</span>
-                  </button>
-                )}
-              </div>
-              <motion.div
-                aria-hidden="true"
-                initial={{ scaleX: 1 }}
-                animate={{ scaleX: 0 }}
-                transition={{ duration: 3.6, ease: 'linear' }}
-                className="h-[2px] w-full origin-left bg-[var(--stator-fg)]/20"
-              />
+              <ErrorShakeBox
+                shakeKey={
+                  /fail|error|invalid|could not|unable|unsupported/i.test(toastMessage)
+                    ? toastMessage
+                    : null
+                }
+                className="overflow-hidden rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] text-[var(--stator-fg)] stator-surface-floating text-xs font-medium"
+              >
+                <div className="flex items-center gap-2.5 px-3.5 py-2.5">
+                  {/fail|error|invalid|could not|unable|unsupported/i.test(toastMessage) ? (
+                    <AlertCircle className="w-4 h-4 text-[var(--stator-danger)] shrink-0" />
+                  ) : (
+                    <span className="w-4 h-4 rounded-full bg-[var(--stator-success-soft)] text-[var(--stator-success)] flex items-center justify-center shrink-0">
+                      <AnimatedCheckmark className="w-3 h-3" />
+                    </span>
+                  )}
+                  <span>{toastMessage}</span>
+                  {canUndoClear && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playUiSound('click');
+                        handleUndoClearQueue();
+                      }}
+                      className="ml-1 px-2 py-0.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-[var(--stator-fg)] border border-[var(--stator-border)] inline-flex items-center gap-1 transition-colors active:scale-[0.97] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Undo</span>
+                    </button>
+                  )}
+                </div>
+                <motion.div
+                  aria-hidden="true"
+                  initial={{ scaleX: 1 }}
+                  animate={{ scaleX: 0 }}
+                  transition={{ duration: 3.6, ease: 'linear' }}
+                  className="h-[2px] w-full origin-left bg-[var(--stator-fg)]/20"
+                />
+              </ErrorShakeBox>
             </motion.div>
           )}
         </AnimatePresence>
       </div>
+      </SharedMediaProvider>
     </MotionConfig>
+  );
+}
+
+function UnifiedStudioBarContainer({
+  activeMode,
+  onSelectMode,
+}: {
+  activeMode: UnifiedStudioMode;
+  onSelectMode: (mode: UnifiedStudioMode) => void;
+}) {
+  const shared = useSharedMedia();
+  return (
+    <UnifiedStudioBar
+      activeMode={activeMode}
+      onSelectMode={onSelectMode}
+      sharedCount={shared?.assets.length ?? 0}
+    />
   );
 }

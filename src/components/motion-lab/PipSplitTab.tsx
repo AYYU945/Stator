@@ -6,6 +6,7 @@ import {
   PipSplitLayout,
 } from '../../utils/motionToolsEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useSharedMedia } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
 
 export interface PipSplitTabProps {
@@ -32,6 +33,15 @@ export const PipSplitTab: React.FC<PipSplitTabProps> = ({
 
   const mainInputRef = useRef<HTMLInputElement>(null);
   const secInputRef = useRef<HTMLInputElement>(null);
+
+  const sharedMedia = useSharedMedia();
+
+  useEffect(() => {
+    if (!sharedMedia) return;
+    const videos = sharedMedia.findCompatibleAssets({ categories: ['video'] });
+    if (!mainFile && videos[0]) setMainFile(videos[0].file);
+    if (!secondaryFile && videos[1]) setSecondaryFile(videos[1].file);
+  }, [sharedMedia, mainFile, secondaryFile]);
 
   useEffect(() => {
     return () => {
@@ -79,6 +89,7 @@ export const PipSplitTab: React.FC<PipSplitTabProps> = ({
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) {
+            sharedMedia?.registerFiles([f], true);
             setMainFile(f);
             setResult(null);
             playUiSound('click');
@@ -94,6 +105,7 @@ export const PipSplitTab: React.FC<PipSplitTabProps> = ({
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) {
+            sharedMedia?.registerFiles([f], false);
             setSecondaryFile(f);
             setResult(null);
             playUiSound('click');

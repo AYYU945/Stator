@@ -9,6 +9,7 @@ import {
   renderScreenshotMockup,
 } from '../../utils/designToolsEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
 
 export interface MockupStudioTabProps {
@@ -41,19 +42,27 @@ export const MockupStudioTab: React.FC<MockupStudioTabProps> = ({
     setOutputDims(dims);
   }, [bitmap, config]);
 
-  const handleLoadFile = async (file: File) => {
+  const handleLoadFile = async (file: File, fromTray = false) => {
     try {
+      if (!fromTray) registerLocalFile(file);
       const nextBmp = await createImageBitmap(file);
       setBitmap((prev) => {
         prev?.close();
         return nextBmp;
       });
       setSourceFile(file);
-      playUiSound('click');
+      if (!fromTray) playUiSound('click');
     } catch {
       onToast('Could not decode screenshot image.');
     }
   };
+
+  const { registerLocalFile } = useAutoSyncSharedFile(
+    { categories: ['image'], excludeSvg: true },
+    (file) => {
+      void handleLoadFile(file, true);
+    }
+  );
 
   const exportBlob = async (): Promise<{ blob: Blob; filename: string } | null> => {
     if (!canvasRef.current || !sourceFile) return null;

@@ -8,7 +8,9 @@ import {
   SrcsetBundleResult,
 } from '../../utils/devToolsEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { CopyFeedbackButton, InteractiveCard, NumberRoll } from '../ui/MotionPrimitives.tsx';
 
 export interface DevAssetsTabProps {
   onToast: (msg: string) => void;
@@ -28,19 +30,27 @@ export const DevAssetsTab: React.FC<DevAssetsTabProps> = ({ onToast }) => {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const loadFile = async (file: File) => {
+  const loadFile = async (file: File, fromTray = false) => {
     try {
+      if (!fromTray) registerLocalFile(file);
       setImageFile(file);
       setBundle(null);
       const uri = await fileToDataUri(file);
       setDataUri(uri);
       const placeholder = await generateLqipPlaceholder(file, lqipWidth, lqipBlur);
       setLqip(placeholder);
-      playUiSound('click');
+      if (!fromTray) playUiSound('click');
     } catch {
       onToast('Could not process image for developer asset generation.');
     }
   };
+
+  const { registerLocalFile } = useAutoSyncSharedFile(
+    { categories: ['image'], excludeSvg: true },
+    (file) => {
+      void loadFile(file, true);
+    }
+  );
 
   useEffect(() => {
     if (!imageFile) return;
@@ -133,12 +143,15 @@ export const DevAssetsTab: React.FC<DevAssetsTabProps> = ({ onToast }) => {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {/* Card 1: Base64 / Data URI */}
-          <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 flex flex-col justify-between gap-3">
-            <div className="space-y-2">
+          <InteractiveCard
+            hoverLift={false}
+            className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 flex flex-col justify-between gap-3"
+          >
+            <div className="space-y-2 relative z-10">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-[var(--stator-fg)]">Base64 Data URI</h3>
                 <span className="text-[10px] font-mono tabular-nums text-[var(--stator-fg-muted)]">
-                  {dataUri.length.toLocaleString()} chars
+                  <NumberRoll value={dataUri.length} format={(n) => Math.round(n).toLocaleString()} /> chars
                 </span>
               </div>
               <textarea
@@ -148,36 +161,33 @@ export const DevAssetsTab: React.FC<DevAssetsTabProps> = ({ onToast }) => {
                 className="w-full rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] p-2.5 font-mono text-[10px] text-[var(--stator-fg-muted)] resize-none"
               />
             </div>
-            <div className="space-y-1.5">
-              <Button
-                variant="secondary"
+            <div className="space-y-1.5 relative z-10">
+              <CopyFeedbackButton
+                textToCopy={dataUri}
+                label="Copy Data URI"
+                copiedLabel="Copied URI"
+                onCopied={() => onToast('Copied Base64 Data URI')}
                 size="sm"
-                onClick={() => void copy(dataUri, 'Base64 Data URI')}
                 className="w-full"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>Copy Data URI</span>
-              </Button>
+              />
               <div className="grid grid-cols-2 gap-1.5">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void copy(`background-image: url("${dataUri}");`, 'CSS url()')}
-                >
-                  Copy CSS
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    void copy(`<img src="${dataUri}" alt="" />`, 'HTML <img>')
-                  }
-                >
-                  Copy HTML
-                </Button>
+                <CopyFeedbackButton
+                  textToCopy={`background-image: url("${dataUri}");`}
+                  label="Copy CSS"
+                  copiedLabel="Copied"
+                  onCopied={() => onToast('Copied CSS url()')}
+                  className="w-full"
+                />
+                <CopyFeedbackButton
+                  textToCopy={`<img src="${dataUri}" alt="" />`}
+                  label="Copy HTML"
+                  copiedLabel="Copied"
+                  onCopied={() => onToast('Copied HTML <img>')}
+                  className="w-full"
+                />
               </div>
             </div>
-          </div>
+          </InteractiveCard>
 
           {/* Card 2: LQIP Blur Placeholder */}
           <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 flex flex-col justify-between gap-3">

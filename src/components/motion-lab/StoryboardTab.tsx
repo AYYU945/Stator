@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Upload, Download, LayoutGrid, Loader2 } from 'lucide-react';
 import { generateVideoStoryboard } from '../../utils/motionToolsEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
 
 type GridPreset = '2x2' | '3x3' | '4x4' | '5x4';
@@ -34,6 +35,11 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({ onToast }) => {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const { registerLocalFile } = useAutoSyncSharedFile(
+    { categories: ['video'] },
+    (file) => setVideoFile(file)
+  );
 
   useEffect(() => {
     return () => {
@@ -99,6 +105,7 @@ export const StoryboardTab: React.FC<StoryboardTabProps> = ({ onToast }) => {
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) {
+            registerLocalFile(f);
             setVideoFile(f);
             void handleGenerate(f);
           }

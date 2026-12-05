@@ -22,7 +22,7 @@ export const Button: React.FC<ButtonProps> = ({
 
   const variantClass =
     variant === 'primary'
-      ? 'bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] border border-transparent stator-surface-elevated'
+      ? 'stator-light-sweep bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] border border-transparent stator-surface-elevated'
       : variant === 'danger'
       ? 'bg-[var(--stator-danger-soft)] hover:bg-[var(--stator-danger)] hover:text-white text-[var(--stator-danger)] border border-[var(--stator-danger)]/30'
       : variant === 'ghost'
@@ -278,11 +278,22 @@ export interface PrecisionSliderProps
   step?: number;
   onChange: (next: number) => void;
   defaultValueForReset?: number;
+  label?: string;
+  unit?: string;
+  formatValue?: (val: number) => string;
+}
+
+function formatSliderNumber(val: number, step: number): string {
+  if (!Number.isFinite(val)) return '0';
+  const stepStr = String(step);
+  const dotIdx = stepStr.indexOf('.');
+  const decimals = dotIdx >= 0 ? Math.min(3, stepStr.length - dotIdx - 1) : 0;
+  return decimals > 0 ? val.toFixed(decimals) : String(Math.round(val));
 }
 
 /**
  * Precision range slider with live active fill track (--slider-pct), double-click reset,
- * and subtle acoustic detent on release.
+ * optional label + tabular readout header, and subtle acoustic detent on release.
  */
 export const PrecisionSlider: React.FC<PrecisionSliderProps> = ({
   value,
@@ -291,6 +302,9 @@ export const PrecisionSlider: React.FC<PrecisionSliderProps> = ({
   step = 1,
   onChange,
   defaultValueForReset,
+  label,
+  unit,
+  formatValue,
   className = '',
   style,
   onPointerUp,
@@ -300,9 +314,10 @@ export const PrecisionSlider: React.FC<PrecisionSliderProps> = ({
   const span = Math.max(0.0001, max - min);
   const pct = Math.max(0, Math.min(100, ((value - min) / span) * 100));
 
-  return (
+  const sliderInput = (
     <input
       {...rest}
+      aria-label={rest['aria-label'] ?? label}
       type="range"
       min={min}
       max={max}
@@ -326,8 +341,28 @@ export const PrecisionSlider: React.FC<PrecisionSliderProps> = ({
           '--slider-pct': `${pct.toFixed(2)}%`,
         } as React.CSSProperties
       }
-      className={`stator-slider ${className}`}
+      className={`stator-slider ${label ? 'w-full' : ''} ${className}`}
     />
+  );
+
+  if (!label) {
+    return sliderInput;
+  }
+
+  const formatted = formatValue
+    ? formatValue(value)
+    : `${formatSliderNumber(value, step)}${unit ?? ''}`;
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className="font-medium text-[var(--stator-fg-muted)] truncate">{label}</span>
+        <span className="font-mono tabular-nums text-[var(--stator-fg)] shrink-0">
+          {formatted}
+        </span>
+      </div>
+      {sliderInput}
+    </div>
   );
 };
 

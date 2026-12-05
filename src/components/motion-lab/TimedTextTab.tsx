@@ -6,6 +6,7 @@ import {
   TimedTextCue,
 } from '../../utils/motionToolsEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
 
 export interface TimedTextTabProps {
@@ -71,7 +72,8 @@ export const TimedTextTab: React.FC<TimedTextTabProps> = ({
     setCues((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   };
 
-  const handleLoadFile = (file: File) => {
+  const handleLoadFile = (file: File, fromTray = false) => {
+    if (!fromTray) registerLocalFile(file);
     const isVideo = file.type.startsWith('video/');
     const url = URL.createObjectURL(file);
     setSourceUrl((prev) => {
@@ -87,8 +89,13 @@ export const TimedTextTab: React.FC<TimedTextTabProps> = ({
     } else if (isVideo) {
       setOutputFormat('MP4');
     }
-    playUiSound('click');
+    if (!fromTray) playUiSound('click');
   };
+
+  const { registerLocalFile } = useAutoSyncSharedFile(
+    { categories: ['video', 'image'], excludeSvg: true },
+    (file) => handleLoadFile(file, true)
+  );
 
   const handleAddCue = () => {
     const lastEnd = cues.length > 0 ? cues[cues.length - 1].endSec : 0;

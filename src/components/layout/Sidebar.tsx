@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Home,
@@ -16,30 +16,25 @@ import {
   SlidersHorizontal,
   Settings,
   HelpCircle,
-  Search,
-  Pin,
-  PinOff,
   PanelLeftClose,
   PanelLeftOpen,
-  ChevronDown,
-  ChevronRight,
   LayoutGrid,
   WifiOff,
   X,
-  Code2,
   Bug,
   ExternalLink,
   Sparkles,
   Clapperboard,
   Mic,
   FileText,
+  Bookmark,
 } from 'lucide-react';
 import { NavToolId } from '../../types/settings.ts';
 import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
-import { STATOR_ISSUES_URL, STATOR_REPO_URL } from '../../lib/links.ts';
+import { STATOR_ISSUES_URL } from '../../lib/links.ts';
+import { navToolToUnifiedMode } from '../../lib/sharedMediaContext.tsx';
 import { usePWAInstall } from '../../hooks/usePWAInstall.ts';
-import { AccordionPanel } from '../ui/Primitives.tsx';
 
 export interface NavItemConfig {
   id: NavToolId;
@@ -52,6 +47,10 @@ export interface NavItemConfig {
   badgeCount?: number;
 }
 
+/**
+ * Full tool & destination catalog shared with TopBar breadcrumbs,
+ * Command Palette (Cmd+K), and Tools Directory Modal.
+ */
 export const NAV_ITEMS: NavItemConfig[] = [
   { id: 'home', label: 'Home', group: 'Workspace', icon: Home, keywords: 'dashboard start welcome recent' },
   { id: 'projects', label: 'Projects', group: 'Workspace', icon: FolderKanban, keywords: 'workspace saved folders' },
@@ -188,7 +187,23 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { id: 'help', label: 'Help & Engine', group: 'System', icon: HelpCircle, keywords: 'guide faq wasm documentation' },
 ];
 
-const TOOL_CATEGORIES = ['Video & Motion', 'Images', 'Audio', 'Workflows & Lab'] as const;
+interface RailEntry {
+  key: string;
+  label: string;
+  hint: string;
+  icon: React.ComponentType<{ className?: string }>;
+  isActive: boolean;
+  badgeCount?: number;
+  onClick?: () => void;
+  href?: string;
+}
+
+interface FloatingTooltipState {
+  label: string;
+  hint: string;
+  badgeCount?: number;
+  top: number;
+}
 
 export interface SidebarProps {
   activeNav: NavToolId;
@@ -217,9 +232,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
   width,
   onChangeWidth,
-  pinnedTools,
-  recentTools,
-  onTogglePinTool,
   projectCount,
   historyCount,
   queuedCount,
@@ -227,61 +239,148 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
 }) => {
   const { isOnline } = usePWAInstall();
-  const [search, setSearch] = useState('');
-  const [openCategories, setOpenCategories] = useState<Record<string, boolean>>({
-    'Video & Motion': false,
-    Images: false,
-    Audio: false,
-    'Workflows & Lab': false,
-  });
+  const [tooltip, setTooltip] = useState<FloatingTooltipState | null>(null);
 
-  const toggleCategory = (cat: string) => {
-    playUiSound('tick');
-    setOpenCategories((prev) => ({ ...prev, [cat]: !prev[cat] }));
-  };
+  const isAnyStudioActive = navToolToUnifiedMode(activeNav) !== null;
 
-  const itemsWithBadges = useMemo<NavItemConfig[]>(() => {
-    return NAV_ITEMS.map((item) => {
-      let badgeCount: number | undefined;
-      if (item.id === 'projects' && projectCount > 0) badgeCount = projectCount;
-      else if (item.id === 'history' && historyCount > 0) badgeCount = historyCount;
-      else if ((item.id === 'batch' || item.id === 'converter') && queuedCount > 0) badgeCount = queuedCount;
-      return { ...item, badgeCount };
-    });
-  }, [projectCount, historyCount, queuedCount]);
-
-  const workspaceItems = useMemo(
-    () => itemsWithBadges.filter((i) => i.group === 'Workspace'),
-    [itemsWithBadges]
+  const navigate = useCallback(
+    (id: NavToolId) => {
+      if (activeNav !== id) playUiSound('tick');
+      setTooltip(null);
+      onSelectNav(id);
+      onCloseMobile();
+    },
+    [activeNav, onSelectNav, onCloseMobile]
   );
 
-  const systemItems = useMemo(
-    () => itemsWithBadges.filter((i) => i.group === 'System'),
-    [itemsWithBadges]
+  const workspaceEntries = useMemo<RailEntry[]>(
+    () => [
+      {
+        key: 'home',
+        label: 'Home',
+        hint: 'Dashboard & workspace launcher',
+        icon: Home,
+        isActive: activeNav === 'home',
+        onClick: () => navigate('home'),
+      },
+      {
+        key: 'studio',
+        label: 'Studio',
+        hint: 'Unified Studio, GIF & Creative Labs',
+        icon: SlidersHorizontal,
+        isActive: isAnyStudioActive,
+        badgeCount: queuedCount > 0 ? queuedCount : undefined,
+        onClick: () => {
+          if (!isAnyStudioActive) {
+            navigate('converter');
+          } else {
+            onCloseMobile();
+          }
+        },
+      },
+      {
+        key: 'projects',
+        label: 'Projects',
+        hint: 'Saved projects & workspaces',
+        icon: FolderKanban,
+        isActive: activeNav === 'projects',
+        badgeCount: projectCount > 0 ? projectCount : undefined,
+        onClick: () => navigate('projects'),
+      },
+      {
+        key: 'history',
+        label: 'History',
+        hint: 'Local export & cache ledger',
+        icon: History,
+        isActive: activeNav === 'history',
+        badgeCount: historyCount > 0 ? historyCount : undefined,
+        onClick: () => navigate('history'),
+      },
+    ],
+    [activeNav, isAnyStudioActive, queuedCount, projectCount, historyCount, navigate, onCloseMobile]
   );
 
-  const filteredTools = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const allTools = itemsWithBadges.filter((i) => i.group === 'Media Tools' || i.group === 'Advanced');
-    if (!q) return allTools;
-    return allTools.filter(
-      (i) => i.label.toLowerCase().includes(q) || i.keywords.toLowerCase().includes(q)
-    );
-  }, [itemsWithBadges, search]);
-
-  const favoriteItems = useMemo(
-    () => itemsWithBadges.filter((i) => pinnedTools.includes(i.id)),
-    [itemsWithBadges, pinnedTools]
+  const workflowEntries = useMemo<RailEntry[]>(
+    () => [
+      {
+        key: 'batch',
+        label: 'Batch Queue',
+        hint: 'Bulk file processing & ZIP export',
+        icon: Layers,
+        isActive: activeNav === 'batch',
+        badgeCount: queuedCount > 0 ? queuedCount : undefined,
+        onClick: () => navigate('batch'),
+      },
+      {
+        key: 'quality-lab',
+        label: 'Quality Lab',
+        hint: 'Codec benchmarks & PSNR comparison',
+        icon: FlaskConical,
+        isActive: activeNav === 'quality-lab',
+        onClick: () => navigate('quality-lab'),
+      },
+      {
+        key: 'pipelines',
+        label: 'Pipelines',
+        hint: 'Chained single-pass automation',
+        icon: Workflow,
+        isActive: activeNav === 'pipelines',
+        onClick: () => navigate('pipelines'),
+      },
+      {
+        key: 'presets',
+        label: 'Presets',
+        hint: 'Default quality, CRF & privacy profiles',
+        icon: Bookmark,
+        isActive: activeNav === 'presets',
+        onClick: () => navigate('presets'),
+      },
+      {
+        key: 'all-tools',
+        label: 'All Tools',
+        hint: 'Browse full tools & labs directory',
+        icon: LayoutGrid,
+        isActive: false,
+        onClick: () => {
+          playUiSound('tick');
+          setTooltip(null);
+          onCloseMobile();
+          onOpenToolsDirectory();
+        },
+      },
+    ],
+    [activeNav, queuedCount, navigate, onCloseMobile, onOpenToolsDirectory]
   );
 
-  const recentItems = useMemo(() => {
-    const toolMap = new Map(itemsWithBadges.map((i) => [i.id, i]));
-    return recentTools
-      .filter((id) => !pinnedTools.includes(id))
-      .map((id) => toolMap.get(id))
-      .filter((x): x is NavItemConfig => Boolean(x))
-      .slice(0, 3);
-  }, [itemsWithBadges, recentTools, pinnedTools]);
+  const systemEntries = useMemo<RailEntry[]>(
+    () => [
+      {
+        key: 'settings',
+        label: 'Settings',
+        hint: 'Appearance, workers & local storage',
+        icon: Settings,
+        isActive: activeNav === 'settings',
+        onClick: () => navigate('settings'),
+      },
+      {
+        key: 'help',
+        label: 'Help & Engine',
+        hint: 'Shortcuts, codecs & WASM guide',
+        icon: HelpCircle,
+        isActive: activeNav === 'help',
+        onClick: () => navigate('help'),
+      },
+      {
+        key: 'report-bug',
+        label: 'Report a Bug',
+        hint: 'Open GitHub issue tracker',
+        icon: Bug,
+        isActive: false,
+        href: STATOR_ISSUES_URL,
+      },
+    ],
+    [activeNav, navigate]
+  );
 
   const handleDragResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (collapsed) return;
@@ -299,86 +398,112 @@ export const Sidebar: React.FC<SidebarProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
-  const renderNavRow = (
-    item: NavItemConfig,
-    compactMode: boolean,
-    showPinControl = true,
-    layoutPrefix = 'nav'
-  ) => {
-    const Icon = item.icon;
-    const isActive = activeNav === item.id;
-    const isPinned = pinnedTools.includes(item.id);
+  const showRailTooltip = (entry: RailEntry, el: HTMLElement | null) => {
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setTooltip({
+      label: entry.label,
+      hint: entry.hint,
+      badgeCount: entry.badgeCount,
+      top: rect.top + rect.height / 2,
+    });
+  };
+
+  const renderEntry = (entry: RailEntry, compact: boolean, prefix: string) => {
+    const Icon = entry.icon;
+    const sharedClasses = `group/row relative w-full flex items-center rounded-lg text-[13px] transition-colors duration-150 cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--stator-cta-bg)]/40 ${
+      compact ? 'justify-center h-9 px-0' : 'gap-2.5 h-8 px-2.5'
+    } ${
+      entry.isActive
+        ? 'text-[var(--stator-fg)] font-semibold'
+        : 'text-[var(--stator-fg-muted)] font-medium hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)]/75'
+    }`;
+
+    const content = (
+      <>
+        {entry.isActive && (
+          <motion.span
+            layoutId={`stator-rail-active-${prefix}`}
+            transition={STATOR_SPRING.tactile}
+            aria-hidden="true"
+            className="absolute inset-0 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] stator-surface-elevated"
+          />
+        )}
+        {entry.isActive && (
+          <motion.span
+            layoutId={`stator-rail-indicator-${prefix}`}
+            transition={STATOR_SPRING.tactile}
+            aria-hidden="true"
+            className={`absolute left-0 top-1/2 -translate-y-1/2 z-10 w-[2.5px] rounded-r-full bg-[var(--stator-cta-bg)] ${
+              compact ? 'h-4 -left-[8px]' : 'h-3.5 left-[2px]'
+            }`}
+          />
+        )}
+        <Icon className="relative z-10 w-[17px] h-[17px] shrink-0 transition-transform duration-180 group-hover/row:scale-[1.07]" />
+        {compact && typeof entry.badgeCount === 'number' && (
+          <span
+            aria-hidden="true"
+            className="absolute top-1.5 right-1.5 z-20 min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] font-mono tabular-nums text-[9px] font-semibold leading-[14px] text-center"
+          >
+            {entry.badgeCount > 99 ? '99+' : entry.badgeCount}
+          </span>
+        )}
+        {!compact && (
+          <>
+            <span className="relative z-10 truncate flex-1 text-left transition-transform duration-180 group-hover/row:translate-x-[1px]">
+              {entry.label}
+            </span>
+            {entry.href && <ExternalLink className="relative z-10 w-3 h-3 shrink-0 opacity-65" />}
+            {typeof entry.badgeCount === 'number' && (
+              <span className="relative z-10 font-mono tabular-nums text-[11px] text-[var(--stator-fg-muted)]">
+                {entry.badgeCount}
+              </span>
+            )}
+          </>
+        )}
+      </>
+    );
+
+    if (entry.href) {
+      return (
+        <a
+          key={`${prefix}-${entry.key}`}
+          href={entry.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={entry.label}
+          onMouseEnter={(e) => compact && showRailTooltip(entry, e.currentTarget)}
+          onMouseLeave={() => compact && setTooltip(null)}
+          onFocus={(e) => compact && showRailTooltip(entry, e.currentTarget)}
+          onBlur={() => compact && setTooltip(null)}
+          className={sharedClasses}
+        >
+          {content}
+        </a>
+      );
+    }
 
     return (
-      <div key={`${layoutPrefix}-${item.id}`} className="group/row relative flex items-center">
-        <button
-          type="button"
-          onClick={() => {
-            if (!isActive) playUiSound('tick');
-            onSelectNav(item.id);
-            onCloseMobile();
-          }}
-          title={compactMode ? item.label : undefined}
-          aria-current={isActive ? 'page' : undefined}
-          className={`relative w-full flex items-center gap-2.5 rounded-lg text-[13px] transition-colors duration-150 cursor-pointer active:scale-[0.99] ${
-            compactMode ? 'justify-center h-9 px-0' : 'h-8 px-2.5'
-          } ${
-            isActive
-              ? 'text-[var(--stator-fg)] font-semibold'
-              : 'text-[var(--stator-fg-muted)] font-medium hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)]/70'
-          }`}
-        >
-          {isActive && (
-            <motion.span
-              layoutId={!compactMode ? `stator-sidebar-active-${layoutPrefix}` : undefined}
-              transition={STATOR_SPRING.tactile}
-              aria-hidden="true"
-              className="absolute inset-0 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] stator-surface-elevated"
-            />
-          )}
-          {isActive && !compactMode && (
-            <motion.span
-              layoutId={`stator-sidebar-bar-${layoutPrefix}`}
-              transition={STATOR_SPRING.tactile}
-              aria-hidden="true"
-              className="relative z-10 w-[2px] h-3.5 rounded-full bg-[var(--stator-cta-bg)] -ml-1 mr-0.5 shrink-0"
-            />
-          )}
-          <Icon className="relative z-10 w-4 h-4 shrink-0" />
-          {!compactMode && (
-            <>
-              <span className="relative z-10 truncate flex-1 text-left">{item.label}</span>
-              {typeof item.badgeCount === 'number' && (
-                <span className="relative z-10 font-mono tabular-nums text-[11px] text-[var(--stator-fg-muted)] group-hover/row:hidden">
-                  {item.badgeCount}
-                </span>
-              )}
-            </>
-          )}
-        </button>
-
-        {!compactMode && showPinControl && item.group !== 'System' && item.group !== 'Workspace' && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onTogglePinTool(item.id);
-            }}
-            aria-label={isPinned ? `Unpin ${item.label}` : `Pin ${item.label}`}
-            title={isPinned ? 'Remove from favorites' : 'Pin to favorites'}
-            className="opacity-0 group-hover/row:opacity-100 focus:opacity-100 absolute right-1.5 z-20 p-1 rounded text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface)] cursor-pointer transition-opacity"
-          >
-            {isPinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
-          </button>
-        )}
-      </div>
+      <button
+        key={`${prefix}-${entry.key}`}
+        type="button"
+        onClick={entry.onClick}
+        aria-label={entry.label}
+        aria-current={entry.isActive ? 'page' : undefined}
+        onMouseEnter={(e) => compact && showRailTooltip(entry, e.currentTarget)}
+        onMouseLeave={() => compact && setTooltip(null)}
+        onFocus={(e) => compact && showRailTooltip(entry, e.currentTarget)}
+        onBlur={() => compact && setTooltip(null)}
+        className={sharedClasses}
+      >
+        {content}
+      </button>
     );
   };
 
   const renderSidebarBody = (isMobileDrawer: boolean) => {
     const compact = !isMobileDrawer && collapsed;
-    const prefix = isMobileDrawer ? 'mobile' : 'desktop';
-    const hasSearch = search.trim().length > 0;
+    const prefix = isMobileDrawer ? 'mobile' : compact ? 'rail' : 'expanded';
 
     return (
       <div className="h-full flex flex-col bg-[var(--stator-surface)] border-r border-[var(--stator-border)] select-none">
@@ -390,10 +515,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <button
             type="button"
-            onClick={() => {
-              onSelectNav('home');
-              onCloseMobile();
-            }}
+            onClick={() => navigate('home')}
+            onMouseEnter={(e) =>
+              compact &&
+              showRailTooltip(
+                {
+                  key: 'brand',
+                  label: 'Stator 1.0',
+                  hint: 'Return to Home dashboard',
+                  icon: Home,
+                  isActive: false,
+                },
+                e.currentTarget
+              )
+            }
+            onMouseLeave={() => compact && setTooltip(null)}
             className="flex items-center gap-2.5 cursor-pointer group focus-visible:rounded-md"
             aria-label="Stator Home"
           >
@@ -448,9 +584,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             !compact && (
               <button
                 type="button"
-                onClick={onToggleCollapse}
-                aria-label="Collapse sidebar"
-                title="Collapse sidebar"
+                onClick={() => {
+                  playUiSound('tick');
+                  onToggleCollapse();
+                }}
+                aria-label="Collapse sidebar to icon rail"
+                title="Collapse to icon rail"
                 className="w-7 h-7 rounded-md flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] cursor-pointer"
               >
                 <PanelLeftClose className="w-4 h-4" />
@@ -459,181 +598,90 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Filter / Expand */}
-        <div className="px-2.5 pt-3 pb-2 shrink-0">
-          {compact ? (
-            <button
-              type="button"
-              onClick={onToggleCollapse}
-              aria-label="Expand sidebar"
-              title="Expand sidebar"
-              className="w-full h-9 rounded-lg flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] cursor-pointer"
-            >
-              <PanelLeftOpen className="w-4 h-4" />
-            </button>
-          ) : (
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[var(--stator-fg-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter tools…"
-                aria-label="Filter navigation tools"
-                className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] focus:border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] placeholder:text-[var(--stator-fg-muted)]"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Scrollable Navigation */}
-        <nav aria-label="Primary studio navigation" className="flex-1 overflow-y-auto px-2.5 pb-3 space-y-5">
-          {/* Workspace */}
-          {!hasSearch && (
-            <div className="space-y-0.5">
-              {!compact && (
-                <div className="px-2.5 py-1 text-[12px] font-medium text-[var(--stator-fg-muted)]">
-                  Workspace
-                </div>
-              )}
-              {workspaceItems.map((item) => renderNavRow(item, compact, false, prefix))}
-            </div>
-          )}
-
-          {/* Tools Discovery */}
+        {/* Scrollable Top-Level Navigation */}
+        <nav
+          aria-label="Primary studio navigation"
+          className={`flex-1 overflow-y-auto py-3 ${compact ? 'px-2 space-y-3' : 'px-2.5 space-y-5'}`}
+        >
+          {/* Workspace Group */}
           <div className="space-y-1">
             {!compact && (
-              <div className="px-2.5 py-1 text-[12px] font-medium text-[var(--stator-fg-muted)]">
-                Tools
+              <div className="px-2.5 pb-0.5 text-[11px] font-medium tracking-wide uppercase text-[var(--stator-fg-subtle)]">
+                Workspace
               </div>
             )}
+            {workspaceEntries.map((entry) => renderEntry(entry, compact, prefix))}
+          </div>
 
-            {/* Browse All Tools Trigger */}
-            {!hasSearch && (
-              <button
-                type="button"
-                onClick={() => {
-                  onCloseMobile();
-                  onOpenToolsDirectory();
-                }}
-                title={compact ? 'Browse All Tools' : undefined}
-                className={`w-full flex items-center gap-2.5 rounded-lg text-[13px] font-medium text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer ${
-                  compact ? 'justify-center h-9 px-0' : 'h-8 px-2.5'
-                }`}
-              >
-                <LayoutGrid className="w-4 h-4 shrink-0 text-[var(--stator-fg-muted)]" />
-                {!compact && <span className="truncate flex-1 text-left">Browse All Tools</span>}
-              </button>
-            )}
+          <div className="border-t border-[var(--stator-border)] mx-1" aria-hidden="true" />
 
-            {hasSearch ? (
-              <div className="space-y-0.5 pt-1">
-                {filteredTools.length === 0 ? (
-                  <p className="px-2.5 py-3 text-xs text-[var(--stator-fg-muted)]">
-                    No matching tools
-                  </p>
-                ) : (
-                  filteredTools.map((item) => renderNavRow(item, compact, true, prefix))
-                )}
-              </div>
-            ) : compact ? (
-              <div className="space-y-0.5 pt-1">
-                {favoriteItems.slice(0, 5).map((item) => renderNavRow(item, true, false, prefix))}
-              </div>
-            ) : (
-              <div className="space-y-3 pt-1">
-                {/* Favorites */}
-                {favoriteItems.length > 0 && (
-                  <div className="space-y-0.5">
-                    <div className="px-2.5 py-0.5 text-[11px] font-medium text-[var(--stator-fg-muted)]">
-                      Favorites
-                    </div>
-                    {favoriteItems.map((item) => renderNavRow(item, false, true, `${prefix}-fav`))}
-                  </div>
-                )}
-
-                {/* Recently Used */}
-                {recentItems.length > 0 && (
-                  <div className="space-y-0.5">
-                    <div className="px-2.5 py-0.5 text-[11px] font-medium text-[var(--stator-fg-muted)]">
-                      Recently used
-                    </div>
-                    {recentItems.map((item) => renderNavRow(item, false, true, `${prefix}-recent`))}
-                  </div>
-                )}
-
-                {/* Collapsible Categories */}
-                <div className="space-y-0.5 pt-1 border-t border-[var(--stator-border)]">
-                  {TOOL_CATEGORIES.map((category) => {
-                    const catItems = filteredTools.filter((i) => i.category === category);
-                    if (catItems.length === 0) return null;
-                    const isOpen =
-                      Boolean(openCategories[category]) ||
-                      catItems.some((i) => i.id === activeNav);
-
-                    return (
-                      <div key={category} className="space-y-0.5">
-                        <button
-                          type="button"
-                          onClick={() => toggleCategory(category)}
-                          aria-expanded={isOpen}
-                          className="w-full px-2.5 py-1.5 flex items-center justify-between text-[12px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] rounded-md hover:bg-[var(--stator-surface-2)]/50 transition-colors cursor-pointer"
-                        >
-                          <span>{category}</span>
-                          <ChevronRight
-                            className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ${
-                              isOpen ? 'rotate-90 text-[var(--stator-fg)]' : ''
-                            }`}
-                          />
-                        </button>
-                        <AccordionPanel open={isOpen}>
-                          <div className="pl-1 pt-0.5 space-y-0.5">
-                            {catItems.map((item) => renderNavRow(item, false, true, `${prefix}-cat`))}
-                          </div>
-                        </AccordionPanel>
-                      </div>
-                    );
-                  })}
-                </div>
+          {/* Workflows & Automation Group */}
+          <div className="space-y-1">
+            {!compact && (
+              <div className="px-2.5 pb-0.5 text-[11px] font-medium tracking-wide uppercase text-[var(--stator-fg-subtle)]">
+                Workflows
               </div>
             )}
+            {workflowEntries.map((entry) => renderEntry(entry, compact, prefix))}
           </div>
         </nav>
 
-        {/* Bottom System Navigation + Quiet Local Status */}
-        <div className="p-2.5 border-t border-[var(--stator-border)] space-y-1 shrink-0">
-          {!compact && !isOnline && (
-            <div className="px-2.5 py-1.5 mb-1 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center gap-2 text-[11px] text-[var(--stator-fg)]">
+        {/* Bottom System Navigation + Rail Expand Toggle */}
+        <div className={`border-t border-[var(--stator-border)] shrink-0 space-y-1 ${compact ? 'p-2' : 'p-2.5'}`}>
+          {!isOnline && (
+            <div
+              title="Offline ready"
+              className={`rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center text-[11px] text-[var(--stator-fg)] ${
+                compact ? 'justify-center h-8' : 'px-2.5 py-1.5 gap-2 mb-1'
+              }`}
+            >
               <WifiOff className="w-3.5 h-3.5 text-[var(--stator-warning)] shrink-0" />
-              <span>Offline ready</span>
+              {!compact && <span>Offline ready</span>}
             </div>
           )}
-          {systemItems.map((item) => renderNavRow(item, compact, false, prefix))}
-          {compact ? (
-            <a
-              href={STATOR_REPO_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Stator on GitHub (AYYU945/Stator)"
-              aria-label="Stator on GitHub"
-              className="w-full h-9 rounded-lg flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors"
-            >
-              <Code2 className="w-4 h-4 shrink-0" />
-            </a>
-          ) : (
-            <div className="pt-1 mt-1 border-t border-[var(--stator-border)] space-y-0.5">
-              <a
-                href={STATOR_ISSUES_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="h-8 px-2.5 rounded-lg flex items-center justify-between gap-2 text-[13px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)]/70 transition-colors"
+
+          {systemEntries.map((entry) => renderEntry(entry, compact, prefix))}
+
+          {!isMobileDrawer && compact && (
+            <div className="pt-1 mt-1 border-t border-[var(--stator-border)]">
+              <button
+                type="button"
+                onClick={() => {
+                  playUiSound('tick');
+                  setTooltip(null);
+                  onToggleCollapse();
+                }}
+                onMouseEnter={(e) =>
+                  showRailTooltip(
+                    {
+                      key: 'expand',
+                      label: 'Expand Sidebar',
+                      hint: 'Show section labels',
+                      icon: PanelLeftOpen,
+                      isActive: false,
+                    },
+                    e.currentTarget
+                  )
+                }
+                onMouseLeave={() => setTooltip(null)}
+                onFocus={(e) =>
+                  showRailTooltip(
+                    {
+                      key: 'expand',
+                      label: 'Expand Sidebar',
+                      hint: 'Show section labels',
+                      icon: PanelLeftOpen,
+                      isActive: false,
+                    },
+                    e.currentTarget
+                  )
+                }
+                onBlur={() => setTooltip(null)}
+                aria-label="Expand sidebar"
+                className="w-full h-9 rounded-lg flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer"
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Bug className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Report a Bug</span>
-                </span>
-                <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
-              </a>
+                <PanelLeftOpen className="w-[17px] h-[17px]" />
+              </button>
             </div>
           )}
         </div>
@@ -643,9 +691,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Desktop Resizable Sidebar */}
+      {/* Desktop Slim Pro Icon Rail / Expandable Sidebar */}
       <aside
-        style={{ width: collapsed ? 64 : width }}
+        style={{ width: collapsed ? 60 : width }}
         className="hidden lg:block relative shrink-0 h-screen sticky top-0 z-30 transition-[width] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]"
       >
         {renderSidebarBody(false)}
@@ -659,6 +707,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
           />
         )}
       </aside>
+
+      {/* Fixed-Position Editorial Tooltip for Slim Icon Rail (never clipped by scroll) */}
+      <AnimatePresence>
+        {collapsed && tooltip && (
+          <motion.div
+            key={tooltip.label}
+            initial={{ opacity: 0, x: -4 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -4 }}
+            transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+            style={{ top: tooltip.top, left: 68 }}
+            role="tooltip"
+            className="hidden lg:flex fixed -translate-y-1/2 z-50 pointer-events-none flex-col gap-0.5 px-2.5 py-1.5 rounded-lg bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] shadow-[0_8px_24px_rgba(0,0,0,0.22)] border border-white/10 whitespace-nowrap"
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold leading-tight">
+              <span>{tooltip.label}</span>
+              {typeof tooltip.badgeCount === 'number' && (
+                <span className="font-mono tabular-nums text-[10px] opacity-80">
+                  {tooltip.badgeCount}
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] opacity-75 leading-tight">{tooltip.hint}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Mobile / Tablet Drawer */}
       <AnimatePresence>
@@ -678,7 +752,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={STATOR_SPRING.sheet}
-              className="relative z-10 w-[264px] max-w-[84vw] h-full stator-modal-sheet"
+              className="relative z-10 w-[248px] max-w-[82vw] h-full stator-modal-sheet"
             >
               {renderSidebarBody(true)}
             </motion.aside>

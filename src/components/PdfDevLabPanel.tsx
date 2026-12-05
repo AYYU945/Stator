@@ -3,16 +3,20 @@ import { SegmentedControl } from './ui/Primitives.tsx';
 import { PdfToolkitTab } from './pdf-dev-lab/PdfToolkitTab.tsx';
 import { DevAssetsTab } from './pdf-dev-lab/DevAssetsTab.tsx';
 import { StreamAnalyzerTab } from './pdf-dev-lab/StreamAnalyzerTab.tsx';
+import { ExifPrivacyTab } from './pdf-dev-lab/ExifPrivacyTab.tsx';
+import { ImageDiffTab } from './pdf-dev-lab/ImageDiffTab.tsx';
 
-export type PdfDevLabTabId = 'pdf' | 'dev-assets' | 'analyzer';
+export type PdfDevLabTabId = 'pdf' | 'exif-privacy' | 'image-diff' | 'dev-assets' | 'analyzer';
 
 export interface PdfDevLabPanelProps {
   initialTab?: PdfDevLabTabId;
+  onOpenFileInStudio?: (file: File) => void;
   onToast: (msg: string) => void;
 }
 
 export const PdfDevLabPanel: React.FC<PdfDevLabPanelProps> = ({
   initialTab = 'pdf',
+  onOpenFileInStudio,
   onToast,
 }) => {
   const [activeTab, setActiveTab] = useState<PdfDevLabTabId>(initialTab);
@@ -29,10 +33,10 @@ export const PdfDevLabPanel: React.FC<PdfDevLabPanelProps> = ({
             PDF &amp; Developer Lab
           </h2>
           <p className="text-xs text-[var(--stator-fg-muted)]">
-            Merge, split, rotate, and rasterize PDFs; generate Base64/LQIP/srcset assets; and inspect stream &amp; EBU R128 loudness specs.
+            Merge, split, sign, watermark, and compose PDFs; inspect &amp; scrub EXIF/GPS metadata; run pixel image diffs; and generate Base64/srcset assets.
           </p>
         </div>
-        <div className="overflow-x-auto pb-0.5">
+        <div className="overflow-x-auto pb-0.5 max-w-full">
           <SegmentedControl
             layoutId="stator-pdf-dev-tabs"
             ariaLabel="PDF and Developer Lab tool tabs"
@@ -41,6 +45,8 @@ export const PdfDevLabPanel: React.FC<PdfDevLabPanelProps> = ({
             onChange={setActiveTab}
             options={[
               { value: 'pdf', label: 'PDF Toolkit' },
+              { value: 'exif-privacy', label: 'EXIF & Privacy' },
+              { value: 'image-diff', label: 'Image Diff' },
               { value: 'dev-assets', label: 'Dev Assets' },
               { value: 'analyzer', label: 'Stream Analyzer' },
             ]}
@@ -49,6 +55,10 @@ export const PdfDevLabPanel: React.FC<PdfDevLabPanelProps> = ({
       </div>
 
       {activeTab === 'pdf' && <PdfToolkitTab onToast={onToast} />}
+      {activeTab === 'exif-privacy' && (
+        <ExifPrivacyTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+      )}
+      {activeTab === 'image-diff' && <ImageDiffTab onToast={onToast} />}
       {activeTab === 'dev-assets' && <DevAssetsTab onToast={onToast} />}
       {activeTab === 'analyzer' && <StreamAnalyzerTab onToast={onToast} />}
     </div>

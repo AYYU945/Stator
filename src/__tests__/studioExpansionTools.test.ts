@@ -138,9 +138,94 @@ describe('Image Background Remover Engine', () => {
     applyMaskBrushStroke(res.alphaMask, w, h, 20, 20, 4, 'restore');
     expect(res.alphaMask[centerIdx]).toBe(255);
 
-    const cutout = buildCutoutImageData(rgba, res.alphaMask, [0, 220, 40], 60);
+    const cutout = buildCutoutImageData(rgba, res.alphaMask, [0, 220, 40], 60, w, h);
     expect(cutout[3]).toBe(0);
     expect(cutout[centerIdx * 4 + 3]).toBe(255);
+  });
+
+  it('cleanly removes two-tone studio gradient backdrop while keeping interior white & black subject panels intact', () => {
+    const w = 120;
+    const h = 120;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    const cx = 60;
+    const cy = 62;
+    const radius = 34;
+
+    for (let y = 0; y < h; y++) {
+      // Top studio wall (#C0C0C0) fading smoothly across rows 42..64 into dark studio floor (#0A0A0A)
+      let bgVal = 192;
+      if (y >= 42 && y <= 64) {
+        const t = (y - 42) / 22;
+        bgVal = Math.round(192 * (1 - t) + 10 * t);
+      } else if (y > 64) {
+        bgVal = 10;
+      }
+
+      for (let x = 0; x < w; x++) {
+        const p = (y * w + x) * 4;
+        const dx = x - cx;
+        const dy = y - cy;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist <= radius) {
+          // Patterned ball: dark rim contour + interior white panel + interior black panel + yellow/red band
+          if (dist >= radius - 2.5) {
+            rgba[p] = 35;
+            rgba[p + 1] = 35;
+            rgba[p + 2] = 40;
+          } else if (dx < -6 && Math.abs(dy) < 12) {
+            // Interior white panel (similar luminance to upper studio wall)
+            rgba[p] = 236;
+            rgba[p + 1] = 232;
+            rgba[p + 2] = 224;
+          } else if (dx > 6 && Math.abs(dy) < 12) {
+            // Interior black panel (similar luminance to lower studio floor)
+            rgba[p] = 18;
+            rgba[p + 1] = 18;
+            rgba[p + 2] = 20;
+          } else if (Math.abs(dx) <= 6) {
+            // Bright yellow/gold graphic strip
+            rgba[p] = 235;
+            rgba[p + 1] = 200;
+            rgba[p + 2] = 25;
+          } else {
+            // Textured grey/silver ball body
+            const tex = ((x * 7 + y * 13) % 3) * 18;
+            rgba[p] = 135 + tex;
+            rgba[p + 1] = 135 + tex;
+            rgba[p + 2] = 140 + tex;
+          }
+        } else {
+          rgba[p] = bgVal;
+          rgba[p + 1] = bgVal;
+          rgba[p + 2] = bgVal;
+        }
+        rgba[p + 3] = 255;
+      }
+    }
+
+    const res = computeBackgroundRemovalMask(rgba, w, h, {
+      mode: 'smart-matting',
+      sensitivity: 36,
+      edgeSoftness: 0,
+      despillStrength: 40,
+      edgeProtect: 55,
+    });
+
+    // Top grey studio wall removed (corner & top-center above ball)
+    expect(res.alphaMask[2 * w + 2]).toBe(0);
+    expect(res.alphaMask[8 * w + 60]).toBe(0);
+    // Mid gradient band left/right removed
+    expect(res.alphaMask[52 * w + 6]).toBe(0);
+    expect(res.alphaMask[52 * w + 112]).toBe(0);
+    // Bottom dark studio floor removed
+    expect(res.alphaMask[115 * w + 10]).toBe(0);
+    expect(res.alphaMask[115 * w + 110]).toBe(0);
+
+    // Interior white panel, black panel, and center yellow stripe ALL preserved 100% opaque
+    expect(res.alphaMask[cy * w + (cx - 14)]).toBe(255);
+    expect(res.alphaMask[cy * w + (cx + 14)]).toBe(255);
+    expect(res.alphaMask[cy * w + cx]).toBe(255);
   });
 });
 

@@ -5,8 +5,19 @@ import { MockupStudioTab } from './design-lab/MockupStudioTab.tsx';
 import { CollageStitcherTab } from './design-lab/CollageStitcherTab.tsx';
 import { SvgStudioTab } from './design-lab/SvgStudioTab.tsx';
 import { ColorPaletteTab } from './design-lab/ColorPaletteTab.tsx';
+import { MarkupStudioTab } from './design-lab/MarkupStudioTab.tsx';
+import { ColorGradeTab } from './design-lab/ColorGradeTab.tsx';
+import { VectorQrTab } from './design-lab/VectorQrTab.tsx';
 
-export type DesignLabTabId = 'bg-remover' | 'mockup' | 'collage' | 'svg' | 'palette';
+export type DesignLabTabId =
+  | 'bg-remover'
+  | 'markup'
+  | 'color-grade'
+  | 'trace-qr'
+  | 'mockup'
+  | 'collage'
+  | 'svg'
+  | 'palette';
 
 export interface DesignLabPanelProps {
   initialTab?: DesignLabTabId;
@@ -33,10 +44,10 @@ export const DesignLabPanel: React.FC<DesignLabPanelProps> = ({
             Design Lab
           </h2>
           <p className="text-xs text-[var(--stator-fg-muted)]">
-            100% local image cutout, device mockups, photo stitching, SVG optimization, and color token extraction.
+            100% local image cutout, screenshot markup, color grading &amp; curves, vector tracing, QR codes, mockups, collages, SVG studio, and color palettes.
           </p>
         </div>
-        <div className="overflow-x-auto pb-0.5">
+        <div className="overflow-x-auto pb-0.5 max-w-full">
           <SegmentedControl
             layoutId="stator-design-lab-tabs"
             ariaLabel="Design Lab tool tabs"
@@ -45,6 +56,9 @@ export const DesignLabPanel: React.FC<DesignLabPanelProps> = ({
             onChange={setActiveTab}
             options={[
               { value: 'bg-remover', label: 'BG Remover' },
+              { value: 'markup', label: 'Markup' },
+              { value: 'color-grade', label: 'Color Grade' },
+              { value: 'trace-qr', label: 'Trace & QR' },
               { value: 'mockup', label: 'Mockups' },
               { value: 'collage', label: 'Collage' },
               { value: 'svg', label: 'SVG Studio' },
@@ -57,6 +71,13 @@ export const DesignLabPanel: React.FC<DesignLabPanelProps> = ({
       {activeTab === 'bg-remover' && (
         <BgRemoverTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
       )}
+      {activeTab === 'markup' && (
+        <MarkupStudioTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+      )}
+      {activeTab === 'color-grade' && (
+        <ColorGradeTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+      )}
+      {activeTab === 'trace-qr' && <VectorQrTab onToast={onToast} />}
       {activeTab === 'mockup' && (
         <MockupStudioTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
       )}

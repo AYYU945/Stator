@@ -5,6 +5,7 @@ import {
   processAudioPitchTempoLoop,
 } from '../../utils/audioToolsEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
 
 const AUDIO_PRESETS = [
@@ -53,7 +54,8 @@ export const PitchLoopTab: React.FC<PitchLoopTabProps> = ({
 
   const filterPreview = buildPitchTempoFilterChain(semitones, tempo, 44100);
 
-  const handleLoadFile = (file: File) => {
+  const handleLoadFile = (file: File, fromTray = false) => {
+    if (!fromTray) registerLocalFile(file);
     const url = URL.createObjectURL(file);
     setSourceUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -61,8 +63,13 @@ export const PitchLoopTab: React.FC<PitchLoopTabProps> = ({
     });
     setAudioFile(file);
     setResult(null);
-    playUiSound('click');
+    if (!fromTray) playUiSound('click');
   };
+
+  const { registerLocalFile } = useAutoSyncSharedFile(
+    { categories: ['audio'] },
+    (file) => handleLoadFile(file, true)
+  );
 
   const handleProcess = async () => {
     if (!audioFile) return;

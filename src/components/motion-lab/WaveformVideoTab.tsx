@@ -9,6 +9,7 @@ import {
   WaveformVisStyle,
 } from '../../utils/motionToolsEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
 
 const THEME_PRESETS = [
@@ -78,6 +79,14 @@ export const WaveformVideoTab: React.FC<WaveformVideoTabProps> = ({ onToast }) =
     renderWaveformVideoFrame(ctx, width, height, sampleBands, 0.42, config);
   }, [aspect, config, sampleBands]);
 
+  const { registerLocalFile } = useAutoSyncSharedFile(
+    { categories: ['audio'] },
+    (file) => {
+      setAudioFile(file);
+      setResult(null);
+    }
+  );
+
   useEffect(() => {
     return () => {
       if (result?.url) URL.revokeObjectURL(result.url);
@@ -114,6 +123,7 @@ export const WaveformVideoTab: React.FC<WaveformVideoTabProps> = ({ onToast }) =
         onChange={(e) => {
           const f = e.target.files?.[0];
           if (f) {
+            registerLocalFile(f);
             setAudioFile(f);
             setTitle(f.name.replace(/\.[^/.]+$/, ''));
             setResult(null);

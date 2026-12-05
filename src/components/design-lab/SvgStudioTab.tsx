@@ -17,6 +17,7 @@ import {
   svgToReactJsx,
 } from '../../utils/svgToolsEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
 
 const SAMPLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
@@ -66,20 +67,28 @@ export const SvgStudioTab: React.FC<SvgStudioTabProps> = ({ onToast }) => {
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
   }, [result.optimizedSvg]);
 
-  const handleUpload = async (file: File) => {
+  const handleUpload = async (file: File, fromTray = false) => {
     try {
       const text = await file.text();
       if (!text.includes('<svg')) {
         onToast('Selected file does not contain valid SVG markup.');
         return;
       }
+      if (!fromTray) registerLocalFile(file);
       setRawSvg(text);
       setFileStem(file.name.replace(/\.[^/.]+$/, '') || 'vector');
-      playUiSound('click');
+      if (!fromTray) playUiSound('click');
     } catch {
       onToast('Could not read SVG file.');
     }
   };
+
+  const { registerLocalFile } = useAutoSyncSharedFile(
+    { svgOnly: true },
+    (file) => {
+      void handleUpload(file, true);
+    }
+  );
 
   const handleCopy = async (kind: 'svg' | 'jsx') => {
     const content =

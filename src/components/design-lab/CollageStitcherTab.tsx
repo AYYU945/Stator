@@ -7,6 +7,7 @@ import {
   renderCollageCanvas,
 } from '../../utils/designToolsEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useSharedMedia } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
 
 interface CollageItem {
@@ -42,9 +43,15 @@ export const CollageStitcherTab: React.FC<CollageStitcherTabProps> = ({ onToast 
     setDims(res);
   }, [items, config]);
 
-  const addFiles = async (fileList: File[]) => {
+  const sharedMedia = useSharedMedia();
+  const autoSeededRef = useRef(false);
+
+  const addFiles = async (fileList: File[], fromTray = false) => {
     const valid = fileList.filter((f) => f.type.startsWith('image/'));
     if (valid.length === 0) return;
+    if (!fromTray) {
+      sharedMedia?.registerFiles(valid, true);
+    }
     const loaded: CollageItem[] = [];
     for (const file of valid) {
       try {
@@ -61,9 +68,19 @@ export const CollageStitcherTab: React.FC<CollageStitcherTabProps> = ({ onToast 
     }
     if (loaded.length > 0) {
       setItems((prev) => [...prev, ...loaded]);
-      playUiSound('click');
+      if (!fromTray) playUiSound('click');
     }
   };
+
+  useEffect(() => {
+    if (autoSeededRef.current || items.length > 0 || !sharedMedia) return;
+    const trayImages = sharedMedia.findCompatibleAssets({ categories: ['image'], excludeSvg: true });
+    if (trayImages.length > 0) {
+      autoSeededRef.current = true;
+      void addFiles(trayImages.map((a) => a.file), true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sharedMedia]);
 
   const moveItem = (idx: number, dir: -1 | 1) => {
     const next = idx + dir;
