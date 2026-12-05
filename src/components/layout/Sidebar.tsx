@@ -29,6 +29,10 @@ import {
   Code2,
   Bug,
   ExternalLink,
+  Sparkles,
+  Clapperboard,
+  Mic,
+  FileText,
 } from 'lucide-react';
 import { NavToolId } from '../../types/settings.ts';
 import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
@@ -72,6 +76,15 @@ export const NAV_ITEMS: NavItemConfig[] = [
     keywords: 'gif animated webp sequence frames',
   },
   {
+    id: 'motion-lab',
+    label: 'Motion Lab',
+    group: 'Media Tools',
+    category: 'Video & Motion',
+    description: 'Timed captions, video storyboards, PiP/split-screen & waveform MP4',
+    icon: Clapperboard,
+    keywords: 'caption text overlay storyboard contact sheet pip split screen waveform audiogram',
+  },
+  {
     id: 'images',
     label: 'Images',
     group: 'Media Tools',
@@ -79,6 +92,15 @@ export const NAV_ITEMS: NavItemConfig[] = [
     description: 'Crop, tone adjustments, watermarks, WebP/AVIF & icon packs',
     icon: ImageIcon,
     keywords: 'crop resize filter watermark icon sprite',
+  },
+  {
+    id: 'design-lab',
+    label: 'Design Lab',
+    group: 'Media Tools',
+    category: 'Images',
+    description: 'Background remover, device mockups, collage stitcher, SVG & palettes',
+    icon: Sparkles,
+    keywords: 'background remover cutout transparent mockup screenshot collage stitch svg optimizer palette colors',
   },
   {
     id: 'audio',
@@ -90,6 +112,15 @@ export const NAV_ITEMS: NavItemConfig[] = [
     keywords: 'waveform normalize lufs silence eq fade',
   },
   {
+    id: 'audio-lab',
+    label: 'Audio Workshop',
+    group: 'Media Tools',
+    category: 'Audio',
+    description: 'Voiceover mic recorder, pitch/tempo shift, seamless loops & M4R',
+    icon: Mic,
+    keywords: 'voice recorder microphone pitch shift tempo nightcore loop crossfade ringtone m4r',
+  },
+  {
     id: 'converter',
     label: 'Converter',
     group: 'Media Tools',
@@ -97,6 +128,15 @@ export const NAV_ITEMS: NavItemConfig[] = [
     description: 'Multi-format client conversion across video, audio & images',
     icon: ArrowLeftRight,
     keywords: 'format transcode convert',
+  },
+  {
+    id: 'pdf-dev-lab',
+    label: 'PDF & Dev Lab',
+    group: 'Media Tools',
+    category: 'Workflows & Lab',
+    description: 'PDF merge/split/to-images, Base64/LQIP/srcset & stream LUFS probe',
+    icon: FileText,
+    keywords: 'pdf merge split rotate images base64 data uri lqip srcset probe analyzer lufs stream',
   },
   {
     id: 'compressor',

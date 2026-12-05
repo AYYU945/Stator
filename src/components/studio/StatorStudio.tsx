@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import {
   CompressionGoal,
+  DEFAULT_MEDIA_EFFECTS,
   DEFAULT_PRESET_SETTINGS,
   FileTypeCategory,
   PresetSettings,
@@ -41,8 +42,9 @@ import { playUiSound } from '../../lib/uiSound.ts';
 import { applyCompressionGoalToPreset } from '../../utils/compressionEngine.ts';
 import { ffmpegManager } from '../../utils/ffmpegManager.ts';
 import { generateIconPackZip, generateSpriteSheet } from '../../utils/converter.ts';
-import { buildCanvasFilterString } from '../../utils/imageEncoder.ts';
+import { buildEffectsCssFilter } from '../../utils/pixelEffects.ts';
 import { hasActiveWatermark } from '../../utils/watermarkRenderer.ts';
+import { GifStudioTabId } from '../gif-studio/types.ts';
 import { BeforeAfterSlider } from '../inspector/BeforeAfterSlider.tsx';
 import {
   AccordionPanel,
@@ -91,6 +93,7 @@ export interface StatorStudioProps {
   onResizeRight: (w: number) => void;
   showCheckerboardDefault: boolean;
   wasmLoadProgress: string | null;
+  onOpenInGifStudio?: (tab: GifStudioTabId) => void;
   onToast: (msg: string) => void;
 }
 
@@ -127,6 +130,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   onResizeRight,
   showCheckerboardDefault,
   wasmLoadProgress,
+  onOpenInGifStudio,
   onToast,
 }) => {
   const [leftCollapsed, setLeftCollapsed] = useState(false);
@@ -139,6 +143,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   const [isDragOver, setIsDragOver] = useState(false);
   const [showSnapshots, setShowSnapshots] = useState(false);
   const [showPdfModal, setShowPdfModal] = useState(false);
+  const [eyedropperActive, setEyedropperActive] = useState(false);
 
   useEffect(() => {
     setShowCheckerboard(showCheckerboardDefault);
@@ -181,8 +186,12 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
 
   // Sync HTML5 video playbackRate with active preset playbackSpeed
   useEffect(() => {
+    setEyedropperActive(false);
+  }, [activeItem?.id]);
+
+  useEffect(() => {
     if (videoRef.current && activeItem?.typeCategory === 'video') {
-      const rate = Math.max(0.25, Math.min(2, activePreset.playbackSpeed || 1));
+      const rate = Math.max(0.25, Math.min(4, activePreset.playbackSpeed || 1));
       if (Math.abs(videoRef.current.playbackRate - rate) > 0.01) {
         videoRef.current.playbackRate = rate;
       }
@@ -865,9 +874,51 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                     )
                   }
                   rotation={activePreset.rotation}
+                  customAngle={activePreset.customAngle}
                   flipH={activePreset.flipH}
+                  flipV={activePreset.flipV}
                   adjustments={activePreset.adjustments}
+                  effects={activePreset.effects}
                   watermark={activePreset.watermark}
+                  eyedropperActive={eyedropperActive}
+                  onPickBgColor={(hex) => {
+                    const prevEffects = activePreset.effects || { ...DEFAULT_MEDIA_EFFECTS };
+                    onUpdatePresetSettings(
+                      activeItem.id,
+                      {
+                        ...activePreset,
+                        effects: {
+                          ...prevEffects,
+                          bgRemoval: {
+                            ...(prevEffects.bgRemoval || DEFAULT_MEDIA_EFFECTS.bgRemoval!),
+                            enabled: true,
+                            targetColor: hex,
+                          },
+                        },
+                      },
+                      'Sample background chroma color'
+                    );
+                    setEyedropperActive(false);
+                    onToast(`Sampled chroma background color ${hex}`);
+                  }}
+                  onUpdateCensorRegions={(censorRegions, commit) => {
+                    const prevEffects = activePreset.effects || { ...DEFAULT_MEDIA_EFFECTS };
+                    const nextPreset = {
+                      ...activePreset,
+                      effects: { ...prevEffects, censorRegions },
+                    };
+                    if (commit) {
+                      (onCommitPresetGesture || onUpdatePresetSettings)(
+                        activeItem.id,
+                        nextPreset,
+                        'Move censor region'
+                      );
+                    } else if (onPreviewPresetSettings) {
+                      onPreviewPresetSettings(activeItem.id, nextPreset);
+                    } else {
+                      onUpdatePresetSettings(activeItem.id, nextPreset);
+                    }
+                  }}
                   showCheckerboard={showCheckerboard}
                   onToggleCheckerboard={() => setShowCheckerboard((v) => !v)}
                 />
@@ -879,7 +930,9 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                 <div
                   className="relative w-full flex items-center justify-center overflow-hidden"
                   style={{
-                    transform: `rotate(${activePreset.rotation || 0}deg) scaleX(${activePreset.flipH ? -1 : 1})`,
+                    transform: `rotate(${(activePreset.rotation || 0) + (activePreset.customAngle || 0)}deg) scaleX(${
+                      activePreset.flipH ? -1 : 1
+                    }) scaleY(${activePreset.flipV ? -1 : 1})`,
                     transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
                   }}
                 >
@@ -892,7 +945,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                     onEnded={() => setVideoPlaying(false)}
                     onTimeUpdate={(e) => setMediaCurrentSec(e.currentTarget.currentTime)}
                     style={{
-                      filter: buildCanvasFilterString(activePreset.adjustments),
+                      filter: buildEffectsCssFilter(activePreset.adjustments, activePreset.effects),
                     }}
                     className="w-full max-h-[380px] object-contain"
                   />
@@ -1310,6 +1363,12 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               onGenerateIconPack={handleGenerateIconPack}
               onExtractVideoFrame={handleExtractFrame}
               onReplaceVideoAudio={onReplaceVideoAudio}
+              eyedropperActive={eyedropperActive}
+              onToggleEyedropper={() => {
+                setCompareMode('edit');
+                setEyedropperActive((v) => !v);
+              }}
+              onOpenInGifStudio={onOpenInGifStudio}
               onToast={onToast}
             />
           </div>

@@ -32,8 +32,26 @@ import {
   ShieldCheck,
   FileText,
   ExternalLink,
+  Scissors,
+  Grid,
+  Monitor,
+  Wrench,
+  Gauge,
+  Clapperboard,
+  Mic,
+  Palette,
+  LayoutGrid,
+  PictureInPicture2,
+  AudioWaveform,
+  Activity,
+  Type,
 } from 'lucide-react';
 import { NavToolId } from '../types/settings.ts';
+import { GifStudioTabId } from './gif-studio/types.ts';
+import { DesignLabTabId } from './DesignLabPanel.tsx';
+import { MotionLabTabId } from './MotionLabPanel.tsx';
+import { AudioLabTabId } from './AudioLabPanel.tsx';
+import { PdfDevLabTabId } from './PdfDevLabPanel.tsx';
 import { STATOR_SPRING, STATOR_TRANSITION } from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
 import {
@@ -64,6 +82,11 @@ export interface CommandPaletteProps {
   readyCount: number;
   activeNav: NavToolId;
   onSelectNav: (nav: NavToolId) => void;
+  onOpenGifStudioTab?: (tab: GifStudioTabId) => void;
+  onOpenDesignLabTab?: (tab: DesignLabTabId) => void;
+  onOpenMotionLabTab?: (tab: MotionLabTabId) => void;
+  onOpenAudioLabTab?: (tab: AudioLabTabId) => void;
+  onOpenPdfDevLabTab?: (tab: PdfDevLabTabId) => void;
   onNavigateLegal?: (route: Exclude<LegalRoute, 'none'>) => void;
   onCreateBlankProject: () => void;
   onChooseFiles: () => void;
@@ -83,6 +106,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   readyCount,
   activeNav,
   onSelectNav,
+  onOpenGifStudioTab,
+  onOpenDesignLabTab,
+  onOpenMotionLabTab,
+  onOpenAudioLabTab,
+  onOpenPdfDevLabTab,
   onNavigateLegal,
   onCreateBlankProject,
   onChooseFiles,
@@ -117,6 +145,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: 'images', label: 'Open Image Studio', icon: <ImageIcon className="w-4 h-4" />, kw: 'image crop resize watermark icon' },
       { id: 'audio', label: 'Open Audio Studio', icon: <Music className="w-4 h-4" />, kw: 'audio waveform lufs silence eq' },
       { id: 'gif-studio', label: 'Open GIF & Animation Studio', icon: <Film className="w-4 h-4" />, kw: 'gif webp sprite animation' },
+      { id: 'design-lab', label: 'Open Design Lab (BG Remover, Mockups, Collage, SVG, Palette)', icon: <Sparkles className="w-4 h-4" />, kw: 'design lab background remover mockup collage svg palette' },
+      { id: 'motion-lab', label: 'Open Motion Lab (Captions, Storyboard, PiP, Waveform)', icon: <Clapperboard className="w-4 h-4" />, kw: 'motion lab timed text storyboard pip split screen waveform' },
+      { id: 'audio-lab', label: 'Open Audio Workshop (Voice Recorder, Pitch & Loop)', icon: <Mic className="w-4 h-4" />, kw: 'audio workshop mic voice recorder pitch tempo loop ringtone' },
+      { id: 'pdf-dev-lab', label: 'Open PDF & Developer Lab (PDF Toolkit, Base64/LQIP, Analyzer)', icon: <FileText className="w-4 h-4" />, kw: 'pdf merge split images base64 lqip srcset probe lufs analyzer' },
       { id: 'batch', label: 'Open Batch Queue', icon: <Layers className="w-4 h-4" />, kw: 'batch queue zip multiple' },
       { id: 'quality-lab', label: 'Open Quality Comparison Lab', icon: <FlaskConical className="w-4 h-4" />, kw: 'quality psnr compare split' },
       { id: 'pipelines', label: 'Open Smart Pipelines', icon: <Workflow className="w-4 h-4" />, kw: 'pipelines recipe automation' },
@@ -125,15 +157,205 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: 'help', label: 'Open Architecture & Engine Guide', icon: <HelpCircle className="w-4 h-4" />, kw: 'help guide faq wasm' },
     ];
 
-    const navActions: CommandPaletteAction[] = navMap.map((n) => ({
-      id: `nav-${n.id}`,
-      label: n.label,
-      section: 'Navigation',
-      shortcut: activeNav === n.id ? 'Active' : undefined,
-      keywords: n.kw,
-      icon: n.icon,
-      onSelect: () => onSelectNav(n.id),
-    }));
+    const navActions: CommandPaletteAction[] = [
+      ...navMap.map((n) => ({
+        id: `nav-${n.id}`,
+        label: n.label,
+        section: 'Navigation' as const,
+        shortcut: activeNav === n.id ? 'Active' : undefined,
+        keywords: n.kw,
+        icon: n.icon,
+        onSelect: () => onSelectNav(n.id),
+      })),
+      ...(onOpenGifStudioTab
+        ? [
+            {
+              id: 'gif-tab-maker',
+              label: 'GIF Maker (Frames / ZIP → GIF, WebP, APNG, AVIF)',
+              section: 'Navigation' as const,
+              keywords: 'ezgif gif maker apng webp avif zip crossfade loop',
+              icon: <Film className="w-4 h-4" />,
+              onSelect: () => onOpenGifStudioTab('maker'),
+            },
+            {
+              id: 'gif-tab-video-to-anim',
+              label: 'Video to GIF / WebP / APNG / AVIF Converter',
+              section: 'Navigation' as const,
+              keywords: 'ezgif video to gif mp4 to gif webp apng avif',
+              icon: <Video className="w-4 h-4" />,
+              onSelect: () => onOpenGifStudioTab('video-to-anim'),
+            },
+            {
+              id: 'gif-tab-splitter',
+              label: 'GIF & Animation Frame Splitter (Extract PNGs + ZIP)',
+              section: 'Navigation' as const,
+              keywords: 'ezgif split gif frames extract png zip apng webp',
+              icon: <Scissors className="w-4 h-4" />,
+              onSelect: () => onOpenGifStudioTab('splitter'),
+            },
+            {
+              id: 'gif-tab-optimizer',
+              label: 'GIF Optimizer (Colors, Lossy, Frame Drop, Target KB)',
+              section: 'Navigation' as const,
+              keywords: 'ezgif optimize gif compress colors lossy drop frames',
+              icon: <Gauge className="w-4 h-4" />,
+              onSelect: () => onOpenGifStudioTab('optimizer'),
+            },
+            {
+              id: 'gif-tab-sprite',
+              label: 'Sprite Sheet Studio (Cut Tiles & Pack Grid)',
+              section: 'Navigation' as const,
+              keywords: 'ezgif sprite sheet cutter packer tiles grid game',
+              icon: <Grid className="w-4 h-4" />,
+              onSelect: () => onOpenGifStudioTab('sprites'),
+            },
+            {
+              id: 'gif-tab-recorder',
+              label: 'Browser Screen Recorder (Screen → GIF / MP4 / WebM)',
+              section: 'Navigation' as const,
+              keywords: 'ezgif screen recorder capture display gif mp4 webm',
+              icon: <Monitor className="w-4 h-4" />,
+              onSelect: () => onOpenGifStudioTab('recorder'),
+            },
+            {
+              id: 'gif-tab-repair',
+              label: 'Repair Corrupted GIF, Video, or Image',
+              section: 'Navigation' as const,
+              keywords: 'ezgif repair fix broken corrupted gif mp4 media',
+              icon: <Wrench className="w-4 h-4" />,
+              onSelect: () => onOpenGifStudioTab('repair'),
+            },
+          ]
+        : []),
+      ...(onOpenDesignLabTab
+        ? [
+            {
+              id: 'design-bg-remover',
+              label: 'Image Background Remover (Smart Cutout & Brush)',
+              section: 'Navigation' as const,
+              keywords: 'remove background transparent cutout png alpha erase restore brush despill',
+              icon: <Sparkles className="w-4 h-4" />,
+              onSelect: () => onOpenDesignLabTab('bg-remover'),
+            },
+            {
+              id: 'design-mockup',
+              label: 'Screenshot Mockup Studio (macOS / Browser / Phone Frames)',
+              section: 'Navigation' as const,
+              keywords: 'mockup screenshot device frame macos browser phone backdrop retina',
+              icon: <Monitor className="w-4 h-4" />,
+              onSelect: () => onOpenDesignLabTab('mockup'),
+            },
+            {
+              id: 'design-collage',
+              label: 'Collage & Image Stitcher (Grid / Bento / Strip)',
+              section: 'Navigation' as const,
+              keywords: 'collage stitch combine merge images grid horizontal vertical bento',
+              icon: <LayoutGrid className="w-4 h-4" />,
+              onSelect: () => onOpenDesignLabTab('collage'),
+            },
+            {
+              id: 'design-svg',
+              label: 'SVG Optimizer & Multi-Scale Exporter (@1x/@2x/@3x + JSX)',
+              section: 'Navigation' as const,
+              keywords: 'svg optimize minify react jsx rasterize png webp zip vector',
+              icon: <Code2 className="w-4 h-4" />,
+              onSelect: () => onOpenDesignLabTab('svg'),
+            },
+            {
+              id: 'design-palette',
+              label: 'Color Palette Extractor (Hex, OKLCH, WCAG, CSS/Tailwind)',
+              section: 'Navigation' as const,
+              keywords: 'color palette extractor swatches hex oklch wcag contrast css tailwind',
+              icon: <Palette className="w-4 h-4" />,
+              onSelect: () => onOpenDesignLabTab('palette'),
+            },
+          ]
+        : []),
+      ...(onOpenMotionLabTab
+        ? [
+            {
+              id: 'motion-timed-text',
+              label: 'Timed Text & Caption Overlay Editor (Video / GIF / Image)',
+              section: 'Navigation' as const,
+              keywords: 'timed text caption overlay burn subtitles video gif',
+              icon: <Type className="w-4 h-4" />,
+              onSelect: () => onOpenMotionLabTab('timed-text'),
+            },
+            {
+              id: 'motion-storyboard',
+              label: 'Video Storyboard & Contact Sheet Generator',
+              section: 'Navigation' as const,
+              keywords: 'storyboard contact sheet thumbnails video frames grid timecodes',
+              icon: <LayoutGrid className="w-4 h-4" />,
+              onSelect: () => onOpenMotionLabTab('storyboard'),
+            },
+            {
+              id: 'motion-pip-split',
+              label: 'Picture-in-Picture & Split-Screen Video Composer',
+              section: 'Navigation' as const,
+              keywords: 'picture in picture pip split screen side by side dual video compose',
+              icon: <PictureInPicture2 className="w-4 h-4" />,
+              onSelect: () => onOpenMotionLabTab('pip-split'),
+            },
+            {
+              id: 'motion-waveform',
+              label: 'Audio-to-Waveform Video Generator (Audiogram MP4)',
+              section: 'Navigation' as const,
+              keywords: 'audio to video waveform visualizer audiogram podcast mp4 bars spectrum',
+              icon: <AudioWaveform className="w-4 h-4" />,
+              onSelect: () => onOpenMotionLabTab('waveform-video'),
+            },
+          ]
+        : []),
+      ...(onOpenAudioLabTab
+        ? [
+            {
+              id: 'audio-recorder',
+              label: 'Browser Voiceover & Microphone Recorder (WAV / MP3)',
+              section: 'Navigation' as const,
+              keywords: 'voice recorder microphone mic capture voiceover wav mp3',
+              icon: <Mic className="w-4 h-4" />,
+              onSelect: () => onOpenAudioLabTab('recorder'),
+            },
+            {
+              id: 'audio-pitch-loop',
+              label: 'Pitch Shifter, Tempo & Seamless Loop Studio (M4R/MP3/WAV)',
+              section: 'Navigation' as const,
+              keywords: 'pitch shift tempo speed nightcore lofi seamless crossfade loop ringtone m4r',
+              icon: <SlidersHorizontal className="w-4 h-4" />,
+              onSelect: () => onOpenAudioLabTab('pitch-loop'),
+            },
+          ]
+        : []),
+      ...(onOpenPdfDevLabTab
+        ? [
+            {
+              id: 'pdf-toolkit',
+              label: 'Local PDF Toolkit (Merge, Split, Rotate, PDF → Images)',
+              section: 'Navigation' as const,
+              keywords: 'pdf merge split extract reorder rotate pdf to png jpg webp zip',
+              icon: <FileText className="w-4 h-4" />,
+              onSelect: () => onOpenPdfDevLabTab('pdf'),
+            },
+            {
+              id: 'dev-assets',
+              label: 'Base64 Data URI, LQIP & Responsive srcset Generator',
+              section: 'Navigation' as const,
+              keywords: 'base64 data uri lqip blur placeholder responsive srcset picture html zip',
+              icon: <Code2 className="w-4 h-4" />,
+              onSelect: () => onOpenPdfDevLabTab('dev-assets'),
+            },
+            {
+              id: 'stream-analyzer',
+              label: 'Deep Stream & Broadcast Loudness Analyzer (EBU R128 LUFS)',
+              section: 'Navigation' as const,
+              keywords: 'stream analyzer probe ffprobe codecs bitrate lufs true peak loudness dynamics',
+              icon: <Activity className="w-4 h-4" />,
+              onSelect: () => onOpenPdfDevLabTab('analyzer'),
+            },
+          ]
+        : []),
+    ];
 
     const fileAndStudio: CommandPaletteAction[] = [
       {
@@ -294,6 +516,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     readyCount,
     isDark,
     onSelectNav,
+    onOpenGifStudioTab,
+    onOpenDesignLabTab,
+    onOpenMotionLabTab,
+    onOpenAudioLabTab,
+    onOpenPdfDevLabTab,
     onNavigateLegal,
     onCreateBlankProject,
     onChooseFiles,

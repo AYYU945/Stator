@@ -1,12 +1,14 @@
 import React, { useRef, useState } from 'react';
-import { Crop, ZoomIn, ZoomOut, Grid, RotateCcw } from 'lucide-react';
+import { Crop, ZoomIn, ZoomOut, Grid, RotateCcw, Pipette, X } from 'lucide-react';
 import {
+  CensorRegion,
   MediaAdjustments,
+  MediaEffectsConfig,
   NormalizedCropRect,
   RotationDegrees,
   WatermarkConfig,
 } from '../../types/queue.ts';
-
+import { buildEffectsCssFilter } from '../../utils/pixelEffects.ts';
 import {
   applyCropDragDelta,
   CropDragEdge,
@@ -20,9 +22,15 @@ export interface CropOverlayCanvasProps {
   onChangeCropRect: (next?: NormalizedCropRect) => void;
   onPreviewCropRect?: (next?: NormalizedCropRect) => void;
   rotation?: RotationDegrees;
+  customAngle?: number;
   flipH?: boolean;
+  flipV?: boolean;
   adjustments?: MediaAdjustments;
+  effects?: MediaEffectsConfig;
   watermark?: WatermarkConfig;
+  eyedropperActive?: boolean;
+  onPickBgColor?: (hex: string) => void;
+  onUpdateCensorRegions?: (regions: CensorRegion[], commit: boolean) => void;
   showCheckerboard: boolean;
   onToggleCheckerboard: () => void;
 }
@@ -34,26 +42,28 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
   onChangeCropRect,
   onPreviewCropRect,
   rotation = 0,
+  customAngle = 0,
   flipH = false,
+  flipV = false,
   adjustments,
+  effects,
   watermark,
+  eyedropperActive = false,
+  onPickBgColor,
+  onUpdateCensorRegions,
   showCheckerboard,
   onToggleCheckerboard,
 }) => {
   const [cropMode, setCropMode] = useState(false);
   const [zoom, setZoom] = useState<1 | 1.5 | 2>(1);
   const frameRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
 
   const activeCrop = cropRect || { x: 0.08, y: 0.08, w: 0.84, h: 0.84 };
+  const censorRegions = effects?.censorRegions || [];
 
-  const filterCss = adjustments
-    ? `brightness(${Math.max(0.2, 1 + (adjustments.exposure || 0) / 100)}) contrast(${Math.max(
-        0.2,
-        1 + (adjustments.contrast || 0) / 100
-      )}) saturate(${Math.max(0, 1 + (adjustments.saturation || 0) / 100)}) ${
-        adjustments.blur > 0 ? `blur(${adjustments.blur}px)` : ''
-      }`
-    : undefined;
+  const filterCss = buildEffectsCssFilter(adjustments, effects);
+  const totalRotation = (rotation || 0) + (customAngle || 0);
 
   const startHandleDrag = (
     edge: CropDragEdge,
@@ -98,6 +108,86 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
+  const startCensorDrag = (
+    regionId: string,
+    edge: CropDragEdge,
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    if (!onUpdateCensorRegions) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const frameEl = frameRef.current;
+    if (!frameEl) return;
+    const localW = frameEl.offsetWidth;
+    const localH = frameEl.offsetHeight;
+    if (localW <= 0 || localH <= 0) return;
+
+    const target = censorRegions.find((r) => r.id === regionId);
+    if (!target) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initRect: NormalizedCropRect = {
+      x: target.x,
+      y: target.y,
+      w: target.w,
+      h: target.h,
+    };
+    let latestRegions = censorRegions;
+
+    const onMove = (ev: PointerEvent) => {
+      const { dx, dy } = projectScreenDeltaToLocalCrop(
+        ev.clientX - startX,
+        ev.clientY - startY,
+        localW,
+        localH,
+        zoom,
+        rotation,
+        flipH
+      );
+      const nextRect = applyCropDragDelta(initRect, edge, dx, dy, 0.06);
+      latestRegions = censorRegions.map((r) =>
+        r.id === regionId ? { ...r, ...nextRect } : r
+      );
+      onUpdateCensorRegions(latestRegions, false);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      onUpdateCensorRegions(latestRegions, true);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const handleImageClickEyedropper = (e: React.MouseEvent<HTMLImageElement>) => {
+    if (!eyedropperActive || !onPickBgColor) return;
+    const img = imgRef.current;
+    if (!img || !img.naturalWidth || !img.naturalHeight) return;
+
+    const rect = img.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    const px = Math.min(img.naturalWidth - 1, Math.floor(relX * img.naturalWidth));
+    const py = Math.min(img.naturalHeight - 1, Math.floor(relY * img.naturalHeight));
+
+    const probe = document.createElement('canvas');
+    probe.width = 1;
+    probe.height = 1;
+    const ctx = probe.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(img, px, py, 1, 1, 0, 0, 1, 1);
+    const data = ctx.getImageData(0, 0, 1, 1).data;
+    const hex = `#${[data[0], data[1], data[2]]
+      .map((v) => v.toString(16).padStart(2, '0'))
+      .join('')
+      .toUpperCase()}`;
+    onPickBgColor(hex);
+  };
+
   const watermarkStylePos: Record<WatermarkConfig['position'], string> = {
     'bottom-right': 'bottom-3 right-3 text-right',
     'bottom-left': 'bottom-3 left-3 text-left',
@@ -105,6 +195,9 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
     'top-left': 'top-3 left-3 text-left',
     center: 'inset-0 flex items-center justify-center text-center',
   };
+
+  const previewBorderWidth = Math.min(20, Math.round((effects?.borderWidthPx || 0) * 0.4));
+  const previewBorderRadius = Math.min(64, Math.round((effects?.borderRadiusPx || 0) * 0.45));
 
   return (
     <div className="space-y-2.5 w-full">
@@ -143,6 +236,13 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
               <span>Clear Crop</span>
             </button>
           )}
+
+          {eyedropperActive && (
+            <span className="h-7 px-2.5 rounded-md bg-[#EEEDE9] text-[#191A1D] text-[11px] font-medium inline-flex items-center gap-1.5">
+              <Pipette className="w-3 h-3" />
+              <span>Click image to sample chroma color</span>
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -180,18 +280,91 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
         <div
           ref={frameRef}
           style={{
-            transform: `scale(${zoom}) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1})`,
+            transform: `scale(${zoom}) rotate(${totalRotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${
+              flipV ? -1 : 1
+            })`,
             transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
           }}
           className="relative max-w-full max-h-full flex items-center justify-center"
         >
           <img
+            ref={imgRef}
             src={imageUrl}
             alt={alt}
             draggable={false}
-            style={{ filter: filterCss }}
-            className="max-h-[270px] sm:max-h-[340px] max-w-full object-contain select-none"
+            onClick={handleImageClickEyedropper}
+            style={{
+              filter: filterCss === 'none' ? undefined : filterCss,
+              borderRadius: previewBorderRadius > 0 ? `${previewBorderRadius}px` : undefined,
+              boxShadow:
+                previewBorderWidth > 0
+                  ? `inset 0 0 0 ${previewBorderWidth}px ${effects?.borderColor || '#FFFFFF'}`
+                  : undefined,
+              outline:
+                previewBorderWidth > 0
+                  ? `${previewBorderWidth}px solid ${effects?.borderColor || '#FFFFFF'}`
+                  : undefined,
+              outlineOffset: previewBorderWidth > 0 ? `-${previewBorderWidth}px` : undefined,
+            }}
+            className={`max-h-[270px] sm:max-h-[340px] max-w-full object-contain select-none ${
+              eyedropperActive ? 'cursor-crosshair' : ''
+            }`}
           />
+
+          {/* Interactive Censor Blur / Pixelate Regions */}
+          {censorRegions.map((region, idx) => (
+            <div
+              key={region.id}
+              onPointerDown={(e) => startCensorDrag(region.id, 'move', e)}
+              style={{
+                left: `${region.x * 100}%`,
+                top: `${region.y * 100}%`,
+                width: `${region.w * 100}%`,
+                height: `${region.h * 100}%`,
+                backdropFilter:
+                  region.mode === 'blur'
+                    ? `blur(${Math.max(4, Math.round(region.strength * 0.65))}px)`
+                    : 'blur(3px) contrast(1.1)',
+                backgroundImage:
+                  region.mode === 'pixelate'
+                    ? 'repeating-conic-gradient(rgba(25,26,29,0.42) 0% 25%, rgba(238,237,233,0.22) 0% 50%)'
+                    : 'linear-gradient(rgba(16,17,18,0.18), rgba(16,17,18,0.18))',
+                backgroundSize:
+                  region.mode === 'pixelate'
+                    ? `${Math.max(8, Math.round(region.strength * 0.8))}px ${Math.max(
+                        8,
+                        Math.round(region.strength * 0.8)
+                      )}px`
+                    : undefined,
+              }}
+              className="absolute border border-dashed border-[#EEEDE9] shadow-[0_0_0_1px_rgba(0,0,0,0.7)] cursor-move touch-none"
+            >
+              <span className="absolute top-0.5 left-1 px-1 py-0.5 rounded bg-black/75 text-white text-[9px] font-mono pointer-events-none">
+                #{idx + 1} {region.mode === 'blur' ? 'BLUR' : 'PIXEL'}
+              </span>
+              {onUpdateCensorRegions && (
+                <button
+                  type="button"
+                  aria-label={`Remove censor box ${idx + 1}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateCensorRegions(
+                      censorRegions.filter((r) => r.id !== region.id),
+                      true
+                    );
+                  }}
+                  className="absolute -top-2 -right-2 w-4 h-4 rounded-full bg-[#191A1D] border border-white/70 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              )}
+              <div
+                onPointerDown={(e) => startCensorDrag(region.id, 'se', e)}
+                className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-sm bg-[#EEEDE9] border border-[#191A1D] cursor-nwse-resize"
+              />
+            </div>
+          ))}
 
           {watermark?.enabled &&
             (() => {
@@ -249,7 +422,10 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
                     <img
                       src={watermark.logoDataUrl}
                       alt="Watermark logo"
-                      style={{ maxHeight: `${Math.round(44 * scale)}px`, maxWidth: `${Math.round(120 * scale)}px` }}
+                      style={{
+                        maxHeight: `${Math.round(44 * scale)}px`,
+                        maxWidth: `${Math.round(120 * scale)}px`,
+                      }}
                       className="object-contain drop-shadow select-none"
                     />
                   </div>

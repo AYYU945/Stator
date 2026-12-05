@@ -191,7 +191,8 @@ async function mainThreadCanvasConvert(
       preset?.imageResize || 'original',
       rotation,
       preset?.customWidth,
-      preset?.customHeight
+      preset?.customHeight,
+      preset?.resizePercent
     );
 
     const canvas = document.createElement('canvas');
@@ -223,7 +224,13 @@ async function mainThreadCanvasConvert(
         crop,
         preset?.adjustments,
         preset?.watermark,
-        logoBitmap
+        logoBitmap,
+        {
+          flipV: Boolean(preset?.flipV),
+          customAngle: preset?.customAngle || 0,
+          rotateFillColor: preset?.rotateFillColor,
+          effects: preset?.effects,
+        }
       );
     } finally {
       logoBitmap?.close();

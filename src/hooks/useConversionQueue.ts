@@ -38,6 +38,7 @@ import { extractFileMetadata } from '../utils/metadataExtractor.ts';
 import {
   validateIncomingFile,
   buildOutputFilename,
+  isAnimatedImageFile,
 } from '../utils/formatCapabilities.ts';
 import { generateSampleMediaFiles } from '../utils/sampleGenerator.ts';
 import { applyFilenameTemplate } from '../lib/settingsStore.ts';
@@ -875,6 +876,70 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       const outName = computeFormattedOutputName(item.name, item.targetFormat, item.resolution);
 
       if (item.typeCategory === 'image') {
+        const cleanFmt = item.targetFormat.toUpperCase().split(' ')[0];
+        const wantsFfmpegAnimationRoute =
+          ['GIF', 'APNG', 'MP4', 'WEBM'].includes(cleanFmt) ||
+          (await isAnimatedImageFile(item.file));
+
+        if (wantsFfmpegAnimationRoute && ['GIF', 'APNG', 'WEBP', 'AVIF', 'MP4', 'WEBM'].includes(cleanFmt)) {
+          try {
+            const reportProgress = (
+              progress: number,
+              telemetry?: { speed?: string; eta?: string; workers?: number }
+            ) => {
+              if (signal.aborted) return;
+              setQueue((prev) =>
+                prev.map((i) =>
+                  i.id === item.id && i.status === 'converting'
+                    ? {
+                        ...i,
+                        progress,
+                        speed: telemetry?.speed || i.speed,
+                        eta: telemetry?.eta || i.eta,
+                        workers: telemetry?.workers || i.workers,
+                      }
+                    : i
+                )
+              );
+            };
+            const res = await ffmpegManager.transcodeMedia(
+              item.file,
+              cleanFmt,
+              reportProgress,
+              effectivePreset,
+              signal,
+              item.durationSeconds
+            );
+            const engineUsed: QueueItem['engineUsed'] =
+              ffmpegManager.getCoreVariant() === 'mt' ? 'ffmpeg-mt' : 'ffmpeg-st';
+            return {
+              status: 'completed',
+              progress: 100,
+              outputBlob: res.blob,
+              outputUrl: res.url,
+              outputName: outName,
+              outputSizeBytes: res.sizeBytes,
+              outputSizeFormatted: formatFileSize(res.sizeBytes),
+              reductionBadge: res.reductionBadge,
+              conversionTime: res.duration,
+              streamMetadata: res.streamMetadata,
+              workers: ffmpegManager.getAllocatedThreads(),
+              engineUsed,
+              codecDetail: `${cleanFmt} (FFmpeg WASM)`,
+              errorMessage: undefined,
+            };
+          } catch (err: any) {
+            if (err?.name === 'AbortError' || signal.aborted) {
+              return { status: 'ready', progress: 0, speed: undefined, eta: undefined };
+            }
+            return {
+              status: 'error',
+              errorMessage: err?.message || `Failed to encode animated ${cleanFmt}.`,
+              progress: 0,
+            };
+          }
+        }
+
         try {
           const startedAt = performance.now();
           const result = await convertClientImage(

@@ -269,7 +269,8 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
         preset?.imageResize || 'original',
         rotation,
         preset?.customWidth,
-        preset?.customHeight
+        preset?.customHeight,
+        preset?.resizePercent
       );
 
       const offscreen = new OffscreenCanvas(targetWidth, targetHeight);
@@ -296,7 +297,13 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
         crop,
         preset?.adjustments,
         preset?.watermark,
-        logoBitmap
+        logoBitmap,
+        {
+          flipV: Boolean(preset?.flipV),
+          customAngle: preset?.customAngle || 0,
+          rotateFillColor: preset?.rotateFillColor,
+          effects: preset?.effects,
+        }
       );
 
       let blob: Blob;

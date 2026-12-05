@@ -8,7 +8,7 @@ const RAW_EXTENSIONS = new Set([
 ]);
 
 const SUPPORTED_IMAGE_EXTS = new Set([
-  'PNG', 'JPG', 'JPEG', 'WEBP', 'AVIF', 'GIF', 'BMP', 'ICO', 'SVG', 'HEIC', 'HEIF',
+  'PNG', 'APNG', 'JPG', 'JPEG', 'WEBP', 'AVIF', 'GIF', 'BMP', 'ICO', 'SVG', 'HEIC', 'HEIF', 'JXL',
 ]);
 
 const SUPPORTED_VIDEO_EXTS = new Set([
@@ -57,6 +57,8 @@ export function getTargetMimeForFormat(fmt: string): string {
       return 'video/x-matroska';
     case 'GIF':
       return 'image/gif';
+    case 'APNG':
+      return 'image/apng';
     case 'MP3':
       return 'audio/mpeg';
     case 'WAV':
@@ -83,6 +85,8 @@ export function getTargetMimeForFormat(fmt: string): string {
       return 'image/webp';
     case 'AVIF':
       return 'image/avif';
+    case 'JXL':
+      return 'image/jxl';
     default:
       return 'application/octet-stream';
   }
@@ -207,6 +211,7 @@ export async function verifyOutputBlob(
     fmt !== 'ICO' &&
     fmt !== 'TIFF' &&
     fmt !== 'BMP' &&
+    fmt !== 'APNG' &&
     blob.type.toLowerCase() !== expectedMime
   ) {
     return {
@@ -218,14 +223,14 @@ export async function verifyOutputBlob(
   const headerLen = Math.min(32, blob.size);
   const bytes = new Uint8Array(await blob.slice(0, headerLen).arrayBuffer());
 
-  if (fmt === 'PNG') {
+  if (fmt === 'PNG' || fmt === 'APNG') {
     const isPng =
       bytes.length >= 4 &&
       bytes[0] === 0x89 &&
       bytes[1] === 0x50 &&
       bytes[2] === 0x4e &&
       bytes[3] === 0x47;
-    if (!isPng) return { ok: false, error: 'Output failed PNG header validation.' };
+    if (!isPng) return { ok: false, error: `Output failed ${fmt} header validation.` };
   } else if (fmt === 'JPEG' || fmt === 'JPG') {
     const isJpg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
     if (!isJpg) return { ok: false, error: 'Output failed JPEG header validation.' };
@@ -285,4 +290,39 @@ export async function verifyOutputBlob(
   }
 
   return { ok: true };
+}
+
+/**
+ * Checks whether the browser supports native WebCodecs ImageDecoder for a given MIME type.
+ */
+export async function probeImageDecoderSupport(mimeType: string): Promise<boolean> {
+  try {
+    const ImageDecoderCtor = (globalThis as any).ImageDecoder;
+    if (typeof ImageDecoderCtor?.isTypeSupported !== 'function') return false;
+    return await ImageDecoderCtor.isTypeSupported(mimeType);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Detects whether a local image File is likely multi-frame animated (GIF, APNG, WebP, or AVIF).
+ */
+export async function isAnimatedImageFile(file: File): Promise<boolean> {
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  const mime = (file.type || '').toLowerCase();
+  if (ext === 'gif' || mime === 'image/gif') return true;
+  if (ext === 'apng' || mime === 'image/apng') return true;
+
+  // Inspect PNG chunks for acTL (animated PNG) or WebP chunks for ANIM
+  try {
+    const slice = new Uint8Array(await file.slice(0, Math.min(file.size, 4096)).arrayBuffer());
+    const ascii = Array.from(slice, (b) => (b >= 32 && b <= 126 ? String.fromCharCode(b) : '.')).join('');
+    if ((ext === 'png' || mime === 'image/png') && ascii.includes('acTL')) return true;
+    if ((ext === 'webp' || mime === 'image/webp') && ascii.includes('ANIM')) return true;
+    if ((ext === 'avif' || mime === 'image/avif') && ascii.includes('avis')) return true;
+  } catch {
+    // Ignore header probe errors
+  }
+  return false;
 }

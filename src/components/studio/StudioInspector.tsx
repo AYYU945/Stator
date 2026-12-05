@@ -4,6 +4,7 @@ import {
   ChevronRight,
   RotateCw,
   FlipHorizontal2,
+  FlipVertical2,
   RotateCcw,
   AlertTriangle,
   Zap,
@@ -18,9 +19,12 @@ import {
   Trash2,
   ScanSearch,
   ImagePlus,
+  Crop,
+  Film,
 } from 'lucide-react';
 import {
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_MEDIA_EFFECTS,
   DEFAULT_PRESET_SETTINGS,
   PresetSettings,
   QueueItem,
@@ -32,7 +36,8 @@ import {
   applyCompressionGoalToPreset,
   evaluateTargetSizeFeasibility,
 } from '../../utils/compressionEngine.ts';
-import { probeImageEncoderSupport } from '../../utils/formatCapabilities.ts';
+import { isAnimatedImageFile, probeImageEncoderSupport } from '../../utils/formatCapabilities.ts';
+import { detectAutoCropBounds } from '../../utils/pixelEffects.ts';
 import { parseSubtitlesText, serializeCuesToSrt } from '../../utils/subtitles.ts';
 import { hasActiveWatermark } from '../../utils/watermarkRenderer.ts';
 import { svgMarkupToSafeDataUrl } from '../../utils/mediaSecurity.ts';
@@ -48,6 +53,8 @@ import {
   ToggleSwitch,
 } from '../ui/Primitives.tsx';
 import { ExifInspectorModal } from './ExifInspectorModal.tsx';
+import { EffectsInspectorSection } from './EffectsInspectorSection.tsx';
+import { GifStudioTabId } from '../gif-studio/types.ts';
 
 export interface StudioInspectorProps {
   item: QueueItem | null;
@@ -61,6 +68,9 @@ export interface StudioInspectorProps {
   onGenerateIconPack: (item: QueueItem) => void;
   onExtractVideoFrame?: (item: QueueItem) => void;
   onReplaceVideoAudio?: (itemId: string, audioFile: File) => void;
+  eyedropperActive?: boolean;
+  onToggleEyedropper?: () => void;
+  onOpenInGifStudio?: (tab: GifStudioTabId) => void;
   onToast: (msg: string) => void;
 }
 
@@ -76,6 +86,9 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onGenerateIconPack,
   onExtractVideoFrame,
   onReplaceVideoAudio,
+  eyedropperActive = false,
+  onToggleEyedropper,
+  onOpenInGifStudio,
   onToast,
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -85,6 +98,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   const [showExifModal, setShowExifModal] = useState(false);
   const [avifSupported, setAvifSupported] = useState(true);
   const [webpSupported, setWebpSupported] = useState(true);
+  const [scanningBlackBars, setScanningBlackBars] = useState(false);
 
   const reconnectInputRef = useRef<HTMLInputElement>(null);
   const subtitleInputRef = useRef<HTMLInputElement>(null);
@@ -109,6 +123,9 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
   const preset: PresetSettings = item.presetSettings || { ...DEFAULT_PRESET_SETTINGS };
   const adjustments = preset.adjustments || { ...DEFAULT_ADJUSTMENTS };
+  const effects = preset.effects || { ...DEFAULT_MEDIA_EFFECTS };
+  const isAnimTarget = ['GIF', 'APNG', 'WEBP', 'AVIF'].includes(item.targetFormat);
+  const isSourceAnimated = item.file ? isAnimatedImageFile(item.file) : false;
   const watermark = preset.watermark || {
     enabled: false,
     mode: 'text' as const,
@@ -140,6 +157,52 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
       onCommitPresetGesture(item.id, next, label);
     } else {
       onUpdatePresetSettings(item.id, next, label);
+    }
+  };
+
+  const handleAutoCropMargins = async () => {
+    if (!item.file || item.typeCategory !== 'image') return;
+    try {
+      const bitmap = await createImageBitmap(item.file);
+      const maxDim = 1024;
+      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+      const w = Math.max(4, Math.round(bitmap.width * scale));
+      const h = Math.max(4, Math.round(bitmap.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        bitmap.close();
+        return;
+      }
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      bitmap.close();
+      const data = ctx.getImageData(0, 0, w, h).data;
+      const bounds = detectAutoCropBounds(data, w, h, preset.autoCropTolerance ?? 16);
+      if (!bounds) {
+        onToast('No uniform or transparent margins detected to auto-crop.');
+        return;
+      }
+      const normRect = {
+        x: Math.max(0, Math.min(0.92, bounds.x / w)),
+        y: Math.max(0, Math.min(0.92, bounds.y / h)),
+        w: Math.max(0.08, Math.min(1, bounds.w / w)),
+        h: Math.max(0.08, Math.min(1, bounds.h / h)),
+      };
+      updatePreset(
+        {
+          cropRect: normRect,
+          autoCropMargins: true,
+        },
+        'Auto-crop margins'
+      );
+      playUiSound('click');
+      onToast(
+        `Auto-cropped to ${Math.round(normRect.w * 100)}% × ${Math.round(normRect.h * 100)}%`
+      );
+    } catch {
+      onToast('Could not analyze image pixels for auto-crop.');
     }
   };
 
@@ -419,6 +482,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   <option value="2K">2K (1440p)</option>
                   <option value="1080p">1080p HD</option>
                   <option value="720p">720p Web</option>
+                  <option value="percent">Scale %</option>
                   <option value="custom">Custom W×H</option>
                 </select>
               </div>
@@ -441,6 +505,39 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 </select>
               </div>
             </div>
+
+            {preset.imageResize === 'percent' && (
+              <div className="space-y-1">
+                <div className="flex justify-between font-mono tabular-nums text-[11px] text-[var(--stator-fg-muted)]">
+                  <span>Resize Scale</span>
+                  <span className="text-[var(--stator-fg)] font-medium">
+                    {preset.resizePercent ?? 100}%
+                  </span>
+                </div>
+                <PrecisionSlider
+                  aria-label="Resize percentage"
+                  min={10}
+                  max={400}
+                  step={5}
+                  value={preset.resizePercent ?? 100}
+                  defaultValueForReset={100}
+                  onChange={(val) => previewPreset({ resizePercent: val })}
+                  onPointerUp={(e) =>
+                    commitPreset(
+                      { resizePercent: Number(e.currentTarget.value) },
+                      'Resize percentage'
+                    )
+                  }
+                  onKeyUp={(e) =>
+                    commitPreset(
+                      { resizePercent: Number(e.currentTarget.value) },
+                      'Resize percentage'
+                    )
+                  }
+                  className="w-full"
+                />
+              </div>
+            )}
 
             {preset.imageResize === 'custom' && (
               <div className="grid grid-cols-2 gap-2">
@@ -468,37 +565,61 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             )}
 
             {item.file && (
-              <button
-                type="button"
-                onClick={() => onGenerateIconPack(item)}
-                className="w-full h-8 px-3 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Package className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
-                <span>Generate Favicon &amp; PWA Icon Pack ZIP</span>
-              </button>
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleAutoCropMargins()}
+                    className="h-8 px-2 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Crop className="w-3.5 h-3.5" />
+                    <span>Auto-Crop</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onGenerateIconPack(item)}
+                    className="h-8 px-2 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Package className="w-3.5 h-3.5" />
+                    <span>Icon Pack ZIP</span>
+                  </button>
+                </div>
+                {onOpenInGifStudio && (isSourceAnimated || isAnimTarget) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenInGifStudio(isSourceAnimated ? 'optimizer' : 'maker')
+                    }
+                    className="w-full h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-[11px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Film className="w-3 h-3" />
+                    <span>Open Full Animation Suite (Split / Optimize)</span>
+                  </button>
+                )}
+              </div>
             )}
           </section>
         )}
 
-        {/* SHARED VISUAL CONTROLS (IMAGE + VIDEO): ROTATE/FLIP, TONE/FILTERS, WATERMARK */}
+        {/* SHARED VISUAL CONTROLS (IMAGE + VIDEO): ROTATE/FLIP, CUSTOM ANGLE, TONE/FILTERS, EFFECTS, WATERMARK */}
         {(item.typeCategory === 'image' || item.typeCategory === 'video') && (
           <section className="space-y-2.5 pt-3 border-t border-[var(--stator-border)]">
-            <div className="flex items-center gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
                 onClick={() => {
                   const nextRot = (((preset.rotation || 0) + 90) % 360) as RotationDegrees;
                   updatePreset({ rotation: nextRot }, 'Rotate 90°');
                 }}
-                className="flex-1 h-8 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="h-8 px-2 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer"
               >
                 <RotateCw className="w-3.5 h-3.5" />
-                <span>Rotate ({preset.rotation || 0}°)</span>
+                <span>{preset.rotation || 0}°</span>
               </button>
               <button
                 type="button"
                 onClick={() => updatePreset({ flipH: !preset.flipH }, 'Flip horizontal')}
-                className={`flex-1 h-8 px-2.5 rounded-md border text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                className={`h-8 px-2 rounded-md border text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                   preset.flipH
                     ? 'bg-[var(--stator-cta-bg)] border-transparent text-[var(--stator-cta-fg)]'
                     : 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg)]'
@@ -507,6 +628,66 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 <FlipHorizontal2 className="w-3.5 h-3.5" />
                 <span>Flip H</span>
               </button>
+              <button
+                type="button"
+                onClick={() => updatePreset({ flipV: !preset.flipV }, 'Flip vertical')}
+                className={`h-8 px-2 rounded-md border text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                  preset.flipV
+                    ? 'bg-[var(--stator-cta-bg)] border-transparent text-[var(--stator-cta-fg)]'
+                    : 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg)]'
+                }`}
+              >
+                <FlipVertical2 className="w-3.5 h-3.5" />
+                <span>Flip V</span>
+              </button>
+            </div>
+
+            {/* Custom Rotation Angle & Corner Fill */}
+            <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
+              <div className="space-y-1">
+                <div className="flex justify-between font-mono tabular-nums text-[10px] text-[var(--stator-fg-muted)]">
+                  <span>Custom Angle</span>
+                  <span className={(preset.customAngle || 0) !== 0 ? 'text-[var(--stator-fg)] font-medium' : ''}>
+                    {preset.customAngle || 0}°
+                  </span>
+                </div>
+                <PrecisionSlider
+                  aria-label="Custom rotation angle"
+                  min={-180}
+                  max={180}
+                  step={1}
+                  value={preset.customAngle || 0}
+                  defaultValueForReset={0}
+                  onChange={(val) => previewPreset({ customAngle: val })}
+                  onPointerUp={(e) =>
+                    commitPreset(
+                      { customAngle: Number(e.currentTarget.value) },
+                      'Custom rotation angle'
+                    )
+                  }
+                  onKeyUp={(e) =>
+                    commitPreset(
+                      { customAngle: Number(e.currentTarget.value) },
+                      'Custom rotation angle'
+                    )
+                  }
+                  className="w-full"
+                />
+              </div>
+              <input
+                type="color"
+                value={
+                  preset.rotateFillColor && preset.rotateFillColor.startsWith('#')
+                    ? preset.rotateFillColor
+                    : '#000000'
+                }
+                onChange={(e) =>
+                  updatePreset({ rotateFillColor: e.target.value }, 'Rotation corner matte')
+                }
+                aria-label="Rotation matte fill color"
+                title="Corner fill color for custom rotation"
+                className="w-7 h-7 p-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] cursor-pointer"
+              />
             </div>
 
             {/* Tone & Filters Accordion */}
@@ -589,6 +770,17 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 </div>
               </AccordionPanel>
             </div>
+
+            {/* Effects, Censor, Distortion, Borders & Background Removal */}
+            <EffectsInspectorSection
+              category={item.typeCategory}
+              effects={effects}
+              eyedropperActive={eyedropperActive}
+              onToggleEyedropper={() => onToggleEyedropper?.()}
+              onUpdateEffects={(next, label) => updatePreset({ effects: next }, label)}
+              onPreviewEffects={(next) => previewPreset({ effects: next })}
+              onCommitEffects={(next, label) => commitPreset({ effects: next }, label)}
+            />
 
             {/* Watermark Accordion (Text / Logo Image / Diagonal Tiled) */}
             <div className="rounded-lg border border-[var(--stator-border)] overflow-hidden">
@@ -874,12 +1066,15 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   onChange={(e) => updatePreset({ playbackSpeed: Number(e.target.value) }, 'Video speed')}
                   className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
                 >
+                  <option value="0.25">0.25× Very Slow</option>
                   <option value="0.5">0.5× Slow</option>
                   <option value="0.75">0.75×</option>
                   <option value="1">1.0× Normal</option>
                   <option value="1.25">1.25×</option>
                   <option value="1.5">1.5×</option>
                   <option value="2">2.0× Fast</option>
+                  <option value="3">3.0× Rapid</option>
+                  <option value="4">4.0× Hyper</option>
                 </select>
               </div>
               <div>
@@ -901,13 +1096,120 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-between py-1">
+            <div className="flex items-center justify-between py-0.5">
+              <span className="text-xs text-[var(--stator-fg-muted)]">Reverse Playback (Video + Audio)</span>
+              <ToggleSwitch
+                checked={Boolean(preset.reversePlayback)}
+                onChange={(v) => updatePreset({ reversePlayback: v }, 'Reverse playback')}
+                ariaLabel="Reverse playback"
+              />
+            </div>
+
+            <div className="flex items-center justify-between py-0.5">
               <span className="text-xs text-[var(--stator-fg-muted)]">Audio Track · -16 LUFS</span>
               <ToggleSwitch
                 checked={Boolean(preset.normalizeAudio)}
                 onChange={(v) => updatePreset({ normalizeAudio: v }, 'Normalize audio')}
                 ariaLabel="Normalize audio to -16 LUFS"
               />
+            </div>
+
+            {/* Video Cleanup: De-interlace, Stabilize, Auto-Detect Black Bars */}
+            <div className="rounded-lg bg-[var(--stator-surface-2)]/60 border border-[var(--stator-border)] p-2.5 space-y-2">
+              <p className="text-[11px] font-medium text-[var(--stator-fg)]">Video Cleanup</p>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-[var(--stator-fg-muted)]">De-interlace (yadif)</span>
+                <ToggleSwitch
+                  checked={Boolean(preset.videoDeinterlace)}
+                  onChange={(v) => updatePreset({ videoDeinterlace: v }, 'De-interlace video')}
+                  ariaLabel="De-interlace interlaced video"
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-[var(--stator-fg-muted)]">Stabilize Camera (deshake)</span>
+                <ToggleSwitch
+                  checked={Boolean(preset.videoStabilize)}
+                  onChange={(v) => updatePreset({ videoStabilize: v }, 'Stabilize video')}
+                  ariaLabel="Stabilize shaky video"
+                />
+              </div>
+              {item.file && (
+                <button
+                  type="button"
+                  disabled={scanningBlackBars}
+                  onClick={async () => {
+                    if (!item.file) return;
+                    setScanningBlackBars(true);
+                    const url = URL.createObjectURL(item.file);
+                    const vid = document.createElement('video');
+                    vid.muted = true;
+                    vid.playsInline = true;
+                    vid.src = url;
+                    try {
+                      await new Promise<void>((res, rej) => {
+                        vid.onloadedmetadata = () => res();
+                        vid.onerror = () => rej(new Error('Could not decode video frame'));
+                      });
+                      const seekT = Number.isFinite(vid.duration) && vid.duration > 0.5 ? vid.duration * 0.25 : 0;
+                      if (seekT > 0) {
+                        await new Promise<void>((res) => {
+                          vid.onseeked = () => res();
+                          vid.currentTime = seekT;
+                        });
+                      }
+                      const vw = vid.videoWidth || 640;
+                      const vh = vid.videoHeight || 360;
+                      const scale = Math.min(1, 320 / Math.max(vw, vh));
+                      const cw = Math.max(16, Math.round(vw * scale));
+                      const ch = Math.max(16, Math.round(vh * scale));
+                      const canvas = document.createElement('canvas');
+                      canvas.width = cw;
+                      canvas.height = ch;
+                      const ctx = canvas.getContext('2d');
+                      if (!ctx) throw new Error('Canvas unavailable');
+                      ctx.drawImage(vid, 0, 0, cw, ch);
+                      const data = ctx.getImageData(0, 0, cw, ch);
+                      const bounds = detectAutoCropBounds(data.data, cw, ch, 20);
+                      if (!bounds) {
+                        onToast('No black letterbox or pillarbox bars detected.');
+                      } else {
+                        const x = bounds.x / cw;
+                        const y = bounds.y / ch;
+                        const w = bounds.w / cw;
+                        const h = bounds.h / ch;
+                        if (w > 0.96 && h > 0.96) {
+                          onToast('No black letterbox or pillarbox bars detected.');
+                        } else {
+                          updatePreset(
+                            {
+                              cropRect: {
+                                x: Number(x.toFixed(4)),
+                                y: Number(y.toFixed(4)),
+                                w: Number(w.toFixed(4)),
+                                h: Number(h.toFixed(4)),
+                              },
+                            },
+                            'Auto-crop black bars'
+                          );
+                          playUiSound('success');
+                          onToast(
+                            `Detected & cropped black bars (${Math.round(w * 100)}% × ${Math.round(h * 100)}% active area)`
+                          );
+                        }
+                      }
+                    } catch {
+                      onToast('Could not scan video frame for black bars.');
+                    } finally {
+                      URL.revokeObjectURL(url);
+                      setScanningBlackBars(false);
+                    }
+                  }}
+                  className="w-full h-7 px-2 rounded-md bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Crop className="w-3 h-3" />
+                  <span>{scanningBlackBars ? 'Scanning Frame…' : 'Detect & Crop Black Bars'}</span>
+                </button>
+              )}
             </div>
 
             {/* Subtitles SRT/VTT Drawer */}
@@ -1037,31 +1339,189 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             </div>
 
             {item.file && (
-              <div className="grid grid-cols-2 gap-1.5">
-                {onExtractVideoFrame && (
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {onExtractVideoFrame && (
+                    <button
+                      type="button"
+                      onClick={() => onExtractVideoFrame(item)}
+                      className="h-8 px-2 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
+                      <span>Capture PNG</span>
+                    </button>
+                  )}
+                  {onReplaceVideoAudio && (
+                    <button
+                      type="button"
+                      onClick={() => replaceAudioInputRef.current?.click()}
+                      className="h-8 px-2 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Music className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
+                      <span>Replace Audio</span>
+                    </button>
+                  )}
+                </div>
+                {onOpenInGifStudio && (
                   <button
                     type="button"
-                    onClick={() => onExtractVideoFrame(item)}
-                    className="h-8 px-2 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer"
+                    onClick={() => onOpenInGifStudio('video-to-anim')}
+                    className="w-full h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-[11px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <Camera className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
-                    <span>Capture PNG</span>
-                  </button>
-                )}
-                {onReplaceVideoAudio && (
-                  <button
-                    type="button"
-                    onClick={() => replaceAudioInputRef.current?.click()}
-                    className="h-8 px-2 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <Music className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
-                    <span>Replace Audio</span>
+                    <Film className="w-3 h-3" />
+                    <span>Open Video → GIF / APNG / WebP Studio</span>
                   </button>
                 )}
               </div>
             )}
           </section>
         )}
+
+        {/* GRANULAR ANIMATION OUTPUT SETTINGS (GIF / APNG / WEBP / AVIF) */}
+        {(item.typeCategory === 'video' || isSourceAnimated || item.targetFormat === 'GIF' || item.targetFormat === 'APNG') &&
+          isAnimTarget && (
+            <section className="space-y-2.5 pt-3 border-t border-[var(--stator-border)]">
+              <p className="text-[11px] font-medium text-[var(--stator-fg-muted)]">
+                {item.targetFormat} Animation Controls
+              </p>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                    FPS
+                  </label>
+                  <select
+                    aria-label="Animation FPS"
+                    value={preset.gifFps || '15'}
+                    onChange={(e) =>
+                      updatePreset({ gifFps: e.target.value as any }, 'Animation FPS')
+                    }
+                    className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
+                  >
+                    <option value="5">5 fps</option>
+                    <option value="10">10 fps</option>
+                    <option value="12">12 fps</option>
+                    <option value="15">15 fps</option>
+                    <option value="20">20 fps</option>
+                    <option value="24">24 fps</option>
+                    <option value="30">30 fps</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                    Loop Count (0 = ∞)
+                  </label>
+                  <input
+                    type="number"
+                    aria-label="Animation loop count"
+                    min={0}
+                    max={99}
+                    value={preset.gifLoopCount ?? 0}
+                    onChange={(e) =>
+                      updatePreset(
+                        { gifLoopCount: Math.max(0, Math.min(99, Number(e.target.value) || 0)) },
+                        'Animation loop count'
+                      )
+                    }
+                    className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
+                  />
+                </div>
+              </div>
+
+              {item.targetFormat === 'GIF' && (
+                <div className="space-y-1">
+                  <div className="flex justify-between font-mono tabular-nums text-[11px] text-[var(--stator-fg-muted)]">
+                    <span>Palette Colors</span>
+                    <span className="text-[var(--stator-fg)] font-medium">
+                      {preset.gifMaxColors ?? 256}
+                    </span>
+                  </div>
+                  <PrecisionSlider
+                    aria-label="GIF maximum palette colors"
+                    min={2}
+                    max={256}
+                    step={2}
+                    value={preset.gifMaxColors ?? 256}
+                    defaultValueForReset={256}
+                    onChange={(val) => previewPreset({ gifMaxColors: val })}
+                    onPointerUp={(e) =>
+                      commitPreset(
+                        { gifMaxColors: Number(e.currentTarget.value) },
+                        'GIF palette colors'
+                      )
+                    }
+                    onKeyUp={(e) =>
+                      commitPreset(
+                        { gifMaxColors: Number(e.currentTarget.value) },
+                        'GIF palette colors'
+                      )
+                    }
+                    className="w-full"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                    Loop Mode
+                  </label>
+                  <select
+                    aria-label="Animation loop mode"
+                    value={preset.gifLoopMode || 'loop'}
+                    onChange={(e) =>
+                      updatePreset({ gifLoopMode: e.target.value as any }, 'Animation loop mode')
+                    }
+                    className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+                  >
+                    <option value="loop">Standard Loop</option>
+                    <option value="boomerang">Boomerang (Ping-Pong)</option>
+                    <option value="reverse">Reverse Loop</option>
+                    <option value="once">Play Once</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                    Frame Drop
+                  </label>
+                  <select
+                    aria-label="Animation frame drop"
+                    value={preset.gifFrameDrop || 'none'}
+                    onChange={(e) =>
+                      updatePreset({ gifFrameDrop: e.target.value as any }, 'Frame drop')
+                    }
+                    className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+                  >
+                    <option value="none">Keep All Frames</option>
+                    <option value="every2">Drop Every 2nd</option>
+                    <option value="every3">Drop Every 3rd</option>
+                    <option value="every4">Drop Every 4th</option>
+                  </select>
+                </div>
+              </div>
+
+              {item.targetFormat === 'GIF' && (
+                <div>
+                  <label className="block text-[10px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                    Palette Dithering
+                  </label>
+                  <select
+                    aria-label="GIF dithering algorithm"
+                    value={preset.gifDither || 'sierra2_4a'}
+                    onChange={(e) =>
+                      updatePreset({ gifDither: e.target.value as any }, 'GIF dither')
+                    }
+                    className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+                  >
+                    <option value="sierra2_4a">Sierra 2-4A (Smooth)</option>
+                    <option value="floyd_steinberg">Floyd-Steinberg</option>
+                    <option value="bayer">Bayer Ordered</option>
+                    <option value="none">None (Smallest / Sharp)</option>
+                  </select>
+                </div>
+              )}
+            </section>
+          )}
 
         {/* AUDIO CONTROLS */}
         {item.typeCategory === 'audio' && (

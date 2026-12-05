@@ -1,11 +1,17 @@
 import {
   MediaAdjustments,
+  MediaEffectsConfig,
   NormalizedCropRect,
   PresetSettings,
   RotationDegrees,
   WatermarkConfig,
 } from '../types/queue.ts';
 import { drawWatermarkLayer } from './watermarkRenderer.ts';
+import {
+  applyCanvasDecorations,
+  applyPixelEffectsBuffer,
+  hasActiveMediaEffects,
+} from './pixelEffects.ts';
 
 export const RESOLUTION_BOUNDS: Record<string, { w: number; h: number }> = {
   '4K': { w: 3840, h: 2160 },
@@ -72,13 +78,22 @@ export function calculateTargetDimensions(
   origH: number,
   resolutionPreset: string,
   customW?: number,
-  customH?: number
+  customH?: number,
+  resizePercent?: number
 ): { w: number; h: number } {
   if (!origW || !origH) {
     if (resolutionPreset in RESOLUTION_BOUNDS) {
       return RESOLUTION_BOUNDS[resolutionPreset];
     }
     return { w: 1920, h: 1080 };
+  }
+
+  if (resolutionPreset === 'percent') {
+    const pct = Math.max(10, Math.min(400, resizePercent || 100)) / 100;
+    return {
+      w: Math.max(2, Math.round(origW * pct)),
+      h: Math.max(2, Math.round(origH * pct)),
+    };
   }
 
   if (resolutionPreset === 'custom') {
@@ -113,12 +128,13 @@ export function resolveOrientedTargetDimensions(
   resolutionPreset: string,
   rotation: RotationDegrees = 0,
   customW?: number,
-  customH?: number
+  customH?: number,
+  resizePercent?: number
 ): { w: number; h: number } {
   const isQuarterTurn = rotation === 90 || rotation === 270;
   const orientedW = isQuarterTurn ? origH : origW;
   const orientedH = isQuarterTurn ? origW : origH;
-  return calculateTargetDimensions(orientedW, orientedH, resolutionPreset, customW, customH);
+  return calculateTargetDimensions(orientedW, orientedH, resolutionPreset, customW, customH, resizePercent);
 }
 
 /**
@@ -356,9 +372,17 @@ export function drawWatermarkOnContext(
   drawWatermarkLayer(ctx, width, height, watermark, logoSource);
 }
 
+export interface ExtraTransformOptions {
+  flipV?: boolean;
+  customAngle?: number;
+  rotateFillColor?: string;
+  effects?: MediaEffectsConfig;
+}
+
 /**
  * Draws an image/bitmap onto a 2D canvas context with optional crop, background flattening,
- * CSS tonal filter, rotation (0/90/180/270), horizontal flip, pixel adjustments, and watermark.
+ * CSS tonal filter, rotation (0/90/180/270 + custom angle), horizontal/vertical flip,
+ * pixel adjustments, Ezgif effects/censor/bg-removal/borders, and watermark.
  */
 export function drawTransformedSource(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -371,13 +395,20 @@ export function drawTransformedSource(
   crop?: PixelRect,
   adjustments?: MediaAdjustments,
   watermark?: WatermarkConfig,
-  logoSource?: CanvasImageSource | null
+  logoSource?: CanvasImageSource | null,
+  extra?: ExtraTransformOptions
 ): void {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
+  const customAngle = extra?.customAngle || 0;
+  const rotateFill = extra?.rotateFillColor;
+
   if (!preserveTransparency) {
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = rotateFill && rotateFill !== 'transparent' ? rotateFill : '#FFFFFF';
+    ctx.fillRect(0, 0, dstW, dstH);
+  } else if (Math.abs(customAngle) >= 0.5 && rotateFill && rotateFill !== 'transparent') {
+    ctx.fillStyle = rotateFill;
     ctx.fillRect(0, 0, dstW, dstH);
   }
 
@@ -386,11 +417,12 @@ export function drawTransformedSource(
     ctx.filter = buildCanvasFilterString(adjustments);
   }
   ctx.translate(dstW / 2, dstH / 2);
-  if (rotation !== 0) {
-    ctx.rotate((rotation * Math.PI) / 180);
+  const totalRotation = rotation + customAngle;
+  if (totalRotation !== 0) {
+    ctx.rotate((totalRotation * Math.PI) / 180);
   }
-  if (flipH) {
-    ctx.scale(-1, 1);
+  if (flipH || extra?.flipV) {
+    ctx.scale(flipH ? -1 : 1, extra?.flipV ? -1 : 1);
   }
   const isQuarterTurn = rotation === 90 || rotation === 270;
   const drawW = isQuarterTurn ? dstH : dstW;
@@ -406,6 +438,14 @@ export function drawTransformedSource(
   if (adjustments) {
     applyPixelAdjustments(ctx, dstW, dstH, adjustments);
   }
+
+  if (extra?.effects && hasActiveMediaEffects(extra.effects)) {
+    const imgData = ctx.getImageData(0, 0, dstW, dstH);
+    applyPixelEffectsBuffer(imgData.data, dstW, dstH, extra.effects);
+    ctx.putImageData(imgData, 0, 0);
+    applyCanvasDecorations(ctx, dstW, dstH, extra.effects);
+  }
+
   if (watermark) {
     drawWatermarkOnContext(ctx, dstW, dstH, watermark, logoSource);
   }

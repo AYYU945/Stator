@@ -5,13 +5,20 @@ import { calculateReductionBadge } from './converter.ts';
 import { PresetSettings, StreamMetadataSummary } from '../types/queue.ts';
 import {
   buildFFmpegTranscodeArgs,
+  buildGifOptimizeArgs,
   buildNormalizedConcatArgs,
+  buildRepairMediaArgs,
   computeTelemetryStats,
   parseFFmpegStreamMetadata,
 } from './ffmpegArgs.ts';
 import { buildOutputFilename, verifyOutputBlob } from './formatCapabilities.ts';
 import { serializeCuesToSrt } from './subtitles.ts';
 import { hasActiveWatermark, renderWatermarkOverlayPng } from './watermarkRenderer.ts';
+import {
+  cullDuplicateAnimationFrames,
+  DecodedAnimationFrame,
+  extractFramesWithImageDecoder,
+} from './spriteAndFrameTools.ts';
 
 export type WasmStatus = 'loading' | 'active' | 'ready' | 'idle' | 'error';
 
@@ -311,8 +318,17 @@ class FFmpegManager {
     switch (ext.toLowerCase()) {
       case 'gif':
         return 'image/gif';
+      case 'apng':
+        return 'image/apng';
       case 'webp':
         return 'image/webp';
+      case 'avif':
+        return 'image/avif';
+      case 'png':
+        return 'image/png';
+      case 'jpg':
+      case 'jpeg':
+        return 'image/jpeg';
       case 'mp3':
         return 'audio/mpeg';
       case 'mp4':
@@ -905,16 +921,25 @@ class FFmpegManager {
   }
 
   /**
-   * Builds an animated GIF (or animated WebP) from ordered image files with optional per-frame duration, reverse, and boomerang.
+   * Builds an animated GIF, Animated WebP, APNG, Animated AVIF, MP4, or WebM from ordered image files
+   * with full Ezgif controls: per-frame duration, 2-256 colors, custom loop count, crossfade frames,
+   * fit/alignment mode, background matte, reverse, and boomerang.
    */
   public async createGifFromImages(
     files: Array<{ file: File; durationMs?: number } | File>,
     options: {
       fps: number;
       maxWidth: number;
-      dither: 'sierra2_4a' | 'bayer' | 'none';
+      dither: 'sierra2_4a' | 'floyd_steinberg' | 'bayer' | 'none';
       loopMode: 'loop' | 'boomerang' | 'reverse';
-      outputFormat?: 'GIF' | 'WEBP';
+      outputFormat?: 'GIF' | 'WEBP' | 'APNG' | 'AVIF' | 'MP4' | 'WEBM';
+      maxColors?: number;
+      loopCount?: number;
+      crossfadeFrames?: number;
+      fitMode?: 'contain' | 'cover' | 'stretch';
+      bgColor?: string; // 'transparent' | hex
+      quality?: number; // 10..100
+      transparencyOpt?: boolean;
     },
     onProgress?: (progress: number) => void
   ): Promise<{
@@ -933,9 +958,9 @@ class FFmpegManager {
     );
 
     return this.runExclusive(async () => {
-      onProgress?.(10);
+      onProgress?.(8);
       const ffmpeg = await this.load();
-      onProgress?.(25);
+      onProgress?.(20);
 
       const bitmaps = await Promise.all(normalized.map((item) => createImageBitmap(item.file)));
       const first = bitmaps[0];
@@ -953,39 +978,92 @@ class FFmpegManager {
         throw new Error('Canvas 2D context unavailable.');
       }
 
+      const fmt = options.outputFormat || 'GIF';
+      const ext = fmt === 'APNG' ? 'apng' : fmt.toLowerCase();
       const writtenNames: string[] = [];
       const prefix = `seq_${Date.now()}`;
-      const isWebp = options.outputFormat === 'WEBP';
-      const outputName = `${prefix}_out.${isWebp ? 'webp' : 'gif'}`;
+      const outputName = `${prefix}_out.${ext}`;
 
-      try {
-        // Expand custom per-frame holds into frame repetitions aligned with target fps
-        const frameUnitMs = 1000 / Math.max(1, options.fps);
-        const expandedBitmaps: ImageBitmap[] = [];
-        normalized.forEach((entry, i) => {
-          const bmp = bitmaps[i];
-          const repeat = entry.durationMs
-            ? Math.max(1, Math.min(20, Math.round(entry.durationMs / frameUnitMs)))
-            : 1;
-          for (let r = 0; r < repeat; r++) expandedBitmaps.push(bmp);
-        });
+      const fitMode = options.fitMode || 'contain';
+      const bgColor = options.bgColor || 'transparent';
+      const needsOpaqueBg = fmt === 'MP4' || fmt === 'WEBM' || fmt === 'AVIF';
+      const crossfadeSteps = Math.max(0, Math.min(8, Math.round(options.crossfadeFrames || 0)));
+      const maxColors = Math.max(2, Math.min(256, Math.round(options.maxColors ?? 256)));
+      const loopCount = Math.max(0, Math.min(99, Math.round(options.loopCount ?? 0)));
+      const quality = Math.max(10, Math.min(100, Math.round(options.quality ?? 82)));
 
-        let sequenceOrder = expandedBitmaps;
-        if (options.loopMode === 'reverse') {
-          sequenceOrder = [...expandedBitmaps].reverse();
-        } else if (options.loopMode === 'boomerang' && expandedBitmaps.length > 2) {
-          sequenceOrder = [...expandedBitmaps, ...expandedBitmaps.slice(1, -1).reverse()];
-        }
-
-        for (let idx = 0; idx < sequenceOrder.length; idx++) {
-          const bmp = sequenceOrder[idx];
-          ctx.clearRect(0, 0, evenW, evenH);
-          const scale = Math.min(evenW / bmp.width, evenH / bmp.height);
+      const drawBitmapAligned = (bmp: ImageBitmap, alpha: number = 1) => {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        if (fitMode === 'stretch') {
+          ctx.drawImage(bmp, 0, 0, evenW, evenH);
+        } else {
+          const scale =
+            fitMode === 'cover'
+              ? Math.max(evenW / bmp.width, evenH / bmp.height)
+              : Math.min(evenW / bmp.width, evenH / bmp.height);
           const dw = Math.round(bmp.width * scale);
           const dh = Math.round(bmp.height * scale);
           const dx = Math.round((evenW - dw) / 2);
           const dy = Math.round((evenH - dh) / 2);
           ctx.drawImage(bmp, dx, dy, dw, dh);
+        }
+        ctx.restore();
+      };
+
+      const clearFrame = () => {
+        ctx.clearRect(0, 0, evenW, evenH);
+        if (bgColor && bgColor !== 'transparent') {
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(0, 0, evenW, evenH);
+        } else if (needsOpaqueBg) {
+          ctx.fillStyle = '#101112';
+          ctx.fillRect(0, 0, evenW, evenH);
+        }
+      };
+
+      try {
+        // Build ordered keyframe list honoring loopMode
+        let orderedIndices = normalized.map((_, i) => i);
+        if (options.loopMode === 'reverse') {
+          orderedIndices = [...orderedIndices].reverse();
+        } else if (options.loopMode === 'boomerang' && orderedIndices.length > 2) {
+          orderedIndices = [...orderedIndices, ...orderedIndices.slice(1, -1).reverse()];
+        }
+
+        const frameUnitMs = 1000 / Math.max(1, options.fps);
+        const renderOps: Array<{ fromIdx: number; toIdx?: number; blend?: number }> = [];
+
+        for (let k = 0; k < orderedIndices.length; k++) {
+          const srcIdx = orderedIndices[k];
+          const dur = normalized[srcIdx]?.durationMs;
+          const repeat = dur ? Math.max(1, Math.min(20, Math.round(dur / frameUnitMs))) : 1;
+          for (let r = 0; r < repeat; r++) {
+            renderOps.push({ fromIdx: srcIdx });
+          }
+
+          // Optional smooth crossfade transition frames to the next keyframe
+          if (crossfadeSteps > 0 && k < orderedIndices.length - 1) {
+            const nextIdx = orderedIndices[k + 1];
+            for (let step = 1; step <= crossfadeSteps; step++) {
+              renderOps.push({
+                fromIdx: srcIdx,
+                toIdx: nextIdx,
+                blend: step / (crossfadeSteps + 1),
+              });
+            }
+          }
+        }
+
+        for (let idx = 0; idx < renderOps.length; idx++) {
+          const op = renderOps[idx];
+          clearFrame();
+          if (op.toIdx !== undefined && typeof op.blend === 'number') {
+            drawBitmapAligned(bitmaps[op.fromIdx], 1 - op.blend);
+            drawBitmapAligned(bitmaps[op.toIdx], op.blend);
+          } else {
+            drawBitmapAligned(bitmaps[op.fromIdx], 1);
+          }
 
           const pngBlob = await new Promise<Blob | null>((resolve) =>
             canvas.toBlob(resolve, 'image/png')
@@ -995,7 +1073,7 @@ class FFmpegManager {
           const frameName = `${prefix}_${String(idx).padStart(4, '0')}.png`;
           await ffmpeg.writeFile(frameName, buf);
           writtenNames.push(frameName);
-          onProgress?.(25 + Math.round(((idx + 1) / sequenceOrder.length) * 35));
+          onProgress?.(20 + Math.round(((idx + 1) / renderOps.length) * 40));
         }
 
         const ditherOpt =
@@ -1003,52 +1081,124 @@ class FFmpegManager {
             ? 'dither=none'
             : options.dither === 'bayer'
             ? 'dither=bayer:bayer_scale=3'
+            : options.dither === 'floyd_steinberg'
+            ? 'dither=floyd_steinberg'
             : 'dither=sierra2_4a';
+        const diffOpt = options.transparencyOpt !== false ? ':diff_mode=rectangle' : '';
+        const statsMode = options.transparencyOpt !== false ? 'stats_mode=diff' : 'stats_mode=full';
 
-        const args = isWebp
-          ? [
-              '-framerate',
-              String(options.fps),
-              '-i',
-              `${prefix}_%04d.png`,
-              '-c:v',
-              'libwebp',
-              '-lossless',
-              '0',
-              '-q:v',
-              '80',
-              '-loop',
-              '0',
-              outputName,
-            ]
-          : [
-              '-framerate',
-              String(options.fps),
-              '-i',
-              `${prefix}_%04d.png`,
-              '-vf',
-              `split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse=${ditherOpt}`,
-              '-loop',
-              '0',
-              outputName,
-            ];
+        let args: string[];
+        if (fmt === 'WEBP') {
+          args = [
+            '-framerate',
+            String(options.fps),
+            '-i',
+            `${prefix}_%04d.png`,
+            '-c:v',
+            'libwebp',
+            '-lossless',
+            '0',
+            '-q:v',
+            String(quality),
+            '-loop',
+            String(loopCount),
+            outputName,
+          ];
+        } else if (fmt === 'APNG') {
+          args = [
+            '-framerate',
+            String(options.fps),
+            '-i',
+            `${prefix}_%04d.png`,
+            '-f',
+            'apng',
+            '-plays',
+            String(loopCount),
+            outputName,
+          ];
+        } else if (fmt === 'AVIF') {
+          const crf = Math.max(18, Math.min(50, Math.round(63 - (quality / 100) * 40)));
+          args = [
+            '-framerate',
+            String(options.fps),
+            '-i',
+            `${prefix}_%04d.png`,
+            '-c:v',
+            'libaom-av1',
+            '-crf',
+            String(crf),
+            '-cpu-used',
+            '6',
+            '-still-picture',
+            '0',
+            '-pix_fmt',
+            'yuv420p',
+            outputName,
+          ];
+        } else if (fmt === 'MP4') {
+          args = [
+            '-framerate',
+            String(options.fps),
+            '-i',
+            `${prefix}_%04d.png`,
+            '-c:v',
+            'libx264',
+            '-preset',
+            'fast',
+            '-crf',
+            '18',
+            '-pix_fmt',
+            'yuv420p',
+            '-movflags',
+            '+faststart',
+            outputName,
+          ];
+        } else if (fmt === 'WEBM') {
+          args = [
+            '-framerate',
+            String(options.fps),
+            '-i',
+            `${prefix}_%04d.png`,
+            '-c:v',
+            'libvpx-vp9',
+            '-crf',
+            '28',
+            '-b:v',
+            '0',
+            '-pix_fmt',
+            'yuv420p',
+            outputName,
+          ];
+        } else {
+          args = [
+            '-framerate',
+            String(options.fps),
+            '-i',
+            `${prefix}_%04d.png`,
+            '-vf',
+            `split[s0][s1];[s0]palettegen=max_colors=${maxColors}:reserve_transparent=1:${statsMode}[p];[s1][p]paletteuse=${ditherOpt}${diffOpt}`,
+            '-loop',
+            String(loopCount),
+            outputName,
+          ];
+        }
 
         const exitCode = await ffmpeg.exec(args);
 
         if (exitCode !== 0) {
           throw new Error(
-            isWebp
-              ? `Animated WebP encoder unavailable in this WASM build (code ${exitCode}). Export as GIF instead.`
-              : `FFmpeg sequence GIF build failed with code ${exitCode}`
+            fmt === 'AVIF'
+              ? `Animated AVIF encoder is unavailable or ran out of memory in this WASM build (code ${exitCode}). Switch to Animated WebP or APNG.`
+              : `FFmpeg sequence ${fmt} build failed with code ${exitCode}`
           );
         }
 
-        onProgress?.(90);
+        onProgress?.(92);
         const data = await ffmpeg.readFile(outputName);
         const rawBytes = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
         const safeCopy = new Uint8Array(rawBytes);
         const blob = new Blob([safeCopy.buffer as ArrayBuffer], {
-          type: isWebp ? 'image/webp' : 'image/gif',
+          type: this.getMimeType(ext),
         });
         const url = URL.createObjectURL(blob);
         onProgress?.(100);
@@ -1057,7 +1207,7 @@ class FFmpegManager {
           blob,
           url,
           sizeBytes: blob.size,
-          outputName: `stator_sequence_${options.fps}fps.${isWebp ? 'webp' : 'gif'}`,
+          outputName: `stator_sequence_${options.fps}fps.${ext}`,
           dimensions: `${evenW} × ${evenH}`,
         };
       } finally {
@@ -1071,6 +1221,389 @@ class FFmpegManager {
           await ffmpeg.deleteFile(outputName);
         } catch {}
       }
+    });
+  }
+
+  /**
+   * Splits an animated GIF, APNG, Animated WebP, Animated AVIF, or Video into individual frames.
+   * Uses native WebCodecs ImageDecoder when available for instant delay-accurate extraction,
+   * falling back seamlessly to FFmpeg WASM frame decoding.
+   */
+  public async extractFramesFromMedia(
+    file: File,
+    outputFormat: 'PNG' | 'JPEG' | 'WEBP' = 'PNG',
+    maxFrames: number = 120,
+    onProgress?: (pct: number) => void
+  ): Promise<DecodedAnimationFrame[]> {
+    const outMime: 'image/png' | 'image/jpeg' | 'image/webp' =
+      outputFormat === 'JPEG' ? 'image/jpeg' : outputFormat === 'WEBP' ? 'image/webp' : 'image/png';
+
+    // Fast native path for animated image containers
+    const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|avi|m4v|ogv)$/i.test(file.name);
+    if (!isVideo) {
+      const nativeFrames = await extractFramesWithImageDecoder(file, outMime, maxFrames, onProgress);
+      if (nativeFrames && nativeFrames.length > 0) {
+        return nativeFrames;
+      }
+    }
+
+    // Universal FFmpeg WASM fallback (handles videos, Firefox/Safari APNG/WebP, and malformed streams)
+    return this.runExclusive(async () => {
+      onProgress?.(10);
+      const ffmpeg = await this.load();
+      const nonce = `split_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const inExt = file.name.split('.').pop()?.toLowerCase() || 'gif';
+      const inName = `${nonce}_in.${inExt}`;
+      const outExt = outputFormat === 'JPEG' ? 'jpg' : outputFormat === 'WEBP' ? 'webp' : 'png';
+      const pattern = `${nonce}_f_%04d.${outExt}`;
+      const written: string[] = [inName];
+
+      try {
+        await ffmpeg.writeFile(inName, await fetchFile(file));
+        onProgress?.(25);
+        const args = isVideo
+          ? ['-i', inName, '-vf', 'fps=10', '-frames:v', String(maxFrames), pattern]
+          : ['-i', inName, '-vsync', '0', '-frames:v', String(maxFrames), pattern];
+
+        const exitCode = await ffmpeg.exec(args);
+        if (exitCode !== 0) {
+          throw new Error(`Frame extraction failed (FFmpeg exit code ${exitCode})`);
+        }
+
+        const dirEntries = await ffmpeg.listDir('.');
+        const frameFiles = dirEntries
+          .map((e: any) => e.name as string)
+          .filter((n) => n.startsWith(`${nonce}_f_`) && n.endsWith(`.${outExt}`))
+          .sort();
+
+        if (frameFiles.length === 0) {
+          throw new Error('No frames could be extracted from this file.');
+        }
+
+        const stem = file.name.replace(/\.[^/.]+$/, '') || 'media';
+        const results: DecodedAnimationFrame[] = [];
+
+        for (let i = 0; i < frameFiles.length; i++) {
+          const fname = frameFiles[i];
+          written.push(fname);
+          const raw = await ffmpeg.readFile(fname);
+          const bytes = raw instanceof Uint8Array ? new Uint8Array(raw) : new TextEncoder().encode(String(raw));
+          const blob = new Blob([bytes.buffer as ArrayBuffer], { type: outMime });
+          const fObj = new File([blob], `${stem}_frame_${String(i + 1).padStart(4, '0')}.${outExt}`, {
+            type: outMime,
+          });
+          let w = 0;
+          let h = 0;
+          try {
+            const bmp = await createImageBitmap(blob);
+            w = bmp.width;
+            h = bmp.height;
+            bmp.close();
+          } catch {}
+          results.push({
+            file: fObj,
+            previewUrl: URL.createObjectURL(blob),
+            durationMs: isVideo ? 100 : 80,
+            width: w,
+            height: h,
+          });
+          onProgress?.(50 + Math.round(((i + 1) / frameFiles.length) * 50));
+        }
+
+        return results;
+      } finally {
+        for (const f of written) {
+          try {
+            await ffmpeg.deleteFile(f);
+          } catch {}
+        }
+      }
+    });
+  }
+
+  /**
+   * Full Ezgif Animation Optimizer:
+   * Color quantization (2-256), lossy compression (0-200), dither, frame dropping (every Nth or perceptual duplicate removal),
+   * transparency rectangle diffing, optional resize, and optional target max file size (KB) iterative solver.
+   */
+  public async optimizeAnimation(
+    file: File,
+    options: {
+      outputFormat: 'GIF' | 'WEBP' | 'APNG';
+      maxColors: number; // 2..256
+      lossyLevel: number; // 0..200
+      dither: 'sierra2_4a' | 'floyd_steinberg' | 'bayer' | 'none';
+      frameDrop: 'none' | 'every2' | 'every3' | 'every4' | 'duplicates';
+      duplicateThreshold?: number;
+      transparencyOpt: boolean;
+      maxWidth?: number;
+      loopCount?: number;
+      targetMaxSizeKb?: number;
+    },
+    onProgress?: (pct: number, status?: string) => void
+  ): Promise<{
+    blob: Blob;
+    url: string;
+    sizeBytes: number;
+    outputName: string;
+    droppedFrames?: number;
+    reductionBadge: string;
+  }> {
+    // Perceptual duplicate frame removal path: extract -> cull duplicates -> compile
+    if (options.frameDrop === 'duplicates') {
+      onProgress?.(10, 'Decoding frames for duplicate analysis…');
+      const extracted = await this.extractFramesFromMedia(file, 'PNG', 180, (p) =>
+        onProgress?.(10 + Math.round(p * 0.3), 'Extracting animation frames…')
+      );
+      try {
+        const candidates: Array<{
+          file: File;
+          durationMs: number;
+          rgba: Uint8ClampedArray;
+          width: number;
+        }> = [];
+        const probeCanvas = document.createElement('canvas');
+        probeCanvas.width = 64;
+        probeCanvas.height = 64;
+        const probeCtx = probeCanvas.getContext('2d');
+        for (const fr of extracted) {
+          const bmp = await createImageBitmap(fr.file);
+          let rgba = new Uint8ClampedArray(0);
+          if (probeCtx) {
+            probeCtx.clearRect(0, 0, 64, 64);
+            probeCtx.drawImage(bmp, 0, 0, 64, 64);
+            rgba = probeCtx.getImageData(0, 0, 64, 64).data;
+          }
+          candidates.push({ file: fr.file, durationMs: fr.durationMs, rgba, width: bmp.width });
+          bmp.close();
+        }
+        const { retained, droppedCount } = cullDuplicateAnimationFrames(
+          candidates,
+          options.duplicateThreshold ?? 5
+        );
+        onProgress?.(50, `Removed ${droppedCount} near-duplicate frame${droppedCount === 1 ? '' : 's'}…`);
+        const avgMs =
+          retained.reduce((acc, f) => acc + f.durationMs, 0) / Math.max(1, retained.length);
+        const estFps = Math.max(5, Math.min(30, Math.round(1000 / Math.max(33, avgMs))));
+        const compiled = await this.createGifFromImages(
+          retained.map((f) => ({ file: f.file, durationMs: f.durationMs })),
+          {
+            fps: estFps,
+            maxWidth: options.maxWidth || retained[0]?.width || 720,
+            dither: options.dither,
+            loopMode: 'loop',
+            outputFormat: options.outputFormat,
+            maxColors: options.maxColors,
+            loopCount: options.loopCount ?? 0,
+            quality: Math.max(15, Math.min(95, Math.round(92 - (options.lossyLevel / 200) * 65))),
+            transparencyOpt: options.transparencyOpt,
+          },
+          (p) => onProgress?.(50 + Math.round(p * 0.5), 'Re-encoding optimized stream…')
+        );
+        const { badge } = calculateReductionBadge(file.size, compiled.sizeBytes);
+        return {
+          blob: compiled.blob,
+          url: compiled.url,
+          sizeBytes: compiled.sizeBytes,
+          outputName: buildOutputFilename(file.name, options.outputFormat),
+          droppedFrames: droppedCount,
+          reductionBadge: badge,
+        };
+      } finally {
+        extracted.forEach((f) => URL.revokeObjectURL(f.previewUrl));
+      }
+    }
+
+    return this.runExclusive(async () => {
+      onProgress?.(10, 'Initializing FFmpeg optimizer…');
+      const ffmpeg = await this.load();
+      const nonce = `opt_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const inExt = file.name.split('.').pop()?.toLowerCase() || 'gif';
+      const outExt = options.outputFormat === 'APNG' ? 'apng' : options.outputFormat.toLowerCase();
+      const inName = `${nonce}_in.${inExt}`;
+      const outName = `${nonce}_out.${outExt}`;
+
+      try {
+        await ffmpeg.writeFile(inName, await fetchFile(file));
+
+        const runOnce = async (
+          colors: number,
+          lossy: number,
+          maxW: number | undefined,
+          drop: 'none' | 'every2' | 'every3' | 'every4'
+        ): Promise<Uint8Array> => {
+          try {
+            await ffmpeg.deleteFile(outName);
+          } catch {}
+          const args = buildGifOptimizeArgs({
+            inputName: inName,
+            outputName: outName,
+            outputFormat: options.outputFormat,
+            maxColors: colors,
+            lossyLevel: lossy,
+            dither: options.dither,
+            frameDrop: drop,
+            transparencyOpt: options.transparencyOpt,
+            maxWidth: maxW,
+            loopCount: options.loopCount ?? 0,
+          });
+          const code = await ffmpeg.exec(args);
+          if (code !== 0) {
+            throw new Error(`Optimization failed with FFmpeg exit code ${code}`);
+          }
+          const raw = await ffmpeg.readFile(outName);
+          return raw instanceof Uint8Array ? new Uint8Array(raw) : new TextEncoder().encode(String(raw));
+        };
+
+        onProgress?.(35, 'Running optimization pass 1…');
+        const effectiveDrop: 'none' | 'every2' | 'every3' | 'every4' =
+          options.frameDrop === 'duplicates' ? 'none' : options.frameDrop;
+        let bestBytes = await runOnce(
+          options.maxColors,
+          options.lossyLevel,
+          options.maxWidth,
+          effectiveDrop
+        );
+
+        // Optional Target Max File Size solver (up to 3 adaptive tightening passes)
+        if (options.targetMaxSizeKb && options.targetMaxSizeKb > 0) {
+          const targetBytes = options.targetMaxSizeKb * 1024;
+          let curColors = options.maxColors;
+          let curLossy = options.lossyLevel;
+          let curMaxW = options.maxWidth;
+          let curDrop: 'none' | 'every2' | 'every3' | 'every4' = effectiveDrop;
+
+          for (let pass = 1; pass <= 3 && bestBytes.byteLength > targetBytes; pass++) {
+            onProgress?.(
+              45 + pass * 15,
+              `Target-size solver pass ${pass + 1}/4 (${Math.round(bestBytes.byteLength / 1024)} KB → ≤${options.targetMaxSizeKb} KB)…`
+            );
+            curColors = Math.max(16, Math.round(curColors * 0.6));
+            curLossy = Math.min(200, curLossy + 55);
+            if (pass >= 2 && curDrop === 'none') curDrop = 'every2';
+            if (pass >= 3) curMaxW = curMaxW ? Math.max(240, Math.round(curMaxW * 0.75)) : 480;
+            const cand = await runOnce(curColors, curLossy, curMaxW, curDrop);
+            if (cand.byteLength < bestBytes.byteLength) {
+              bestBytes = cand;
+            }
+          }
+        }
+
+        const blob = new Blob([bestBytes.buffer as ArrayBuffer], {
+          type: this.getMimeType(outExt),
+        });
+        const { badge } = calculateReductionBadge(file.size, blob.size);
+        onProgress?.(100, 'Optimization complete');
+
+        return {
+          blob,
+          url: URL.createObjectURL(blob),
+          sizeBytes: blob.size,
+          outputName: buildOutputFilename(file.name, options.outputFormat),
+          reductionBadge: badge,
+        };
+      } finally {
+        try {
+          await ffmpeg.deleteFile(inName);
+        } catch {}
+        try {
+          await ffmpeg.deleteFile(outName);
+        } catch {}
+      }
+    });
+  }
+
+  /**
+   * Salvages and repairs malformed, truncated, or corrupted GIF, WebP, APNG, or video files
+   * using tolerant FFmpeg decoding & clean container/palette reconstruction.
+   */
+  public async repairMediaFile(
+    file: File,
+    targetFormat: 'GIF' | 'WEBP' | 'APNG' | 'MP4',
+    onProgress?: (pct: number) => void
+  ): Promise<{
+    blob: Blob;
+    url: string;
+    sizeBytes: number;
+    outputName: string;
+    diagnostics: string;
+    streamMetadata?: StreamMetadataSummary;
+  }> {
+    return this.runExclusive(async () => {
+      onProgress?.(12);
+      const ffmpeg = await this.load();
+      const nonce = `repair_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const inExt = file.name.split('.').pop()?.toLowerCase() || 'bin';
+      const outExt = targetFormat === 'APNG' ? 'apng' : targetFormat.toLowerCase();
+      const inName = `${nonce}_in.${inExt}`;
+      const outName = `${nonce}_repaired.${outExt}`;
+      this.logRingBuffer = [];
+
+      try {
+        await ffmpeg.writeFile(inName, await fetchFile(file));
+        onProgress?.(35);
+        const args = buildRepairMediaArgs(inName, outName, targetFormat);
+        const exitCode = await ffmpeg.exec(args);
+        if (exitCode !== 0) {
+          const tail = this.logRingBuffer.slice(-4).join(' | ');
+          throw new Error(
+            `Could not recover valid frames from this file (exit ${exitCode})${tail ? `: ${tail}` : ''}`
+          );
+        }
+        onProgress?.(85);
+        const raw = await ffmpeg.readFile(outName);
+        const bytes = raw instanceof Uint8Array ? new Uint8Array(raw) : new TextEncoder().encode(String(raw));
+        if (bytes.byteLength === 0) {
+          throw new Error('Repair produced an empty file; source stream may be completely unrecoverable.');
+        }
+
+        const blob = new Blob([bytes.buffer as ArrayBuffer], { type: this.getMimeType(outExt) });
+        const meta = parseFFmpegStreamMetadata(this.logRingBuffer);
+        const frameMatch = this.logRingBuffer.join('\n').match(/frame=\s*(\d+)/g);
+        const lastFrameCount = frameMatch ? frameMatch[frameMatch.length - 1].replace(/\D+/g, '') : null;
+        const diagParts = [
+          lastFrameCount ? `Recovered ${lastFrameCount} frames` : 'Stream rebuilt cleanly',
+          meta.resolution ? meta.resolution : null,
+          `Re-muxed to ${targetFormat}`,
+        ].filter(Boolean);
+
+        onProgress?.(100);
+        const stem = file.name.replace(/\.[^/.]+$/, '') || 'repaired';
+        return {
+          blob,
+          url: URL.createObjectURL(blob),
+          sizeBytes: blob.size,
+          outputName: `${stem}_repaired.${outExt}`,
+          diagnostics: diagParts.join(' · '),
+          streamMetadata: meta,
+        };
+      } finally {
+        try {
+          await ffmpeg.deleteFile(inName);
+        } catch {}
+        try {
+          await ffmpeg.deleteFile(outName);
+        } catch {}
+      }
+    });
+  }
+
+  /**
+   * Executes a custom serialized FFmpeg WASM workflow inside Stator's exclusive mutex.
+   */
+  public async runCustomJob<T>(
+    task: (ffmpeg: FFmpeg, helpers: { getLogs: () => string[]; clearRing: () => void; threads: number }) => Promise<T>
+  ): Promise<T> {
+    return this.runExclusive(async () => {
+      const ffmpeg = await this.load();
+      this.logRingBuffer = [];
+      return task(ffmpeg, {
+        getLogs: () => [...this.logRingBuffer],
+        clearRing: () => {
+          this.logRingBuffer = [];
+        },
+        threads: this.getAllocatedThreads(),
+      });
     });
   }
 }

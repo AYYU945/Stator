@@ -45,6 +45,7 @@ export interface ToggleSwitchProps {
   ariaLabel: string;
   title?: string;
   silent?: boolean;
+  disabled?: boolean;
 }
 
 export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
@@ -53,6 +54,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   ariaLabel,
   title,
   silent = false,
+  disabled = false,
 }) => {
   return (
     <motion.button
@@ -61,12 +63,14 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
       aria-checked={checked}
       aria-label={ariaLabel}
       title={title}
-      whileTap={{ scale: 0.94 }}
+      disabled={disabled}
+      whileTap={disabled ? undefined : { scale: 0.94 }}
       onClick={() => {
+        if (disabled) return;
         if (!silent) playUiSound('tick');
         onChange(!checked);
       }}
-      className={`w-10 h-[22px] rounded-full p-0.5 transition-colors duration-200 ease-out cursor-pointer shrink-0 flex items-center border ${
+      className={`w-10 h-[22px] rounded-full p-0.5 transition-colors duration-200 ease-out cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 flex items-center border ${
         checked
           ? 'justify-end bg-[var(--stator-cta-bg)] border-[var(--stator-cta-bg)]'
           : 'justify-start bg-[var(--stator-surface-2)] border-[var(--stator-border-control)]'

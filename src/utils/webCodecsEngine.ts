@@ -85,6 +85,22 @@ export function canUseWebCodecsForJob(
     if (adj && (Math.abs(adj.temperature) >= 1 || adj.sharpen >= 1)) {
       return { eligible: false, reason: 'Temperature/sharpen color filters require FFmpeg.' };
     }
+    if (preset.flipV || preset.reversePlayback || Math.abs(preset.customAngle || 0) >= 0.5) {
+      return { eligible: false, reason: 'Vertical flip, custom angle rotation, and reverse require FFmpeg.' };
+    }
+    if (preset.videoDeinterlace || preset.videoStabilize) {
+      return { eligible: false, reason: 'De-interlace and video stabilization require FFmpeg.' };
+    }
+    if (
+      preset.effects &&
+      (preset.effects.colorMode !== 'none' ||
+        Math.abs(preset.effects.hueRotate || 0) >= 1 ||
+        preset.effects.stylePreset !== 'none' ||
+        (preset.effects.noiseAmount || 0) >= 1 ||
+        (preset.effects.borderWidthPx || 0) > 0)
+    ) {
+      return { eligible: false, reason: 'Stylized video effects require FFmpeg filter graph.' };
+    }
   }
 
   return { eligible: true };

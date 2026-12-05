@@ -18,6 +18,18 @@ import { LegalRoute, legalRouteToPath, parseLegalRoute } from './lib/links.ts';
 const GifStudioPanel = lazy(() =>
   import('./components/GifStudioPanel.tsx').then((m) => ({ default: m.GifStudioPanel }))
 );
+const DesignLabPanel = lazy(() =>
+  import('./components/DesignLabPanel.tsx').then((m) => ({ default: m.DesignLabPanel }))
+);
+const MotionLabPanel = lazy(() =>
+  import('./components/MotionLabPanel.tsx').then((m) => ({ default: m.MotionLabPanel }))
+);
+const AudioLabPanel = lazy(() =>
+  import('./components/AudioLabPanel.tsx').then((m) => ({ default: m.AudioLabPanel }))
+);
+const PdfDevLabPanel = lazy(() =>
+  import('./components/PdfDevLabPanel.tsx').then((m) => ({ default: m.PdfDevLabPanel }))
+);
 const QualityLabView = lazy(() =>
   import('./components/QualityLabView.tsx').then((m) => ({ default: m.QualityLabView }))
 );
@@ -50,6 +62,11 @@ import { playUiSound } from './lib/uiSound.ts';
 import { AnimatedCheckmark } from './components/ui/Primitives.tsx';
 import { NavToolId } from './types/settings.ts';
 import { ProjectType } from './types/project.ts';
+import { GifStudioTabId } from './components/gif-studio/types.ts';
+import type { DesignLabTabId } from './components/DesignLabPanel.tsx';
+import type { MotionLabTabId } from './components/MotionLabPanel.tsx';
+import type { AudioLabTabId } from './components/AudioLabPanel.tsx';
+import type { PdfDevLabTabId } from './components/PdfDevLabPanel.tsx';
 import { IncomingMediaInput, useConversionQueue } from './hooks/useConversionQueue.ts';
 import { useProjectWorkspace } from './hooks/useProjectWorkspace.ts';
 import { isPipelineCompatibleWithCategory } from './lib/pipelineRecipes.ts';
@@ -73,6 +90,10 @@ const VIEW_TITLES: Record<NavToolId, string> = {
   images: 'Image Studio',
   audio: 'Audio Studio',
   'gif-studio': 'GIF & Animation',
+  'design-lab': 'Design Lab',
+  'motion-lab': 'Motion Lab',
+  'audio-lab': 'Audio Workshop',
+  'pdf-dev-lab': 'PDF & Dev Lab',
   batch: 'Batch Queue',
   'quality-lab': 'Quality Lab',
   pipelines: 'Smart Pipelines',
@@ -84,8 +105,12 @@ const VIEW_TITLES: Record<NavToolId, string> = {
 const TRACKABLE_TOOL_IDS = new Set<NavToolId>([
   'video',
   'gif-studio',
+  'motion-lab',
   'images',
+  'design-lab',
   'audio',
+  'audio-lab',
+  'pdf-dev-lab',
   'converter',
   'compressor',
   'batch',
@@ -98,6 +123,11 @@ export default function App() {
   const { settings, updateSettings, resetSettings } = useStatorSettings();
 
   const [activeNav, setActiveNav] = useState<NavToolId>('home');
+  const [gifStudioTab, setGifStudioTab] = useState<GifStudioTabId>('maker');
+  const [designLabTab, setDesignLabTab] = useState<DesignLabTabId>('bg-remover');
+  const [motionLabTab, setMotionLabTab] = useState<MotionLabTabId>('timed-text');
+  const [audioLabTab, setAudioLabTab] = useState<AudioLabTabId>('recorder');
+  const [pdfDevLabTab, setPdfDevLabTab] = useState<PdfDevLabTabId>('pdf');
   const [activeStageItemId, setActiveStageItemId] = useState<string | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -298,6 +328,61 @@ export default function App() {
       const match = queue.find((q) => q.typeCategory === 'audio');
       if (match) setActiveStageItemId(match.id);
     }
+  };
+
+  const handleOpenGifStudioTab = (tab: GifStudioTabId) => {
+    exitLegalRoute();
+    setGifStudioTab(tab);
+    setActiveNav('gif-studio');
+    const nextRecent: NavToolId[] = [
+      'gif-studio' as NavToolId,
+      ...settings.recentTools.filter((t) => t !== 'gif-studio'),
+    ].slice(0, 6);
+    updateSettings({ recentTools: nextRecent });
+  };
+
+  const handleOpenDesignLabTab = (tab: DesignLabTabId) => {
+    exitLegalRoute();
+    setDesignLabTab(tab);
+    setActiveNav('design-lab');
+    const nextRecent: NavToolId[] = [
+      'design-lab' as NavToolId,
+      ...settings.recentTools.filter((t) => t !== 'design-lab'),
+    ].slice(0, 6);
+    updateSettings({ recentTools: nextRecent });
+  };
+
+  const handleOpenMotionLabTab = (tab: MotionLabTabId) => {
+    exitLegalRoute();
+    setMotionLabTab(tab);
+    setActiveNav('motion-lab');
+    const nextRecent: NavToolId[] = [
+      'motion-lab' as NavToolId,
+      ...settings.recentTools.filter((t) => t !== 'motion-lab'),
+    ].slice(0, 6);
+    updateSettings({ recentTools: nextRecent });
+  };
+
+  const handleOpenAudioLabTab = (tab: AudioLabTabId) => {
+    exitLegalRoute();
+    setAudioLabTab(tab);
+    setActiveNav('audio-lab');
+    const nextRecent: NavToolId[] = [
+      'audio-lab' as NavToolId,
+      ...settings.recentTools.filter((t) => t !== 'audio-lab'),
+    ].slice(0, 6);
+    updateSettings({ recentTools: nextRecent });
+  };
+
+  const handleOpenPdfDevLabTab = (tab: PdfDevLabTabId) => {
+    exitLegalRoute();
+    setPdfDevLabTab(tab);
+    setActiveNav('pdf-dev-lab');
+    const nextRecent: NavToolId[] = [
+      'pdf-dev-lab' as NavToolId,
+      ...settings.recentTools.filter((t) => t !== 'pdf-dev-lab'),
+    ].slice(0, 6);
+    updateSettings({ recentTools: nextRecent });
   };
 
   const handleCreateNewProject = async (type: ProjectType) => {
@@ -590,10 +675,13 @@ export default function App() {
                 onResizeRight={(rightPanelWidth) => updateSettings({ rightPanelWidth })}
                 showCheckerboardDefault={settings.showCheckerboardDefault}
                 wasmLoadProgress={wasmLoadProgress}
+                onOpenInGifStudio={handleOpenGifStudioTab}
                 onToast={showToast}
               />
             ) : activeNav === 'gif-studio' ? (
               <GifStudioPanel
+                initialTab={gifStudioTab}
+                onOpenFileInStudio={(file) => void handleIncomingMediaFiles([file])}
                 onToast={showToast}
                 onApplyCreatorRecipe={(recipeSettings, label, targetFormat) => {
                   handleApplyPreset(recipeSettings, null);
@@ -601,8 +689,8 @@ export default function App() {
                     setQueue((prev) =>
                       prev.map((item) => {
                         if (item.status !== 'ready') return item;
-                        const isImageTarget = ['AVIF', 'WEBP', 'PNG', 'JPEG'].includes(targetFormat);
-                        const isVideoTarget = ['MP4', 'WEBM', 'MOV', 'GIF'].includes(targetFormat);
+                        const isImageTarget = ['AVIF', 'WEBP', 'PNG', 'JPEG', 'GIF', 'APNG'].includes(targetFormat);
+                        const isVideoTarget = ['MP4', 'WEBM', 'MOV', 'GIF', 'APNG', 'WEBP', 'AVIF'].includes(targetFormat);
                         if (
                           (item.typeCategory === 'image' && isImageTarget) ||
                           (item.typeCategory === 'video' && isVideoTarget)
@@ -621,6 +709,34 @@ export default function App() {
                   showToast(`Applied ${label}`);
                 }}
               />
+            ) : activeNav === 'design-lab' ? (
+              <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+                <DesignLabPanel
+                  initialTab={designLabTab}
+                  onOpenFileInStudio={(file) => void handleIncomingMediaFiles([file])}
+                  onToast={showToast}
+                />
+              </div>
+            ) : activeNav === 'motion-lab' ? (
+              <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+                <MotionLabPanel
+                  initialTab={motionLabTab}
+                  onOpenFileInStudio={(file) => void handleIncomingMediaFiles([file])}
+                  onToast={showToast}
+                />
+              </div>
+            ) : activeNav === 'audio-lab' ? (
+              <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+                <AudioLabPanel
+                  initialTab={audioLabTab}
+                  onOpenFileInStudio={(file) => void handleIncomingMediaFiles([file])}
+                  onToast={showToast}
+                />
+              </div>
+            ) : activeNav === 'pdf-dev-lab' ? (
+              <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+                <PdfDevLabPanel initialTab={pdfDevLabTab} onToast={showToast} />
+              </div>
             ) : activeNav === 'quality-lab' ? (
               <QualityLabView
                 queue={queue}
@@ -726,6 +842,11 @@ export default function App() {
           readyCount={readyCount}
           activeNav={activeNav}
           onSelectNav={handleSelectNav}
+          onOpenGifStudioTab={handleOpenGifStudioTab}
+          onOpenDesignLabTab={handleOpenDesignLabTab}
+          onOpenMotionLabTab={handleOpenMotionLabTab}
+          onOpenAudioLabTab={handleOpenAudioLabTab}
+          onOpenPdfDevLabTab={handleOpenPdfDevLabTab}
           onNavigateLegal={(r) => navigateLegal(r)}
           onCreateBlankProject={() => void handleCreateNewProject('blank')}
           onChooseFiles={() => globalFileInputRef.current?.click()}

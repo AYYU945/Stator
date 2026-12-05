@@ -44,12 +44,27 @@ function getAspectCropFilter(
   }
 }
 
-function getRotationFilters(rotation?: PresetSettings['rotation'], flipH?: boolean): string[] {
+function getRotationFilters(
+  rotation?: PresetSettings['rotation'],
+  flipH?: boolean,
+  flipV?: boolean,
+  customAngle?: number,
+  rotateFillColor?: string
+): string[] {
   const filters: string[] = [];
   if (rotation === 90) filters.push('transpose=1');
   else if (rotation === 180) filters.push('hflip', 'vflip');
   else if (rotation === 270) filters.push('transpose=2');
   if (flipH) filters.push('hflip');
+  if (flipV) filters.push('vflip');
+  if (typeof customAngle === 'number' && Math.abs(customAngle) >= 0.5) {
+    const rad = ((customAngle * Math.PI) / 180).toFixed(4);
+    const fill =
+      rotateFillColor && rotateFillColor !== 'transparent'
+        ? rotateFillColor.replace('#', '0x')
+        : 'black@0';
+    filters.push(`rotate=${rad}:fillcolor=${fill}`);
+  }
   return filters;
 }
 
@@ -72,31 +87,70 @@ function getScaleFilter(resolution?: PresetSettings['videoResolution']): string 
 
 export function getVideoToneFilters(preset?: PresetSettings): string[] {
   const adj = preset?.adjustments;
-  if (!adj) return [];
+  const fx = preset?.effects;
   const filters: string[] = [];
 
-  if (adj.exposure !== 0 || adj.contrast !== 0 || adj.saturation !== 0) {
-    const brightness = Math.max(-0.5, Math.min(0.5, adj.exposure / 200)).toFixed(2);
-    const contrast = Math.max(0.2, Math.min(2.0, 1 + adj.contrast / 100)).toFixed(2);
-    const saturation = Math.max(0, Math.min(2.5, 1 + adj.saturation / 100)).toFixed(2);
-    filters.push(`eq=brightness=${brightness}:contrast=${contrast}:saturation=${saturation}`);
+  if (adj) {
+    if (adj.exposure !== 0 || adj.contrast !== 0 || adj.saturation !== 0) {
+      const brightness = Math.max(-0.5, Math.min(0.5, adj.exposure / 200)).toFixed(2);
+      const contrast = Math.max(0.2, Math.min(2.0, 1 + adj.contrast / 100)).toFixed(2);
+      const saturation = Math.max(0, Math.min(2.5, 1 + adj.saturation / 100)).toFixed(2);
+      filters.push(`eq=brightness=${brightness}:contrast=${contrast}:saturation=${saturation}`);
+    }
+
+    if (Math.abs(adj.temperature) >= 1) {
+      const shift = Math.max(-0.35, Math.min(0.35, (adj.temperature / 100) * 0.25));
+      const rs = shift.toFixed(3);
+      const bs = (-shift).toFixed(3);
+      filters.push(`colorbalance=rs=${rs}:rm=${rs}:bs=${bs}:bm=${bs}`);
+    }
+
+    if (adj.sharpen >= 1) {
+      const amount = Math.min(1.5, (adj.sharpen / 100) * 1.25).toFixed(2);
+      filters.push(`unsharp=5:5:${amount}:5:5:0`);
+    }
+
+    if (adj.blur >= 0.5) {
+      const radius = Math.max(1, Math.min(8, Math.round(adj.blur)));
+      filters.push(`boxblur=${radius}:1`);
+    }
   }
 
-  if (Math.abs(adj.temperature) >= 1) {
-    const shift = Math.max(-0.35, Math.min(0.35, (adj.temperature / 100) * 0.25));
-    const rs = shift.toFixed(3);
-    const bs = (-shift).toFixed(3);
-    filters.push(`colorbalance=rs=${rs}:rm=${rs}:bs=${bs}:bm=${bs}`);
-  }
+  if (fx) {
+    if (fx.colorMode === 'grayscale') {
+      filters.push('hue=s=0');
+    } else if (fx.colorMode === 'sepia') {
+      filters.push('colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131');
+    } else if (fx.colorMode === 'monochrome') {
+      filters.push('hue=s=0,eq=contrast=2.5');
+    } else if (fx.colorMode === 'invert') {
+      filters.push('negate');
+    }
 
-  if (adj.sharpen >= 1) {
-    const amount = Math.min(1.5, (adj.sharpen / 100) * 1.25).toFixed(2);
-    filters.push(`unsharp=5:5:${amount}:5:5:0`);
-  }
+    if (Math.abs(fx.hueRotate || 0) >= 1) {
+      filters.push(`hue=h=${Math.round(fx.hueRotate)}`);
+    }
 
-  if (adj.blur >= 0.5) {
-    const radius = Math.max(1, Math.min(8, Math.round(adj.blur)));
-    filters.push(`boxblur=${radius}:1`);
+    if (fx.stylePreset === 'vintage') {
+      filters.push('curves=vintage');
+    } else if (fx.stylePreset === 'noir') {
+      filters.push('hue=s=0,eq=contrast=1.45:brightness=-0.04');
+    } else if (fx.stylePreset === 'lomo') {
+      filters.push('eq=contrast=1.35:saturation=1.35');
+    } else if (fx.stylePreset === 'polaroid') {
+      filters.push('eq=brightness=0.06:contrast=0.95,colorbalance=rs=0.08:gs=0.03:bs=-0.05');
+    }
+
+    if ((fx.noiseAmount || 0) >= 2) {
+      const strength = Math.max(2, Math.min(40, Math.round((fx.noiseAmount / 100) * 35)));
+      filters.push(`noise=alls=${strength}:allf=t+u`);
+    }
+
+    if ((fx.borderWidthPx || 0) > 0) {
+      const bw = Math.min(80, Math.round(fx.borderWidthPx));
+      const color = (fx.borderColor || '#FFFFFF').replace('#', '0x');
+      filters.push(`pad=iw+${bw * 2}:ih+${bw * 2}:${bw}:${bw}:${color}`);
+    }
   }
 
   return filters;
@@ -104,7 +158,10 @@ export function getVideoToneFilters(preset?: PresetSettings): string[] {
 
 function buildAtempoChain(speed: number): string[] {
   if (!Number.isFinite(speed) || Math.abs(speed - 1) < 0.01) return [];
-  const clamped = Math.max(0.25, Math.min(2.0, speed));
+  const clamped = Math.max(0.25, Math.min(4.0, speed));
+  if (clamped > 2.0) {
+    return ['atempo=2.0', `atempo=${(clamped / 2.0).toFixed(2)}`];
+  }
   if (clamped >= 0.5) {
     return [`atempo=${clamped.toFixed(2)}`];
   }
@@ -158,6 +215,9 @@ function buildAudioFilterChain(preset?: PresetSettings, durationSeconds?: number
   if (typeof preset?.playbackSpeed === 'number' && Math.abs(preset.playbackSpeed - 1) >= 0.01) {
     filters.push(...buildAtempoChain(preset.playbackSpeed));
   }
+  if (preset?.reversePlayback) {
+    filters.push('areverse');
+  }
 
   return filters;
 }
@@ -197,13 +257,20 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
     if (preset?.audioMetaAlbum?.trim()) metadataArgs.push('-metadata', `album=${preset.audioMetaAlbum.trim()}`);
   }
 
-  const rotFilters = getRotationFilters(preset?.rotation, preset?.flipH);
+  const rotFilters = getRotationFilters(
+    preset?.rotation,
+    preset?.flipH,
+    preset?.flipV,
+    preset?.customAngle,
+    preset?.rotateFillColor
+  );
   const aspectCropFilter = getAspectCropFilter(preset?.aspectCrop, preset?.cropRect);
   const toneFilters = getVideoToneFilters(preset);
   const speedFilter =
     typeof preset?.playbackSpeed === 'number' && Math.abs(preset.playbackSpeed - 1) >= 0.01
-      ? `setpts=PTS/${Math.max(0.25, Math.min(2, preset.playbackSpeed)).toFixed(2)}`
+      ? `setpts=PTS/${Math.max(0.25, Math.min(4.0, preset.playbackSpeed)).toFixed(2)}`
       : '';
+  const reverseVideoFilter = preset?.reversePlayback ? 'reverse' : '';
 
   const audioBitrate = preset?.audioBitrate || '192k';
   const channelArgs: string[] = [];
@@ -224,6 +291,7 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
   const threadArgs = ['-threads', Math.max(1, Math.min(8, threads || 4)).toString()];
 
   const isAudioTarget = ['MP3', 'AAC', 'FLAC', 'OGG', 'WAV'].includes(cleanTarget);
+  const isAnimImageTarget = ['GIF', 'APNG', 'WEBP', 'AVIF'].includes(cleanTarget);
 
   let targetBitrateKbps: number | undefined;
   let adaptiveAudioBitrate: string | undefined;
@@ -231,7 +299,7 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
 
   if (
     !isAudioTarget &&
-    cleanTarget !== 'GIF' &&
+    !isAnimImageTarget &&
     typeof preset?.targetMaxSizeMb === 'number' &&
     preset.targetMaxSizeMb > 0 &&
     typeof durationSeconds === 'number' &&
@@ -260,12 +328,18 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
   const effectiveVideoResolution = adaptiveResolution || preset?.videoResolution;
   const videoScaleFilter = getScaleFilter(effectiveVideoResolution);
 
+  const cleanupFilters: string[] = [];
+  if (preset?.videoDeinterlace) cleanupFilters.push('yadif');
+  if (preset?.videoStabilize) cleanupFilters.push('deshake');
+
   const combinedVideoFilter = [
+    ...cleanupFilters,
     ...rotFilters,
     aspectCropFilter,
     videoScaleFilter,
     ...toneFilters,
     speedFilter,
+    reverseVideoFilter,
   ]
     .filter(Boolean)
     .join(',');
@@ -292,7 +366,7 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
 
   const canRemux =
     !isAudioTarget &&
-    cleanTarget !== 'GIF' &&
+    !isAnimImageTarget &&
     !hasVideoTransform &&
     !hasAudioTransform &&
     (((normInputExt === 'mkv' || normInputExt === 'mov' || normInputExt === 'm4v') &&
@@ -302,39 +376,160 @@ export function buildFFmpegTranscodeArgs(input: BuildFFmpegArgsInput): BuiltFFmp
 
   const remuxArgs = canRemux ? ['-i', inputName, '-c', 'copy', ...metadataArgs, outputName] : null;
 
-  if (cleanTarget === 'GIF') {
+  if (isAnimImageTarget) {
     let scaleH = '480';
     if (preset?.videoResolution === '4K') scaleH = '2160';
     else if (preset?.videoResolution === '2K') scaleH = '1440';
     else if (preset?.videoResolution === '1080p') scaleH = '1080';
     else if (preset?.videoResolution === '720p') scaleH = '720';
+    else if (preset?.videoResolution === 'original' && ['gif', 'webp', 'apng', 'png'].includes(normInputExt)) {
+      scaleH = 'ih';
+    }
+
     const fps =
       preset?.gifFps ||
       (preset?.fpsLimiter !== 'original' && preset?.fpsLimiter ? preset.fpsLimiter : '15');
-    const dither = preset?.gifDither || 'sierra2_4a';
-    const ditherOpt =
-      dither === 'none'
-        ? 'dither=none'
-        : dither === 'bayer'
-        ? 'dither=bayer:bayer_scale=3'
-        : 'dither=sierra2_4a';
-    const baseChain = [
+    const loopCount = Math.max(0, Math.min(99, Math.round(preset?.gifLoopCount ?? 0)));
+    const frameDropFilter =
+      preset?.gifFrameDrop === 'every2'
+        ? "select='not(mod(n,2))',setpts=N/FRAME_RATE/TB"
+        : preset?.gifFrameDrop === 'every3'
+        ? "select='not(mod(n,3))',setpts=N/FRAME_RATE/TB"
+        : preset?.gifFrameDrop === 'every4'
+        ? "select='not(mod(n,4))',setpts=N/FRAME_RATE/TB"
+        : '';
+
+    const scaleExpr = scaleH === 'ih' ? '' : `scale=-2:${scaleH}:flags=lanczos`;
+    const baseChainParts = [
       `fps=${fps}`,
+      frameDropFilter || null,
       ...rotFilters,
       aspectCropFilter || null,
       ...toneFilters,
-      `scale=-2:${scaleH}:flags=lanczos`,
-    ]
-      .filter(Boolean)
-      .join(',');
-    const gifFilter =
-      preset?.gifLoopMode === 'boomerang'
-        ? `${baseChain},split[fwd][rev0];[rev0]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse=${ditherOpt}`
-        : `${baseChain},split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse=${ditherOpt}`;
+      speedFilter || null,
+      scaleExpr || null,
+      preset?.gifLoopMode === 'reverse' || preset?.reversePlayback ? 'reverse' : null,
+    ].filter(Boolean);
+    const baseChain = baseChainParts.join(',');
 
+    if (cleanTarget === 'GIF') {
+      const maxColors = Math.max(2, Math.min(256, Math.round(preset?.gifMaxColors ?? 256)));
+      const dither = preset?.gifDither || 'sierra2_4a';
+      const lossy = Math.max(0, Math.min(200, preset?.gifLossyLevel ?? 0));
+      const bayerScale = lossy > 80 ? 1 : lossy > 30 ? 2 : 3;
+      const ditherOpt =
+        dither === 'none'
+          ? 'dither=none'
+          : dither === 'bayer'
+          ? `dither=bayer:bayer_scale=${bayerScale}`
+          : dither === 'floyd_steinberg'
+          ? 'dither=floyd_steinberg'
+          : 'dither=sierra2_4a';
+      const diffOpt = preset?.gifTransparencyOpt !== false ? ':diff_mode=rectangle' : '';
+      const statsMode = preset?.gifTransparencyOpt !== false ? 'stats_mode=diff' : 'stats_mode=full';
+      const paletteSpec = `palettegen=max_colors=${maxColors}:reserve_transparent=1:${statsMode}`;
+      const gifFilter =
+        preset?.gifLoopMode === 'boomerang'
+          ? `${baseChain},split[fwd][rev0];[rev0]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0,split[s0][s1];[s0]${paletteSpec}[p];[s1][p]paletteuse=${ditherOpt}${diffOpt}`
+          : `${baseChain},split[s0][s1];[s0]${paletteSpec}[p];[s1][p]paletteuse=${ditherOpt}${diffOpt}`;
+
+      return {
+        remuxArgs: null,
+        transcodeArgs: [
+          ...trimArgs,
+          '-i',
+          inputName,
+          '-vf',
+          gifFilter,
+          '-loop',
+          String(loopCount),
+          ...metadataArgs,
+          outputName,
+        ],
+        isAudioOnly: false,
+      };
+    }
+
+    if (cleanTarget === 'APNG') {
+      const apngFilter =
+        preset?.gifLoopMode === 'boomerang'
+          ? `${baseChain},split[fwd][rev0];[rev0]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0`
+          : baseChain;
+      return {
+        remuxArgs: null,
+        transcodeArgs: [
+          ...trimArgs,
+          '-i',
+          inputName,
+          '-vf',
+          apngFilter,
+          '-f',
+          'apng',
+          '-plays',
+          String(loopCount),
+          ...metadataArgs,
+          outputName,
+        ],
+        isAudioOnly: false,
+      };
+    }
+
+    if (cleanTarget === 'WEBP') {
+      const webpQ = Math.max(10, Math.min(100, Math.round(preset?.imageQuality ?? 80)));
+      const webpFilter =
+        preset?.gifLoopMode === 'boomerang'
+          ? `${baseChain},split[fwd][rev0];[rev0]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0`
+          : baseChain;
+      return {
+        remuxArgs: null,
+        transcodeArgs: [
+          ...trimArgs,
+          '-i',
+          inputName,
+          '-vf',
+          webpFilter,
+          '-c:v',
+          'libwebp',
+          '-lossless',
+          '0',
+          '-q:v',
+          String(webpQ),
+          '-loop',
+          String(loopCount),
+          '-an',
+          ...metadataArgs,
+          outputName,
+        ],
+        isAudioOnly: false,
+      };
+    }
+
+    // Animated AVIF (AV1 sequence)
+    const avifCrf = Math.max(18, Math.min(52, Math.round(63 - ((preset?.imageQuality ?? 75) / 100) * 40)));
+    const avifFilter =
+      preset?.gifLoopMode === 'boomerang'
+        ? `${baseChain},split[fwd][rev0];[rev0]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0,format=yuv420p`
+        : `${baseChain},format=yuv420p`;
     return {
       remuxArgs: null,
-      transcodeArgs: [...trimArgs, '-i', inputName, '-vf', gifFilter, '-loop', '0', ...metadataArgs, outputName],
+      transcodeArgs: [
+        ...trimArgs,
+        '-i',
+        inputName,
+        '-vf',
+        avifFilter,
+        '-c:v',
+        'libaom-av1',
+        '-crf',
+        String(avifCrf),
+        '-cpu-used',
+        '6',
+        '-still-picture',
+        '0',
+        '-an',
+        ...metadataArgs,
+        outputName,
+      ],
       isAudioOnly: false,
     };
   }
@@ -724,4 +919,135 @@ export function parseFFmpegStreamMetadata(logLines: string[]): StreamMetadataSum
   }
 
   return summary;
+}
+
+export interface GifOptimizeArgsOptions {
+  inputName: string;
+  outputName: string;
+  outputFormat: 'GIF' | 'WEBP' | 'APNG';
+  maxColors: number; // 2..256
+  lossyLevel: number; // 0..200
+  dither: 'sierra2_4a' | 'floyd_steinberg' | 'bayer' | 'none';
+  frameDrop: 'none' | 'every2' | 'every3' | 'every4';
+  transparencyOpt: boolean;
+  maxWidth?: number;
+  loopCount?: number;
+}
+
+/**
+ * Pure FFmpeg argument builder for the Ezgif-parity Animation Optimizer.
+ */
+export function buildGifOptimizeArgs(opts: GifOptimizeArgsOptions): string[] {
+  const maxColors = Math.max(2, Math.min(256, Math.round(opts.maxColors || 128)));
+  const lossy = Math.max(0, Math.min(200, Math.round(opts.lossyLevel || 0)));
+  const loopCount = Math.max(0, Math.min(99, Math.round(opts.loopCount ?? 0)));
+
+  const filters: string[] = [];
+  if (opts.frameDrop === 'every2') {
+    filters.push("select='not(mod(n,2))'", 'setpts=PTS/0.5');
+  } else if (opts.frameDrop === 'every3') {
+    filters.push("select='not(mod(n,3))'", 'setpts=PTS/0.6667');
+  } else if (opts.frameDrop === 'every4') {
+    filters.push("select='not(mod(n,4))'", 'setpts=PTS/0.75');
+  }
+
+  if (opts.maxWidth && opts.maxWidth >= 64) {
+    const safeW = Math.floor(opts.maxWidth / 2) * 2;
+    filters.push(`scale='min(${safeW},iw)':-2:flags=lanczos`);
+  }
+
+  // Mild spatial smoothing at higher lossy values shrinks LZW/inter-frame entropy meaningfully
+  if (opts.outputFormat === 'GIF' && lossy >= 60) {
+    const lumaSpatial = Math.min(3.0, (lossy / 200) * 2.4).toFixed(2);
+    filters.push(`hqdn3d=${lumaSpatial}:${lumaSpatial}:1:1`);
+  }
+
+  const baseChain = filters.join(',');
+
+  if (opts.outputFormat === 'WEBP') {
+    const q = Math.max(15, Math.min(98, Math.round(92 - (lossy / 200) * 65)));
+    const args = ['-i', opts.inputName];
+    if (baseChain) args.push('-vf', baseChain);
+    args.push('-c:v', 'libwebp', '-lossless', '0', '-q:v', String(q), '-loop', String(loopCount), opts.outputName);
+    return args;
+  }
+
+  if (opts.outputFormat === 'APNG') {
+    const args = ['-i', opts.inputName];
+    if (baseChain) args.push('-vf', baseChain);
+    args.push('-f', 'apng', '-plays', String(loopCount), opts.outputName);
+    return args;
+  }
+
+  const bayerScale = lossy > 110 ? 1 : lossy > 45 ? 2 : 3;
+  const ditherOpt =
+    opts.dither === 'none'
+      ? 'dither=none'
+      : opts.dither === 'bayer'
+      ? `dither=bayer:bayer_scale=${bayerScale}`
+      : opts.dither === 'floyd_steinberg'
+      ? 'dither=floyd_steinberg'
+      : 'dither=sierra2_4a';
+  const diffOpt = opts.transparencyOpt ? ':diff_mode=rectangle' : '';
+  const statsMode = opts.transparencyOpt ? 'stats_mode=diff' : 'stats_mode=full';
+  const palette = `palettegen=max_colors=${maxColors}:reserve_transparent=1:${statsMode}`;
+  const fullGraph = baseChain
+    ? `${baseChain},split[s0][s1];[s0]${palette}[p];[s1][p]paletteuse=${ditherOpt}${diffOpt}`
+    : `split[s0][s1];[s0]${palette}[p];[s1][p]paletteuse=${ditherOpt}${diffOpt}`;
+
+  return ['-i', opts.inputName, '-vf', fullGraph, '-loop', String(loopCount), opts.outputName];
+}
+
+/**
+ * Pure FFmpeg tolerant salvage/repair command builder for broken GIF, WebP, APNG, or video files.
+ */
+export function buildRepairMediaArgs(
+  inputName: string,
+  outputName: string,
+  targetFormat: 'GIF' | 'WEBP' | 'APNG' | 'MP4'
+): string[] {
+  const tolerantHead = [
+    '-err_detect',
+    'ignore_err',
+    '-fflags',
+    '+genpts+igndts+discardcorrupt',
+    '-i',
+    inputName,
+  ];
+
+  if (targetFormat === 'GIF') {
+    return [
+      ...tolerantHead,
+      '-vf',
+      'split[s0][s1];[s0]palettegen=max_colors=256:reserve_transparent=1[p];[s1][p]paletteuse=dither=sierra2_4a',
+      '-loop',
+      '0',
+      outputName,
+    ];
+  }
+
+  if (targetFormat === 'WEBP') {
+    return [...tolerantHead, '-c:v', 'libwebp', '-lossless', '0', '-q:v', '85', '-loop', '0', outputName];
+  }
+
+  if (targetFormat === 'APNG') {
+    return [...tolerantHead, '-f', 'apng', '-plays', '0', outputName];
+  }
+
+  return [
+    ...tolerantHead,
+    '-c:v',
+    'libx264',
+    '-preset',
+    'fast',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-b:a',
+    '192k',
+    '-movflags',
+    '+faststart',
+    outputName,
+  ];
 }

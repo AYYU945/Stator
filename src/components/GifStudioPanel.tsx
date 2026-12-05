@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Film,
@@ -17,9 +17,13 @@ import {
   Copy,
   Grid,
   Upload,
+  Sliders,
+  Scissors,
+  Archive,
 } from 'lucide-react';
 import { ffmpegManager } from '../utils/ffmpegManager.ts';
 import { generateSpriteSheet } from '../utils/converter.ts';
+import { extractImagesFromZipArchive } from '../utils/spriteAndFrameTools.ts';
 import { probeImageEncoderSupport } from '../utils/formatCapabilities.ts';
 import { formatFileSize, PresetSettings, DEFAULT_PRESET_SETTINGS } from '../types/queue.ts';
 import {
@@ -32,20 +36,25 @@ import { STATOR_SPRING, STATOR_TRANSITION, getRowStaggerDelay } from '../lib/mot
 import { playUiSound } from '../lib/uiSound.ts';
 import {
   AnimatedCheckmark,
+  PrecisionSlider,
   ProgressBar,
   SegmentedControl,
 } from './ui/Primitives.tsx';
+import { GifStudioHandoff, GifStudioTabId, SequenceFrame } from './gif-studio/types.ts';
+import { VideoToAnimTab } from './gif-studio/VideoToAnimTab.tsx';
+import { FrameSplitterTab } from './gif-studio/FrameSplitterTab.tsx';
+import { OptimizerTab } from './gif-studio/OptimizerTab.tsx';
+import { SpriteSheetTab } from './gif-studio/SpriteSheetTab.tsx';
+import { ScreenRecorderTab } from './gif-studio/ScreenRecorderTab.tsx';
+import { RepairToolTab } from './gif-studio/RepairToolTab.tsx';
 
-interface SequenceFrame {
-  id: string;
-  file: File;
-  previewUrl: string;
-  durationMs: number;
-}
+export type { GifStudioTabId };
 
 export interface GifStudioPanelProps {
+  initialTab?: GifStudioTabId;
   onToast: (message: string) => void;
   onApplyCreatorRecipe: (settings: PresetSettings, label: string, targetFormat?: string) => void;
+  onOpenFileInStudio?: (file: File) => void;
 }
 
 const CREATOR_RECIPES: Array<{
@@ -71,11 +80,12 @@ const CREATOR_RECIPES: Array<{
   {
     id: 'discord-gif',
     title: 'Discord / Slack GIF (<10 MB)',
-    summary: '720p · 15fps · Bayer dither · Infinite loop',
+    summary: '720p · 15fps · 128 colors · Bayer dither · Infinite loop',
     targetFormat: 'GIF',
     settings: {
       videoResolution: '720p',
       gifFps: '15',
+      gifMaxColors: 128,
       gifDither: 'bayer',
       gifLoopMode: 'loop',
     },
@@ -107,15 +117,33 @@ const CREATOR_RECIPES: Array<{
 ];
 
 export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
+  initialTab,
   onToast,
   onApplyCreatorRecipe,
+  onOpenFileInStudio,
 }) => {
+  const [activeTab, setActiveTab] = useState<GifStudioTabId>(initialTab || 'maker');
+  const [handoffOptimizerFile, setHandoffOptimizerFile] = useState<File | null>(null);
+  const [handoffSplitterFile, setHandoffSplitterFile] = useState<File | null>(null);
+  const [handoffVideoFile, setHandoffVideoFile] = useState<File | null>(null);
+
+  // Sync external tab navigation (e.g. from Command Palette or Home quick launch)
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+
+  // --- MAKER STATE ---
   const [frames, setFrames] = useState<SequenceFrame[]>([]);
   const [fps, setFps] = useState<number>(12);
   const [maxWidth, setMaxWidth] = useState<number>(720);
-  const [dither, setDither] = useState<'sierra2_4a' | 'bayer' | 'none'>('sierra2_4a');
+  const [maxColors, setMaxColors] = useState<number>(256);
+  const [loopCount, setLoopCount] = useState<number>(0);
+  const [crossfadeFrames, setCrossfadeFrames] = useState<number>(0);
+  const [fitMode, setFitMode] = useState<'contain' | 'cover' | 'stretch'>('contain');
+  const [bgColor, setBgColor] = useState<string>('transparent');
+  const [dither, setDither] = useState<'sierra2_4a' | 'floyd_steinberg' | 'bayer' | 'none'>('sierra2_4a');
   const [loopMode, setLoopMode] = useState<'loop' | 'boomerang' | 'reverse'>('loop');
-  const [outputFormat, setOutputFormat] = useState<'GIF' | 'WEBP'>('GIF');
+  const [outputFormat, setOutputFormat] = useState<'GIF' | 'WEBP' | 'APNG' | 'AVIF' | 'MP4' | 'WEBM'>('GIF');
   const [isBuilding, setIsBuilding] = useState(false);
   const [buildProgress, setBuildProgress] = useState(0);
   const [isDragOverSeq, setIsDragOverSeq] = useState(false);
@@ -123,6 +151,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
   const [previewFrameIdx, setPreviewFrameIdx] = useState(0);
 
   const [resultGif, setResultGif] = useState<{
+    blob: Blob;
     url: string;
     sizeBytes: number;
     outputName: string;
@@ -147,7 +176,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
     };
   }, []);
 
-  // Real pre-compile animated preview timer honoring per-frame durationMs and loopMode
+  // Live pre-compile preview timer honoring per-frame durationMs and loopMode
   useEffect(() => {
     if (!isPlayingPreview || frames.length < 2) return;
     let sequence = frames.map((_, idx) => idx);
@@ -173,17 +202,34 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
     };
   }, [isPlayingPreview, frames, fps, loopMode]);
 
-  const handleAddFrames = (fileList: FileList | File[] | null) => {
+  const handleAddFrames = async (fileList: FileList | File[] | null) => {
     if (!fileList || fileList.length === 0) return;
-    const valid = Array.from(fileList).filter(
-      (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp)$/i.test(f.name)
-    );
-    if (valid.length === 0) {
-      onToast('Please select PNG, JPEG, or WEBP images for the sequence.');
+    const allFiles = Array.from(fileList);
+    const collectedImages: File[] = [];
+
+    for (const f of allFiles) {
+      if (/\.zip$/i.test(f.name) || f.type === 'application/zip' || f.type === 'application/x-zip-compressed') {
+        try {
+          const unzipped = await extractImagesFromZipArchive(f);
+          collectedImages.push(...unzipped);
+          if (unzipped.length > 0) {
+            onToast(`Extracted ${unzipped.length} frames from ${f.name}`);
+          }
+        } catch {
+          onToast(`Could not unpack ZIP archive "${f.name}"`);
+        }
+      } else if (f.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(f.name)) {
+        collectedImages.push(f);
+      }
+    }
+
+    if (collectedImages.length === 0) {
+      onToast('Select PNG, JPEG, WebP, GIF images or a .ZIP archive of frames.');
       return;
     }
+
     const defaultDuration = Math.round(1000 / fps);
-    const added: SequenceFrame[] = valid.map((file) => ({
+    const added: SequenceFrame[] = collectedImages.map((file) => ({
       id: `frame-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       file,
       previewUrl: URL.createObjectURL(file),
@@ -192,6 +238,41 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
     setFrames((prev) => [...prev, ...added]);
     setResultGif(null);
   };
+
+  const handoff = useMemo<GifStudioHandoff>(
+    () => ({
+      sendFramesToMaker: (incoming) => {
+        const defaultDur = Math.round(1000 / fps);
+        const mapped: SequenceFrame[] = incoming.map((entry) => ({
+          id: `handoff-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          file: entry.file,
+          previewUrl: URL.createObjectURL(entry.file),
+          durationMs: entry.durationMs || defaultDur,
+        }));
+        framesRef.current.forEach((f) => URL.revokeObjectURL(f.previewUrl));
+        setFrames(mapped);
+        setResultGif(null);
+        setActiveTab('maker');
+        onToast(`Loaded ${mapped.length} frames into Animation Maker`);
+      },
+      sendFileToOptimizer: (file) => {
+        setHandoffOptimizerFile(file);
+        setActiveTab('optimizer');
+        onToast(`Sent ${file.name} to Optimizer`);
+      },
+      sendFileToSplitter: (file) => {
+        setHandoffSplitterFile(file);
+        setActiveTab('splitter');
+      },
+      sendFileToVideoToAnim: (file) => {
+        setHandoffVideoFile(file);
+        setActiveTab('video-to-anim');
+        onToast(`Loaded ${file.name} into Video to Animation`);
+      },
+      sendFileToStudio: onOpenFileInStudio,
+    }),
+    [fps, onOpenFileInStudio, onToast]
+  );
 
   const handleLoadSampleSequence = async () => {
     const colors = [
@@ -220,7 +301,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
         ctx.fillText(`STATOR SEQUENCE FRAME 0${i + 1}`, 56, 175);
         ctx.fillStyle = 'rgba(255,255,255,0.75)';
         ctx.font = '400 15px sans-serif';
-        ctx.fillText('2-Pass Palettegen + Paletteuse Sequencer', 56, 212);
+        ctx.fillText('2-Pass Palettegen · APNG · WebP · Crossfade Sequencer', 56, 212);
       }
       const blob: Blob = await new Promise((resolve) =>
         canvas.toBlob((b) => resolve(b || new Blob()), 'image/png')
@@ -236,7 +317,8 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
     }));
     setFrames((prev) => [...prev, ...added]);
     setResultGif(null);
-    onToast('Loaded 4 synthetic frames into GIF Studio');
+    setActiveTab('maker');
+    onToast('Loaded 4 synthetic frames into Animation Maker');
   };
 
   const moveFrame = (index: number, delta: -1 | 1) => {
@@ -297,7 +379,19 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
       setBuildProgress(5);
       const output = await ffmpegManager.createGifFromImages(
         frames.map((f) => ({ file: f.file, durationMs: f.durationMs })),
-        { fps, maxWidth, dither, loopMode, outputFormat },
+        {
+          fps,
+          maxWidth,
+          dither,
+          loopMode,
+          outputFormat,
+          maxColors,
+          loopCount,
+          crossfadeFrames,
+          fitMode,
+          bgColor,
+          transparencyOpt: true,
+        },
         (pct) => setBuildProgress(pct)
       );
       if (resultGif?.url) URL.revokeObjectURL(resultGif.url);
@@ -356,478 +450,697 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
   const activePreviewFrame = frames[previewFrameIdx] || frames[0] || null;
 
   return (
-    <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
+    <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-[var(--stator-border)]">
         <div>
           <div className="inline-flex items-center gap-2 text-xs font-medium text-[var(--stator-fg-muted)] mb-1.5">
             <Film className="w-3.5 h-3.5" />
-            <span>2-pass palettegen sequencer &amp; Animated WebP</span>
+            <span>GIF · APNG · Animated WebP · AVIF · Sprite Sheets · Screen Recorder</span>
           </div>
           <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--stator-fg)]">
             GIF &amp; Animation Studio
           </h2>
           <p className="text-xs sm:text-sm text-[var(--stator-fg-muted)] mt-1 max-w-2xl">
-            Sequence still frames with per-frame durations, preview live loop timing, and compile adaptive-palette GIFs, Animated WebP, or Sprite Sheets locally.
+            Complete local animation workbench: build sequences with crossfades &amp; custom palettes, split frames, optimize file sizes, cut sprite sheets, record your screen, or salvage broken animations.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <input
-            ref={inputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              handleAddFrames(e.target.files);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              playUiSound('click');
-              void handleLoadSampleSequence();
-            }}
-            className="h-9 px-3 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.985] stator-surface-elevated"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
-            <span>Load 4 Sample Frames</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playUiSound('click');
-              inputRef.current?.click();
-            }}
-            className="h-9 px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.985] stator-surface-elevated"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Image Frames</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Main Darkroom Sequencer */}
-      <section
-        onDragOver={(e) => {
-          e.preventDefault();
-          if (!isDragOverSeq) setIsDragOverSeq(true);
-        }}
-        onDragLeave={(e) => {
-          const rel = e.relatedTarget as Node | null;
-          if (rel && e.currentTarget.contains(rel)) return;
-          setIsDragOverSeq(false);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIsDragOverSeq(false);
-          if (e.dataTransfer.files?.length) {
-            playUiSound('click');
-            handleAddFrames(e.dataTransfer.files);
-          }
-        }}
-        className={`relative rounded-xl overflow-hidden border bg-[#101112] text-[#F4F3F0] transition-all duration-200 stator-surface-elevated ${
-          isDragOverSeq ? 'border-[#EEEDE9] ring-2 ring-[#EEEDE9]/25' : 'border-[#313338]'
-        }`}
-      >
-        <AnimatePresence>
-          {isDragOverSeq && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={STATOR_TRANSITION.overlay}
-              className="absolute inset-0 z-20 bg-[#101112]/80 backdrop-blur-[3px] flex items-center justify-center p-6 pointer-events-none"
-            >
-              <motion.div
-                initial={{ opacity: 0, scale: 0.96, y: 6 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.97, y: 4 }}
-                transition={STATOR_SPRING.sheet}
-                className="px-6 py-5 rounded-xl bg-[#1B1C1F] border border-[#EEEDE9]/50 text-center space-y-1.5 shadow-lg"
-              >
-                <Upload className="w-5 h-5 mx-auto text-[#F4F3F0]" />
-                <p className="text-sm font-semibold text-[#F4F3F0]">Release frames onto timeline</p>
-                <p className="text-[11px] font-mono text-[#B4B5B8]">
-                  PNG, JPEG, or WebP appended in sequence order
-                </p>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-        <div className="px-4 sm:px-5 py-3 border-b border-[#313338] bg-[#1B1C1F] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums text-[#B4B5B8]">
-            <span className="text-[#F4F3F0] font-medium">
-              {frames.length} {frames.length === 1 ? 'Frame' : 'Frames'}
-            </span>
-            <span>·</span>
-            <span>{fps} FPS</span>
-            <span>·</span>
-            <span>{maxWidth}px Max</span>
-            <span>·</span>
-            <span className="uppercase">{loopMode}</span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {frames.length >= 2 && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setIsPlayingPreview((p) => !p)}
-                  className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs font-medium text-[#F4F3F0] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  {isPlayingPreview ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                  <span>{isPlayingPreview ? 'Stop Preview' : 'Preview Loop'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportSpriteSheet}
-                  className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs text-[#F4F3F0] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Grid className="w-3 h-3" />
-                  <span>Sprite Sheet</span>
-                </button>
-              </>
-            )}
-
-            {frames.length > 0 && (
-              <button
-                type="button"
-                onClick={clearFrames}
-                className="text-[11px] font-mono text-[#B4B5B8] hover:text-rose-400 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Trash2 className="w-3 h-3" />
-                <span>Clear</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="p-5 space-y-5">
-          {frames.length >= 2 && activePreviewFrame && (
-            <div className="rounded-lg bg-[#1B1C1F] border border-[#313338] p-3 flex flex-col sm:flex-row items-center gap-4">
-              <div className="w-full sm:w-52 h-32 rounded stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden shrink-0">
-                <img
-                  src={activePreviewFrame.previewUrl}
-                  alt={activePreviewFrame.file.name}
-                  className="max-h-full max-w-full object-contain"
-                />
-              </div>
-              <div className="text-xs space-y-1 flex-1">
-                <p className="font-mono text-[#EEEDE9] uppercase text-[10px] tracking-[0.06em]">
-                  {isPlayingPreview ? 'Live Sequence Playback' : 'Selected Stage Frame'}
-                </p>
-                <p className="font-semibold text-[#F4F3F0]">{activePreviewFrame.file.name}</p>
-                <p className="font-mono text-[#B4B5B8]">
-                  Hold duration: {activePreviewFrame.durationMs} ms · Mode: {loopMode}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {frames.length === 0 ? (
-            <div
-              onClick={() => inputRef.current?.click()}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  inputRef.current?.click();
-                }
+        {activeTab === 'maker' && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              ref={inputRef}
+              type="file"
+              accept="image/*,.zip,application/zip"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                void handleAddFrames(e.target.files);
+                e.target.value = '';
               }}
-              className="border border-dashed border-[#46484F] hover:border-[#EEEDE9] rounded-xl py-14 px-4 text-center cursor-pointer transition-colors bg-[#1B1C1F]/60"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                playUiSound('click');
+                void handleLoadSampleSequence();
+              }}
+              className="h-9 px-3 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.985] stator-surface-elevated"
             >
-              <p className="text-base font-semibold text-[#F4F3F0]">
-                {isDragOverSeq
-                  ? 'Release frames onto timeline'
-                  : 'Drop or select 2+ image frames to sequence'}
-              </p>
-              <p className="text-xs text-[#B4B5B8] mt-1.5 max-w-md mx-auto">
-                PNG, JPEG, or WebP frames are compiled locally using FFmpeg 2-pass palettegen.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
-              <AnimatePresence initial={false}>
-                {frames.map((frame, index) => (
-                  <motion.div
-                    key={frame.id}
-                    layout
-                    initial={{ opacity: 0, scale: 0.96, y: 6 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.94 }}
-                    transition={{
-                      ...STATOR_SPRING.editorial,
-                      delay: getRowStaggerDelay(index),
-                    }}
-                    className={`rounded-lg border overflow-hidden bg-[#1B1C1F] flex flex-col transition-colors ${
-                      isPlayingPreview && previewFrameIdx === index
-                        ? 'border-[#EEEDE9] ring-1 ring-[#EEEDE9]'
-                        : 'border-[#313338] hover:border-[#46484F]'
-                    }`}
-                  >
-                    <div
-                      onClick={() => {
-                        playUiSound('tick');
-                        setPreviewFrameIdx(index);
-                      }}
-                      className="aspect-square stator-checkerboard flex items-center justify-center p-1.5 cursor-pointer"
-                    >
-                      <img
-                        src={frame.previewUrl}
-                        alt={frame.file.name}
-                        className="w-full h-full object-contain"
-                      />
-                    </div>
-                    <div className="px-2 py-1.5 border-t border-[#313338] space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-mono text-[#B4B5B8]">
-                        <span>#{index + 1}</span>
-                        <div className="flex items-center gap-0.5">
-                          <button
-                            type="button"
-                            disabled={index === 0}
-                            onClick={() => moveFrame(index, -1)}
-                            className="p-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
-                            aria-label="Move earlier"
-                          >
-                            <ArrowLeft className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={index === frames.length - 1}
-                            onClick={() => moveFrame(index, 1)}
-                            className="p-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
-                            aria-label="Move later"
-                          >
-                            <ArrowRight className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => duplicateFrame(index)}
-                            className="p-0.5 hover:text-white cursor-pointer"
-                            title="Duplicate frame"
-                            aria-label="Duplicate frame"
-                          >
-                            <Copy className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeFrame(frame.id)}
-                            className="p-0.5 hover:text-rose-400 cursor-pointer"
-                            aria-label="Remove frame"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 text-[10px] font-mono text-[#B4B5B8]">
-                        <span>ms:</span>
-                        <input
-                          type="number"
-                          min={40}
-                          max={2000}
-                          step={20}
-                          value={frame.durationMs}
-                          onChange={(e) => {
-                            const val = Math.max(40, Number(e.target.value) || 80);
-                            setFrames((prev) =>
-                              prev.map((f) => (f.id === frame.id ? { ...f, durationMs: val } : f))
-                            );
-                          }}
-                          aria-label={`Frame ${index + 1} duration milliseconds`}
-                          className="w-full px-1 py-0.5 rounded bg-[#101112] border border-[#313338] text-[10px] text-[#F4F3F0]"
-                        />
-                      </div>
-                    </div>
-                  </motion.div>
-                ))}
-              </AnimatePresence>
-            </div>
-          )}
-
-          <AnimatePresence>
-            {isBuilding && (
-              <motion.div
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={STATOR_TRANSITION.micro}
-                className="p-3.5 rounded-xl bg-[#1B1C1F] border border-[#313338] space-y-2"
-              >
-                <div className="flex items-center justify-between text-xs font-mono tabular-nums text-[#F4F3F0]">
-                  <span className="inline-flex items-center gap-2">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#B4B5B8]" />
-                    <span>Compiling {outputFormat} sequence…</span>
-                  </span>
-                  <span>{buildProgress}%</span>
-                </div>
-                <ProgressBar
-                  percent={buildProgress}
-                  active
-                  heightClass="h-1.5"
-                  className="!bg-[#101112] !border-[#313338]"
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          <AnimatePresence>
-            {resultGif && !isBuilding && (
-              <motion.div
-                initial={{ opacity: 0, y: 8, scale: 0.99 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 4 }}
-                transition={STATOR_SPRING.editorial}
-                className="p-4 rounded-xl bg-[#1B1C1F] border border-[#313338] flex flex-col sm:flex-row items-center justify-between gap-4"
-              >
-                <div className="flex items-center gap-4 min-w-0">
-                  <div className="w-24 h-24 rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden shrink-0">
-                    <img src={resultGif.url} alt="Compiled output" className="w-full h-full object-contain" />
-                  </div>
-                  <div className="min-w-0">
-                    <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-emerald-400 inline-flex items-center gap-1.5">
-                      <AnimatedCheckmark className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Compiled Output Ready</span>
-                    </span>
-                    <p className="text-sm font-medium text-[#F4F3F0] truncate mt-0.5">
-                      {resultGif.outputName}
-                    </p>
-                    <p className="text-xs font-mono tabular-nums text-[#B4B5B8] mt-0.5">
-                      {resultGif.dimensions} · {formatFileSize(resultGif.sizeBytes)}
-                    </p>
-                  </div>
-                </div>
-
-                <a
-                  href={resultGif.url}
-                  download={resultGif.outputName}
-                  onClick={() => playUiSound('click')}
-                  className="h-9 px-4 rounded-lg bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.985]"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download {outputFormat}</span>
-                </a>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* Bottom HUD Control Bar */}
-        <div className="px-4 sm:px-5 py-3.5 border-t border-[#313338] bg-[#1B1C1F] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 flex-1">
-            <div>
-              <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
-                Frame Rate
-              </label>
-              <select
-                aria-label="Animation frame rate"
-                value={fps}
-                onChange={(e) => setFps(Number(e.target.value))}
-                className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
-              >
-                {[5, 10, 12, 15, 20, 24, 30].map((v) => (
-                  <option key={v} value={v}>
-                    {v} FPS
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
-                Max Width
-              </label>
-              <select
-                aria-label="Animation max width"
-                value={maxWidth}
-                onChange={(e) => setMaxWidth(Number(e.target.value))}
-                className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
-              >
-                <option value={480}>480 px</option>
-                <option value={720}>720 px HD</option>
-                <option value={1080}>1080 px FHD</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
-                Dither
-              </label>
-              <select
-                aria-label="Animation dither mode"
-                value={dither}
-                onChange={(e) => setDither(e.target.value as any)}
-                className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs text-[#F4F3F0] cursor-pointer"
-              >
-                <option value="sierra2_4a">Smooth (Sierra2)</option>
-                <option value="bayer">Crisp UI (Bayer)</option>
-                <option value="none">Flat (Smallest)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
-                Playback
-              </label>
-              <select
-                aria-label="Animation playback loop mode"
-                value={loopMode}
-                onChange={(e) => setLoopMode(e.target.value as any)}
-                className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs text-[#F4F3F0] cursor-pointer"
-              >
-                <option value="loop">Loop Forward</option>
-                <option value="boomerang">Boomerang</option>
-                <option value="reverse">Reverse</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
-                Output
-              </label>
-              <SegmentedControl<'GIF' | 'WEBP'>
-                layoutId="gif-studio-output-format"
-                tone="darkStage"
-                size="sm"
-                fullWidth
-                ariaLabel="Animation output format"
-                value={outputFormat}
-                onChange={setOutputFormat}
-                options={[
-                  { value: 'GIF', label: 'GIF' },
-                  { value: 'WEBP', label: 'WebP' },
-                ]}
-              />
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={isBuilding || frames.length < 2}
-            onClick={handleBuildGif}
-            className="h-9 px-4 rounded-lg bg-[#EEEDE9] hover:bg-white disabled:opacity-40 text-[#191A1D] text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.985]"
-          >
-            {isBuilding ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span className="font-mono tabular-nums">Compiling ({buildProgress}%)</span>
-              </>
-            ) : (
-              <>
-                <Film className="w-3.5 h-3.5" />
-                <span>Compile {outputFormat}</span>
-              </>
-            )}
-          </button>
-        </div>
-        {outputFormat === 'WEBP' && (
-          <div className="px-4 sm:px-5 py-2 border-t border-[#313338] bg-[#151618] text-[11px] text-[#B4B5B8]">
-            Animated WebP encodes lossy loop frames directly in WebAssembly via <code className="font-mono text-[#F4F3F0]">libwebp</code>.
+              <Sparkles className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
+              <span>Load 4 Sample Frames</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playUiSound('click');
+                inputRef.current?.click();
+              }}
+              className="h-9 px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.985] stator-surface-elevated"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Images / ZIP</span>
+            </button>
           </div>
         )}
-      </section>
+      </div>
+
+      {/* 7-Tab Unified Ezgif Sub-Navigation */}
+      <div className="overflow-x-auto no-scrollbar pb-0.5">
+        <SegmentedControl<GifStudioTabId>
+          layoutId="gif-studio-workspace-tabs"
+          ariaLabel="GIF & Animation Studio tools"
+          size="md"
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { value: 'maker', label: 'Maker' },
+            { value: 'video-to-anim', label: 'Video to Anim' },
+            { value: 'splitter', label: 'Frame Splitter' },
+            { value: 'optimizer', label: 'Optimizer' },
+            { value: 'sprites', label: 'Sprite Sheet' },
+            { value: 'recorder', label: 'Screen Recorder' },
+            { value: 'repair', label: 'Repair' },
+          ]}
+        />
+      </div>
+
+      {/* Active Sub-Workspace */}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={activeTab}
+          initial={{ opacity: 0, y: 5 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -3 }}
+          transition={STATOR_TRANSITION.micro}
+        >
+          {activeTab === 'video-to-anim' ? (
+            <VideoToAnimTab
+              initialFile={handoffVideoFile}
+              onClearInitialFile={() => setHandoffVideoFile(null)}
+              handoff={handoff}
+              onToast={onToast}
+            />
+          ) : activeTab === 'splitter' ? (
+            <FrameSplitterTab
+              initialFile={handoffSplitterFile}
+              onClearInitialFile={() => setHandoffSplitterFile(null)}
+              handoff={handoff}
+              onToast={onToast}
+            />
+          ) : activeTab === 'optimizer' ? (
+            <OptimizerTab
+              initialFile={handoffOptimizerFile}
+              onClearInitialFile={() => setHandoffOptimizerFile(null)}
+              handoff={handoff}
+              onToast={onToast}
+            />
+          ) : activeTab === 'sprites' ? (
+            <SpriteSheetTab handoff={handoff} onToast={onToast} />
+          ) : activeTab === 'recorder' ? (
+            <ScreenRecorderTab handoff={handoff} onToast={onToast} />
+          ) : activeTab === 'repair' ? (
+            <RepairToolTab handoff={handoff} onToast={onToast} />
+          ) : (
+            /* MAKER TAB */
+            <section
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (!isDragOverSeq) setIsDragOverSeq(true);
+              }}
+              onDragLeave={(e) => {
+                const rel = e.relatedTarget as Node | null;
+                if (rel && e.currentTarget.contains(rel)) return;
+                setIsDragOverSeq(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragOverSeq(false);
+                if (e.dataTransfer.files?.length) {
+                  playUiSound('click');
+                  void handleAddFrames(e.dataTransfer.files);
+                }
+              }}
+              className={`relative rounded-xl overflow-hidden border bg-[#101112] text-[#F4F3F0] transition-all duration-200 stator-surface-elevated ${
+                isDragOverSeq ? 'border-[#EEEDE9] ring-2 ring-[#EEEDE9]/25' : 'border-[#313338]'
+              }`}
+            >
+              <AnimatePresence>
+                {isDragOverSeq && (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={STATOR_TRANSITION.overlay}
+                    className="absolute inset-0 z-20 bg-[#101112]/80 backdrop-blur-[3px] flex items-center justify-center p-6 pointer-events-none"
+                  >
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.96, y: 6 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.97, y: 4 }}
+                      transition={STATOR_SPRING.sheet}
+                      className="px-6 py-5 rounded-xl bg-[#1B1C1F] border border-[#EEEDE9]/50 text-center space-y-1.5 shadow-lg"
+                    >
+                      <Upload className="w-5 h-5 mx-auto text-[#F4F3F0]" />
+                      <p className="text-sm font-semibold text-[#F4F3F0]">Release frames or ZIP onto timeline</p>
+                      <p className="text-[11px] font-mono text-[#B4B5B8]">
+                        PNG, JPEG, WebP, or .ZIP archives appended in sequence order
+                      </p>
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <div className="px-4 sm:px-5 py-3 border-b border-[#313338] bg-[#1B1C1F] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums text-[#B4B5B8]">
+                  <span className="text-[#F4F3F0] font-medium">
+                    {frames.length} {frames.length === 1 ? 'Frame' : 'Frames'}
+                  </span>
+                  <span>·</span>
+                  <span>{fps} FPS</span>
+                  <span>·</span>
+                  <span>{maxWidth}px</span>
+                  <span>·</span>
+                  <span>{outputFormat === 'GIF' ? `${maxColors} colors` : outputFormat}</span>
+                  <span>·</span>
+                  <span>{loopCount === 0 ? '∞ Loop' : `${loopCount}×`}</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {frames.length >= 2 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setIsPlayingPreview((p) => !p)}
+                        className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs font-medium text-[#F4F3F0] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {isPlayingPreview ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                        <span>{isPlayingPreview ? 'Stop Preview' : 'Preview Loop'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playUiSound('tick');
+                          setFrames((prev) => [...prev].reverse());
+                          onToast('Reversed frame order');
+                        }}
+                        className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs text-[#F4F3F0] cursor-pointer"
+                      >
+                        Reverse Order
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportSpriteSheet}
+                        className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs text-[#F4F3F0] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Grid className="w-3 h-3" />
+                        <span>Sprite Sheet</span>
+                      </button>
+                    </>
+                  )}
+
+                  {frames.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearFrames}
+                      className="text-[11px] font-mono text-[#B4B5B8] hover:text-rose-400 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-5 space-y-5">
+                {frames.length >= 2 && activePreviewFrame && (
+                  <div className="rounded-lg bg-[#1B1C1F] border border-[#313338] p-3 flex flex-col sm:flex-row items-center gap-4">
+                    <div className="w-full sm:w-52 h-32 rounded stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden shrink-0">
+                      <img
+                        src={activePreviewFrame.previewUrl}
+                        alt={activePreviewFrame.file.name}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    </div>
+                    <div className="text-xs space-y-1 flex-1">
+                      <p className="font-mono text-[#EEEDE9] uppercase text-[10px] tracking-[0.06em]">
+                        {isPlayingPreview ? 'Live Sequence Playback' : 'Selected Stage Frame'}
+                      </p>
+                      <p className="font-semibold text-[#F4F3F0]">{activePreviewFrame.file.name}</p>
+                      <p className="font-mono tabular-nums text-[#B4B5B8]">
+                        Hold: {activePreviewFrame.durationMs} ms · Fit: {fitMode} · Crossfade: {crossfadeFrames} frames
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {frames.length === 0 ? (
+                  <div
+                    onClick={() => inputRef.current?.click()}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        inputRef.current?.click();
+                      }
+                    }}
+                    className="border border-dashed border-[#46484F] hover:border-[#EEEDE9] rounded-xl py-14 px-4 text-center cursor-pointer transition-colors bg-[#1B1C1F]/60"
+                  >
+                    <p className="text-base font-semibold text-[#F4F3F0]">
+                      {isDragOverSeq
+                        ? 'Release frames onto timeline'
+                        : 'Drop or select 2+ image frames (or a .ZIP archive)'}
+                    </p>
+                    <p className="text-xs text-[#B4B5B8] mt-1.5 max-w-md mx-auto">
+                      Compile locally to GIF (2–256 colors), Animated WebP, APNG, Animated AVIF, MP4, or WebM with crossfade transitions and custom loop counts.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
+                    <AnimatePresence initial={false}>
+                      {frames.map((frame, index) => (
+                        <motion.div
+                          key={frame.id}
+                          layout
+                          initial={{ opacity: 0, scale: 0.96, y: 6 }}
+                          animate={{ opacity: 1, scale: 1, y: 0 }}
+                          exit={{ opacity: 0, scale: 0.94 }}
+                          transition={{
+                            ...STATOR_SPRING.editorial,
+                            delay: getRowStaggerDelay(index),
+                          }}
+                          className={`rounded-lg border overflow-hidden bg-[#1B1C1F] flex flex-col transition-colors ${
+                            isPlayingPreview && previewFrameIdx === index
+                              ? 'border-[#EEEDE9] ring-1 ring-[#EEEDE9]'
+                              : 'border-[#313338] hover:border-[#46484F]'
+                          }`}
+                        >
+                          <div
+                            onClick={() => {
+                              playUiSound('tick');
+                              setPreviewFrameIdx(index);
+                            }}
+                            className="aspect-square stator-checkerboard flex items-center justify-center p-1.5 cursor-pointer"
+                          >
+                            <img
+                              src={frame.previewUrl}
+                              alt={frame.file.name}
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
+                          <div className="px-2 py-1.5 border-t border-[#313338] space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px] font-mono text-[#B4B5B8]">
+                              <span>#{index + 1}</span>
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  disabled={index === 0}
+                                  onClick={() => moveFrame(index, -1)}
+                                  className="p-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
+                                  aria-label="Move earlier"
+                                >
+                                  <ArrowLeft className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={index === frames.length - 1}
+                                  onClick={() => moveFrame(index, 1)}
+                                  className="p-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
+                                  aria-label="Move later"
+                                >
+                                  <ArrowRight className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => duplicateFrame(index)}
+                                  className="p-0.5 hover:text-white cursor-pointer"
+                                  title="Duplicate frame"
+                                  aria-label="Duplicate frame"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeFrame(frame.id)}
+                                  className="p-0.5 hover:text-rose-400 cursor-pointer"
+                                  aria-label="Remove frame"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 text-[10px] font-mono text-[#B4B5B8]">
+                              <span>ms:</span>
+                              <input
+                                type="number"
+                                min={20}
+                                max={5000}
+                                step={20}
+                                value={frame.durationMs}
+                                onChange={(e) => {
+                                  const val = Math.max(20, Number(e.target.value) || 80);
+                                  setFrames((prev) =>
+                                    prev.map((f) => (f.id === frame.id ? { ...f, durationMs: val } : f))
+                                  );
+                                }}
+                                aria-label={`Frame ${index + 1} duration milliseconds`}
+                                className="w-full px-1 py-0.5 rounded bg-[#101112] border border-[#313338] text-[10px] text-[#F4F3F0]"
+                              />
+                            </div>
+                          </div>
+                        </motion.div>
+                      ))}
+                    </AnimatePresence>
+                  </div>
+                )}
+
+                <AnimatePresence>
+                  {isBuilding && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={STATOR_TRANSITION.micro}
+                      className="p-3.5 rounded-xl bg-[#1B1C1F] border border-[#313338] space-y-2"
+                    >
+                      <div className="flex items-center justify-between text-xs font-mono tabular-nums text-[#F4F3F0]">
+                        <span className="inline-flex items-center gap-2">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#B4B5B8]" />
+                          <span>Compiling {outputFormat} sequence…</span>
+                        </span>
+                        <span>{buildProgress}%</span>
+                      </div>
+                      <ProgressBar
+                        percent={buildProgress}
+                        active
+                        heightClass="h-1.5"
+                        className="!bg-[#101112] !border-[#313338]"
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <AnimatePresence>
+                  {resultGif && !isBuilding && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 8, scale: 0.99 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4 }}
+                      transition={STATOR_SPRING.editorial}
+                      className="p-4 rounded-xl bg-[#1B1C1F] border border-[#313338] flex flex-col sm:flex-row items-center justify-between gap-4"
+                    >
+                      <div className="flex items-center gap-4 min-w-0">
+                        <div className="w-24 h-24 rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden shrink-0">
+                          {outputFormat === 'MP4' || outputFormat === 'WEBM' ? (
+                            <video src={resultGif.url} autoPlay loop muted className="w-full h-full object-contain bg-black" />
+                          ) : (
+                            <img src={resultGif.url} alt="Compiled output" className="w-full h-full object-contain" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-emerald-400 inline-flex items-center gap-1.5">
+                            <AnimatedCheckmark className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>Compiled Output Ready</span>
+                          </span>
+                          <p className="text-sm font-medium text-[#F4F3F0] truncate mt-0.5">
+                            {resultGif.outputName}
+                          </p>
+                          <p className="text-xs font-mono tabular-nums text-[#B4B5B8] mt-0.5">
+                            {resultGif.dimensions} · {formatFileSize(resultGif.sizeBytes)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {(outputFormat === 'GIF' || outputFormat === 'WEBP' || outputFormat === 'APNG') && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handoff.sendFileToOptimizer(
+                                new File([resultGif.blob], resultGif.outputName, {
+                                  type: resultGif.blob.type,
+                                })
+                              )
+                            }
+                            className="h-9 px-3 rounded-lg bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-[#F4F3F0] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Sliders className="w-3.5 h-3.5" />
+                            <span>Optimize</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handoff.sendFileToSplitter(
+                              new File([resultGif.blob], resultGif.outputName, {
+                                type: resultGif.blob.type,
+                              })
+                            )
+                          }
+                          className="h-9 px-3 rounded-lg bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-[#F4F3F0] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Scissors className="w-3.5 h-3.5" />
+                          <span>Split</span>
+                        </button>
+                        <a
+                          href={resultGif.url}
+                          download={resultGif.outputName}
+                          onClick={() => playUiSound('click')}
+                          className="h-9 px-4 rounded-lg bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.985]"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download {outputFormat}</span>
+                        </a>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              {/* Granular Bottom HUD Control Bar */}
+              <div className="px-4 sm:px-5 py-4 border-t border-[#313338] bg-[#1B1C1F] space-y-3.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+                      Frame Rate
+                    </label>
+                    <select
+                      aria-label="Animation frame rate"
+                      value={fps}
+                      onChange={(e) => setFps(Number(e.target.value))}
+                      className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
+                    >
+                      {[5, 8, 10, 12, 15, 20, 24, 30].map((v) => (
+                        <option key={v} value={v}>
+                          {v} FPS
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+                      Max Width
+                    </label>
+                    <select
+                      aria-label="Animation max width"
+                      value={maxWidth}
+                      onChange={(e) => setMaxWidth(Number(e.target.value))}
+                      className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
+                    >
+                      <option value={320}>320 px</option>
+                      <option value={480}>480 px</option>
+                      <option value={720}>720 px HD</option>
+                      <option value={1080}>1080 px FHD</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+                      Dither
+                    </label>
+                    <select
+                      aria-label="Animation dither mode"
+                      value={dither}
+                      onChange={(e) => setDither(e.target.value as any)}
+                      className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs text-[#F4F3F0] cursor-pointer"
+                    >
+                      <option value="sierra2_4a">Smooth (Sierra2)</option>
+                      <option value="floyd_steinberg">Floyd-Steinberg</option>
+                      <option value="bayer">Crisp UI (Bayer)</option>
+                      <option value="none">Flat (Smallest)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+                      Playback
+                    </label>
+                    <select
+                      aria-label="Animation playback loop mode"
+                      value={loopMode}
+                      onChange={(e) => setLoopMode(e.target.value as any)}
+                      className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs text-[#F4F3F0] cursor-pointer"
+                    >
+                      <option value="loop">Loop Forward</option>
+                      <option value="boomerang">Boomerang</option>
+                      <option value="reverse">Reverse</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+                      Canvas Fit
+                    </label>
+                    <select
+                      aria-label="Frame canvas alignment"
+                      value={fitMode}
+                      onChange={(e) => setFitMode(e.target.value as any)}
+                      className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs text-[#F4F3F0] cursor-pointer"
+                    >
+                      <option value="contain">Fit (Contain)</option>
+                      <option value="cover">Fill (Crop Cover)</option>
+                      <option value="stretch">Stretch</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+                      Output Format
+                    </label>
+                    <select
+                      aria-label="Animation output format"
+                      value={outputFormat}
+                      onChange={(e) => setOutputFormat(e.target.value as any)}
+                      className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
+                    >
+                      <option value="GIF">GIF</option>
+                      <option value="WEBP">Animated WebP</option>
+                      <option value="APNG">APNG</option>
+                      <option value="AVIF">Animated AVIF</option>
+                      <option value="MP4">MP4 Video</option>
+                      <option value="WEBM">WebM Video</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Second Granular Row: Palette Colors, Loop Count, Crossfade Frames, Background Matte & Compile CTA */}
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pt-1 border-t border-[#292A2D]">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 flex-1 items-end">
+                    <div>
+                      <div className="flex justify-between text-[10px] font-mono text-[#B4B5B8] mb-1">
+                        <span>COLORS</span>
+                        <span className="tabular-nums text-[#F4F3F0]">{maxColors}</span>
+                      </div>
+                      <PrecisionSlider
+                        min={2}
+                        max={256}
+                        step={2}
+                        value={maxColors}
+                        onChange={setMaxColors}
+                        aria-label="Maker GIF max colors"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10px] font-mono text-[#B4B5B8] mb-1">
+                        <span>CROSSFADE</span>
+                        <span className="tabular-nums text-[#F4F3F0]">{crossfadeFrames} frames</span>
+                      </div>
+                      <PrecisionSlider
+                        min={0}
+                        max={8}
+                        step={1}
+                        value={crossfadeFrames}
+                        onChange={setCrossfadeFrames}
+                        aria-label="Crossfade transition frames"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">
+                        Loops (0 = ∞)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        value={loopCount}
+                        onChange={(e) => setLoopCount(Math.max(0, Math.min(99, Number(e.target.value) || 0)))}
+                        aria-label="Animation loop count"
+                        className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">
+                        Matte Background
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setBgColor(bgColor === 'transparent' ? '#101112' : 'transparent')}
+                          className="h-8 px-2 rounded-md bg-[#292A2D] border border-[#46484F] text-[11px] font-mono text-[#F4F3F0] flex-1 cursor-pointer"
+                        >
+                          {bgColor === 'transparent' ? 'Alpha' : bgColor}
+                        </button>
+                        {bgColor !== 'transparent' && (
+                          <input
+                            type="color"
+                            value={bgColor}
+                            onChange={(e) => setBgColor(e.target.value)}
+                            aria-label="Matte background color"
+                            className="w-8 h-8 p-0.5 rounded bg-[#292A2D] border border-[#46484F] cursor-pointer"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isBuilding || frames.length < 2}
+                    onClick={handleBuildGif}
+                    className="h-9 px-4 rounded-lg bg-[#EEEDE9] hover:bg-white disabled:opacity-40 text-[#191A1D] text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.985]"
+                  >
+                    {isBuilding ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span className="font-mono tabular-nums">Compiling ({buildProgress}%)</span>
+                      </>
+                    ) : (
+                      <>
+                        <Film className="w-3.5 h-3.5" />
+                        <span>Compile {outputFormat}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+              {(outputFormat === 'WEBP' || outputFormat === 'APNG' || outputFormat === 'AVIF') && (
+                <div className="px-4 sm:px-5 py-2 border-t border-[#313338] bg-[#151618] text-[11px] text-[#B4B5B8] flex items-center gap-2">
+                  <Archive className="w-3.5 h-3.5 shrink-0 text-[#7A7D85]" />
+                  {outputFormat === 'WEBP' && (
+                    <span>
+                      Animated WebP encodes lossy loop frames directly in WebAssembly via <code className="font-mono text-[#F4F3F0]">libwebp</code>.
+                    </span>
+                  )}
+                  {outputFormat === 'APNG' && (
+                    <span>
+                      APNG preserves full 24-bit color and smooth alpha transparency with lossless frame deltas.
+                    </span>
+                  )}
+                  {outputFormat === 'AVIF' && (
+                    <span>
+                      Animated AVIF uses software AV1 (<code className="font-mono text-[#F4F3F0]">libaom-av1</code>) in WASM; encoding is CPU-intensive—prefer Animated WebP or APNG for long sequences.
+                    </span>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+        </motion.div>
+      </AnimatePresence>
 
       {/* Creator Recipes & Brand Kit */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

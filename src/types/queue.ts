@@ -40,6 +40,76 @@ export interface SubtitleCue {
   text: string;
 }
 
+export interface CensorRegion {
+  id: string;
+  x: number; // 0..1 normalized
+  y: number; // 0..1 normalized
+  w: number; // 0..1 normalized
+  h: number; // 0..1 normalized
+  mode: 'blur' | 'pixelate';
+  strength: number; // 4..40
+}
+
+export interface BgRemovalConfig {
+  enabled: boolean;
+  targetColor: string; // hex e.g. #FFFFFF
+  tolerance: number; // 0..100
+  feather: number; // 0..30
+}
+
+export type EffectColorMode = 'none' | 'grayscale' | 'sepia' | 'monochrome' | 'invert';
+export type EffectStylePreset =
+  | 'none'
+  | 'vintage'
+  | 'lomo'
+  | 'polaroid'
+  | 'noir'
+  | 'posterize'
+  | 'solarize'
+  | 'emboss';
+export type EffectDistortionMode = 'none' | 'swirl' | 'wave' | 'implode';
+
+export interface MediaEffectsConfig {
+  colorMode: EffectColorMode;
+  hueRotate: number; // -180..180
+  stylePreset: EffectStylePreset;
+  posterizeLevels: number; // 2..16
+  pixelArtSize: number; // 0 (off) or 2..32
+  halftoneSize: number; // 0 (off) or 3..16
+  noiseAmount: number; // 0..100
+  distortion: EffectDistortionMode;
+  distortionStrength: number; // 0..100
+  borderRadiusPx: number; // 0..250
+  borderWidthPx: number; // 0..80
+  borderColor: string;
+  reflectionEnabled: boolean;
+  bgRemoval: BgRemovalConfig;
+  censorRegions: CensorRegion[];
+}
+
+export const DEFAULT_MEDIA_EFFECTS: MediaEffectsConfig = {
+  colorMode: 'none',
+  hueRotate: 0,
+  stylePreset: 'none',
+  posterizeLevels: 6,
+  pixelArtSize: 0,
+  halftoneSize: 0,
+  noiseAmount: 0,
+  distortion: 'none',
+  distortionStrength: 45,
+  borderRadiusPx: 0,
+  borderWidthPx: 0,
+  borderColor: '#FFFFFF',
+  reflectionEnabled: false,
+  bgRemoval: {
+    enabled: false,
+    targetColor: '#FFFFFF',
+    tolerance: 24,
+    feather: 6,
+  },
+  censorRegions: [],
+};
+
 export type CompressionGoal = 'smaller' | 'balanced' | 'highest' | 'target-size' | 'custom';
 
 export interface StreamMetadataSummary {
@@ -53,9 +123,10 @@ export interface StreamMetadataSummary {
 
 export interface PresetSettings {
   imageQuality: number; // 10 to 100, default 90
-  imageResize: 'original' | '4K' | '2K' | '1080p' | '720p' | 'custom';
+  imageResize: 'original' | '4K' | '2K' | '1080p' | '720p' | 'custom' | 'percent';
   customWidth?: number;
   customHeight?: number;
+  resizePercent?: number; // 10..400
   stripMetadata: boolean; // default true
   preserveTransparency?: boolean; // default true
   videoBitrate: 'lossless' | 'high' | 'balanced' | 'compact';
@@ -65,22 +136,35 @@ export interface PresetSettings {
   trimStart?: number; // seconds
   trimEnd?: number; // seconds
   aspectCrop?: 'original' | '9:16' | '1:1' | '4:5' | '16:9';
-  gifFps?: '10' | '12' | '15' | '20' | '24' | '30';
-  gifDither?: 'sierra2_4a' | 'bayer' | 'none';
-  gifLoopMode?: 'loop' | 'boomerang';
+  gifFps?: '5' | '10' | '12' | '15' | '20' | '24' | '30';
+  gifDither?: 'sierra2_4a' | 'floyd_steinberg' | 'bayer' | 'none';
+  gifLoopMode?: 'loop' | 'boomerang' | 'reverse';
+  gifMaxColors?: number; // 2..256
+  gifLoopCount?: number; // 0 = infinite, 1..99
+  gifLossyLevel?: number; // 0..200
+  gifFrameDrop?: 'none' | 'every2' | 'every3' | 'every4' | 'duplicates';
+  gifTransparencyOpt?: boolean;
+  gifCrossfadeFrames?: number; // 0..8
   audioBitrate: '320k' | '256k' | '192k' | '128k' | '64k';
   audioChannels?: 'stereo' | 'mono';
   targetMaxSizeMb?: number;
   rotation?: RotationDegrees;
+  customAngle?: number; // -180..180
+  rotateFillColor?: string; // 'transparent' | hex
   flipH?: boolean;
+  flipV?: boolean;
+  autoCropMargins?: boolean;
+  autoCropTolerance?: number; // 0..60
+  reversePlayback?: boolean;
   normalizeAudio?: boolean;
 
-  // Stator 3.0 Non-Destructive Studio Controls
+  // Stator 3.0+ Non-Destructive Studio Controls & Ezgif Effects Suite
   compressionGoal?: CompressionGoal;
   cropRect?: NormalizedCropRect;
   adjustments?: MediaAdjustments;
+  effects?: MediaEffectsConfig;
   watermark?: WatermarkConfig;
-  playbackSpeed?: number; // 0.25 .. 2.0
+  playbackSpeed?: number; // 0.25 .. 4.0
   volumePercent?: number; // 0 .. 200
   audioFadeInSec?: number; // 0 .. 15
   audioFadeOutSec?: number; // 0 .. 15
@@ -95,6 +179,8 @@ export interface PresetSettings {
   subtitleCues?: SubtitleCue[];
   burnSubtitles?: boolean;
   preferredEngine?: 'auto' | 'webcodecs' | 'ffmpeg';
+  videoDeinterlace?: boolean;
+  videoStabilize?: boolean;
 }
 
 export const DEFAULT_ADJUSTMENTS: MediaAdjustments = {
@@ -111,6 +197,7 @@ export const DEFAULT_PRESET_SETTINGS: PresetSettings = {
   imageResize: 'original',
   customWidth: 1920,
   customHeight: 1080,
+  resizePercent: 100,
   stripMetadata: true,
   preserveTransparency: true,
   videoBitrate: 'high',
@@ -123,13 +210,30 @@ export const DEFAULT_PRESET_SETTINGS: PresetSettings = {
   gifFps: '15',
   gifDither: 'sierra2_4a',
   gifLoopMode: 'loop',
+  gifMaxColors: 256,
+  gifLoopCount: 0,
+  gifLossyLevel: 0,
+  gifFrameDrop: 'none',
+  gifTransparencyOpt: true,
+  gifCrossfadeFrames: 0,
   audioBitrate: '192k',
   audioChannels: 'stereo',
   targetMaxSizeMb: undefined,
   rotation: 0,
+  customAngle: 0,
+  rotateFillColor: 'transparent',
   flipH: false,
+  flipV: false,
+  autoCropMargins: false,
+  autoCropTolerance: 16,
+  reversePlayback: false,
   normalizeAudio: false,
   compressionGoal: 'balanced',
+  effects: {
+    ...DEFAULT_MEDIA_EFFECTS,
+    bgRemoval: { ...DEFAULT_MEDIA_EFFECTS.bgRemoval },
+    censorRegions: [],
+  },
   playbackSpeed: 1,
   volumePercent: 100,
   audioFadeInSec: 0,
@@ -139,6 +243,8 @@ export const DEFAULT_PRESET_SETTINGS: PresetSettings = {
   dynamicCompress: false,
   audioSampleRate: 'original',
   eqPreset: 'flat',
+  videoDeinterlace: false,
+  videoStabilize: false,
 };
 
 export function getPresetLabel(
@@ -244,8 +350,8 @@ export interface QueueItem {
 }
 
 export const TARGET_FORMAT_OPTIONS: Record<FileTypeCategory, string[]> = {
-  image: ['WEBP', 'PNG', 'JPEG', 'AVIF', 'ICO', 'TIFF', 'BMP'],
-  video: ['MP4', 'WEBM', 'MOV', 'MKV', 'GIF', 'AVI', 'MP3', 'WAV'],
+  image: ['WEBP', 'PNG', 'JPEG', 'AVIF', 'GIF', 'APNG', 'ICO', 'TIFF', 'BMP', 'MP4', 'WEBM'],
+  video: ['MP4', 'WEBM', 'MOV', 'MKV', 'GIF', 'APNG', 'WEBP', 'AVIF', 'AVI', 'MP3', 'WAV'],
   audio: ['MP3', 'WAV', 'AAC', 'OGG', 'FLAC'],
   document: [],
   other: [],
@@ -285,12 +391,17 @@ export function detectTypeCategory(file: File): {
 
   if (
     mime.startsWith('image/') ||
-    ['PNG', 'JPG', 'JPEG', 'WEBP', 'AVIF', 'GIF', 'BMP', 'ICO', 'SVG', 'HEIC', 'HEIF'].includes(ext)
+    ['PNG', 'APNG', 'JPG', 'JPEG', 'WEBP', 'AVIF', 'GIF', 'BMP', 'ICO', 'SVG', 'HEIC', 'HEIF', 'JXL'].includes(ext)
   ) {
     return {
       typeCategory: 'image',
       formatBadge: ext,
-      defaultTarget: ext === 'PNG' || ext === 'HEIC' || ext === 'HEIF' ? 'WEBP' : 'PNG',
+      defaultTarget:
+        ext === 'GIF'
+          ? 'WEBP'
+          : ext === 'PNG' || ext === 'APNG' || ext === 'HEIC' || ext === 'HEIF'
+          ? 'WEBP'
+          : 'PNG',
     };
   }
 
