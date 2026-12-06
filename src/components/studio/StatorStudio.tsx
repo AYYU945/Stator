@@ -24,6 +24,11 @@ import {
   Music,
   Minimize2,
   FileText,
+  X,
+  RotateCcw,
+  ArrowUpRight,
+  ChevronDown,
+  Keyboard,
 } from 'lucide-react';
 import {
   CompressionGoal,
@@ -52,11 +57,17 @@ import {
   ProgressBar,
   SegmentedControl,
 } from '../ui/Primitives.tsx';
-import { CropOverlayCanvas } from './CropOverlayCanvas.tsx';
+import { CanvasHudFeedback, CropOverlayCanvas } from './CropOverlayCanvas.tsx';
 import { AudioWaveformBar } from './AudioWaveformBar.tsx';
 import { StudioInspector } from './StudioInspector.tsx';
 import { VideoTrimTimeline } from './VideoTrimTimeline.tsx';
 import { ImagesToPdfModal } from './ImagesToPdfModal.tsx';
+import {
+  InspectorTabId,
+  buildPresetSignature,
+  extractActiveEdits,
+} from '../../lib/studioFeedback.ts';
+import type { LandingLaunchTarget } from '../landing/landingData.ts';
 
 import { DroppedMediaFile, extractFilesFromDataTransfer } from '../../utils/folderDrop.ts';
 
@@ -93,7 +104,11 @@ export interface StatorStudioProps {
   onResizeRight: (w: number) => void;
   showCheckerboardDefault: boolean;
   wasmLoadProgress: string | null;
+  exportedSignatures?: Record<string, string>;
+  externalHudEvent?: CanvasHudFeedback | null;
   onOpenInGifStudio?: (tab: GifStudioTabId) => void;
+  onSendToLab?: (target: LandingLaunchTarget, label: string) => void;
+  onOpenShortcuts?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -130,13 +145,22 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   onResizeRight,
   showCheckerboardDefault,
   wasmLoadProgress,
+  exportedSignatures = {},
+  externalHudEvent,
   onOpenInGifStudio,
+  onSendToLab,
+  onOpenShortcuts,
   onToast,
 }) => {
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [showCheckerboard, setShowCheckerboard] = useState(showCheckerboardDefault);
   const [compareMode, setCompareMode] = useState<'edit' | 'split'>('split');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('output');
+  const [hudFeedback, setHudFeedback] = useState<CanvasHudFeedback | null>(null);
+  const hudTimerRef = useRef<number | null>(null);
+  const [sendToMenuOpen, setSendToMenuOpen] = useState(false);
+  const sendToMenuRef = useRef<HTMLDivElement>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [mediaCurrentSec, setMediaCurrentSec] = useState(0);
   const [videoPlaying, setVideoPlaying] = useState(false);
@@ -144,6 +168,36 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   const [showSnapshots, setShowSnapshots] = useState(false);
   const [showPdfModal, setShowPdfModal] = useState(false);
   const [eyedropperActive, setEyedropperActive] = useState(false);
+
+  const triggerHud = React.useCallback((label: string, detail?: string) => {
+    if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+    setHudFeedback({ key: Date.now() + Math.random(), label, detail });
+    hudTimerRef.current = window.setTimeout(() => {
+      setHudFeedback(null);
+    }, 1850);
+  }, []);
+
+  useEffect(() => {
+    if (!externalHudEvent) return;
+    triggerHud(externalHudEvent.label, externalHudEvent.detail);
+  }, [externalHudEvent, triggerHud]);
+
+  useEffect(() => {
+    return () => {
+      if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!sendToMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (sendToMenuRef.current && !sendToMenuRef.current.contains(e.target as Node)) {
+        setSendToMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [sendToMenuOpen]);
 
   useEffect(() => {
     setShowCheckerboard(showCheckerboardDefault);
@@ -223,36 +277,45 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
         else vid.pause();
       } else if (key === 'j') {
         e.preventDefault();
-        vid.currentTime = Math.max(0, vid.currentTime - 2);
+        const nextSec = Math.max(0, vid.currentTime - 2);
+        vid.currentTime = nextSec;
+        triggerHud('Seek -2s', `${nextSec.toFixed(1)}s`);
       } else if (key === 'l') {
         e.preventDefault();
-        vid.currentTime = Math.min(vid.duration || activeItem.durationSeconds || 0, vid.currentTime + 2);
+        const nextSec = Math.min(vid.duration || activeItem.durationSeconds || 0, vid.currentTime + 2);
+        vid.currentTime = nextSec;
+        triggerHud('Seek +2s', `${nextSec.toFixed(1)}s`);
       } else if (key === 'i') {
         e.preventDefault();
         const cur = Number(vid.currentTime.toFixed(2));
         const end = activePreset.trimEnd || activeItem.durationSeconds || cur + 1;
+        const clampedStart = Math.min(cur, Math.max(0, end - 0.2));
         onUpdatePresetSettings(
           activeItem.id,
-          { ...activePreset, trimStart: Math.min(cur, Math.max(0, end - 0.2)) },
+          { ...activePreset, trimStart: clampedStart },
           'Set In trim (I)'
         );
+        triggerHud('Trim In (I)', `${clampedStart.toFixed(2)}s`);
       } else if (key === 'o') {
         e.preventDefault();
         const cur = Number(vid.currentTime.toFixed(2));
         const start = activePreset.trimStart || 0;
+        const clampedEnd = Math.max(cur, start + 0.2);
         onUpdatePresetSettings(
           activeItem.id,
-          { ...activePreset, trimEnd: Math.max(cur, start + 0.2) },
+          { ...activePreset, trimEnd: clampedEnd },
           'Set Out trim (O)'
         );
+        triggerHud('Trim Out (O)', `${clampedEnd.toFixed(2)}s`);
       } else if (key === 's') {
         e.preventDefault();
         onSplitClip(activeItem.id, vid.currentTime);
+        triggerHud('Split Clip (S)', `${vid.currentTime.toFixed(2)}s`);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeItem, activePreset, mediaObjectUrl, onUpdatePresetSettings, onSplitClip]);
+  }, [activeItem, activePreset, mediaObjectUrl, onUpdatePresetSettings, onSplitClip, triggerHud]);
 
   // Compute active subtitle cue matching video playhead
   const activeSubtitleCue = useMemo(() => {
@@ -694,11 +757,85 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
+            {/* One-Click Send Active File to Specialized Lab */}
+            {activeItem && onSendToLab && (
+              <div ref={sendToMenuRef} className="relative">
+                <button
+                  type="button"
+                  aria-expanded={sendToMenuOpen}
+                  onClick={() => {
+                    playUiSound('tick');
+                    setSendToMenuOpen((v) => !v);
+                  }}
+                  className="h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+                >
+                  <span>Send to Lab</span>
+                  <ChevronDown className="w-3 h-3 text-[var(--stator-fg-muted)]" />
+                </button>
+                <AnimatePresence>
+                  {sendToMenuOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                      transition={STATOR_SPRING.tactile}
+                      className="absolute right-0 top-9 z-40 w-56 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] stator-surface-floating p-1.5 space-y-0.5"
+                    >
+                      <div className="px-2 py-1 text-[10px] font-mono text-[var(--stator-fg-muted)]">
+                        Open {activeItem.name} in…
+                      </div>
+                      {(activeItem.typeCategory === 'image'
+                        ? ([
+                            { label: 'Color Grade & Curves', target: { kind: 'design', tab: 'color-grade' } },
+                            { label: 'Annotate & Markup', target: { kind: 'design', tab: 'annotate' } },
+                            { label: 'Background Remover', target: { kind: 'design', tab: 'bg-remover' } },
+                            { label: 'Bitmap → SVG Tracer', target: { kind: 'design', tab: 'svg-tracer' } },
+                            { label: 'EXIF Privacy Scrubber', target: { kind: 'pdf-dev', tab: 'exif-privacy' } },
+                            { label: 'Visual Image Diff', target: { kind: 'pdf-dev', tab: 'image-diff' } },
+                          ] as Array<{ label: string; target: LandingLaunchTarget }>)
+                        : activeItem.typeCategory === 'video'
+                        ? ([
+                            { label: 'SRT Subtitle Editor', target: { kind: 'motion', tab: 'srt-editor' } },
+                            { label: 'Multi-Clip Merger', target: { kind: 'motion', tab: 'clip-merger' } },
+                            { label: 'Timed Captions', target: { kind: 'motion', tab: 'timed-text' } },
+                            { label: 'GIF / APNG Maker', target: { kind: 'gif', tab: 'video-to-anim' } },
+                          ] as Array<{ label: string; target: LandingLaunchTarget }>)
+                        : ([
+                            { label: '10-Band EQ & Spectrogram', target: { kind: 'audio', tab: 'eq-spectrogram' } },
+                            { label: 'Pitch & Tempo Workshop', target: { kind: 'audio', tab: 'pitch-tempo' } },
+                            { label: 'Seamless Loop Maker', target: { kind: 'audio', tab: 'loop-maker' } },
+                          ] as Array<{ label: string; target: LandingLaunchTarget }>)
+                      ).map((opt) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => {
+                            playUiSound('click');
+                            setSendToMenuOpen(false);
+                            onSendToLab(opt.target, opt.label);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                        >
+                          <span className="truncate">{opt.label}</span>
+                          <ArrowUpRight className="w-3 h-3 text-[var(--stator-fg-muted)] shrink-0" />
+                        </button>
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
+
             {activeItem?.typeCategory === 'image' && activeItem.outputUrl && activeItem.previewUrl && (
               <button
                 type="button"
-                onClick={() => setCompareMode((m) => (m === 'split' ? 'edit' : 'split'))}
-                className={`h-7 px-2.5 rounded border text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+                onClick={() => {
+                  playUiSound('tick');
+                  const next = compareMode === 'split' ? 'edit' : 'split';
+                  setCompareMode(next);
+                  triggerHud('Canvas View', next === 'split' ? 'Output Split Compare' : 'Live Edit Canvas');
+                }}
+                className={`h-7 px-2.5 rounded border text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                   compareMode === 'split'
                     ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
                     : 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg)]'
@@ -706,6 +843,21 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               >
                 <SplitSquareHorizontal className="w-3.5 h-3.5" />
                 <span>{compareMode === 'split' ? 'Comparing Output' : 'Edit Canvas'}</span>
+              </button>
+            )}
+
+            {onOpenShortcuts && (
+              <button
+                type="button"
+                onClick={() => {
+                  playUiSound('tick');
+                  onOpenShortcuts();
+                }}
+                title="Keyboard Shortcuts (?)"
+                aria-label="Open keyboard shortcuts"
+                className="hidden md:inline-flex h-7 w-7 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] items-center justify-center cursor-pointer"
+              >
+                <Keyboard className="w-3.5 h-3.5" />
               </button>
             )}
 
@@ -721,6 +873,98 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
             )}
           </div>
         </div>
+
+        {/* Live Active Edits Strip (Instant visual diff of every non-default edit with 1-click revert) */}
+        {activeItem && (() => {
+          const activeEdits = extractActiveEdits(activeItem, activePreset);
+          const currentSig = buildPresetSignature(activeItem.targetFormat, activeItem.presetSettings);
+          const exportedSig = exportedSignatures[activeItem.id];
+          const dirtyExport = Boolean(
+            activeItem.status === 'completed' && exportedSig && exportedSig !== currentSig
+          );
+          if (activeEdits.length === 0 && !dirtyExport) return null;
+          return (
+            <div
+              data-studio-active-edits="true"
+              className="px-4 py-2 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)]/45 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+            >
+              <span className="text-[11px] font-medium text-[var(--stator-fg-muted)] whitespace-nowrap shrink-0 mr-1">
+                Active Edits:
+              </span>
+              {activeEdits.map((chip) => (
+                <div
+                  key={chip.id}
+                  className="inline-flex items-center rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[11px] shrink-0 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiSound('tick');
+                      setRightCollapsed(false);
+                      setInspectorTab(chip.tab);
+                      triggerHud('Focused Inspector', `${chip.label} (${chip.value})`);
+                    }}
+                    title={`Inspect ${chip.label} in ${chip.tab} tab`}
+                    className="px-2 py-0.5 inline-flex items-center gap-1 text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer"
+                  >
+                    <span className="text-[var(--stator-fg-muted)]">{chip.label}</span>
+                    <span className="font-mono tabular-nums font-medium">{chip.value}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Revert ${chip.label}`}
+                    title={`Revert ${chip.label}`}
+                    onClick={() => {
+                      playUiSound('tick');
+                      onUpdatePresetSettings(
+                        activeItem.id,
+                        { ...activePreset, ...chip.revertPatch },
+                        `Revert ${chip.label}`
+                      );
+                      triggerHud('Reverted', chip.label);
+                    }}
+                    className="px-1.5 py-0.5 border-l border-[var(--stator-border)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-danger)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+
+              {activeEdits.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playUiSound('click');
+                    onUpdatePresetSettings(
+                      activeItem.id,
+                      { ...DEFAULT_PRESET_SETTINGS },
+                      'Reset all edits'
+                    );
+                    triggerHud('Reset All Edits', activeItem.name);
+                  }}
+                  className="ml-auto px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface)] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset All</span>
+                </button>
+              )}
+
+              {dirtyExport && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playUiSound('click');
+                    onStartConversion(activeItem.id);
+                  }}
+                  className="ml-1 px-2.5 py-0.5 rounded-md bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Zap className="w-3 h-3 fill-current" />
+                  <span>Re-Encode Updated</span>
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Compact Asset Strip (when Media Bin rail is collapsed below xl) */}
         {queue.length > 1 && (
@@ -921,7 +1165,14 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                     }
                   }}
                   showCheckerboard={showCheckerboard}
-                  onToggleCheckerboard={() => setShowCheckerboard((v) => !v)}
+                  onToggleCheckerboard={() => {
+                    setShowCheckerboard((v) => {
+                      triggerHud('Transparency Grid', !v ? 'On' : 'Off');
+                      return !v;
+                    });
+                  }}
+                  hudFeedback={hudFeedback}
+                  onLocalHud={triggerHud}
                 />
               )}
             </div>
@@ -1042,6 +1293,34 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                     {activeSubtitleCue.text}
                   </div>
                 )}
+
+                <AnimatePresence>
+                  {hudFeedback && (
+                    <motion.div
+                      key={hudFeedback.key}
+                      initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      data-studio-hud="active"
+                      className="absolute top-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-3 py-1.5 rounded-lg bg-[#0d0e11]/92 border border-white/15 shadow-lg backdrop-blur-md flex items-center gap-2"
+                    >
+                      <span className="text-[11px] font-medium text-[#a3a6ad] whitespace-nowrap">
+                        {hudFeedback.label}
+                      </span>
+                      {hudFeedback.detail && (
+                        <>
+                          <span aria-hidden="true" className="text-white/25 text-[10px]">
+                            ·
+                          </span>
+                          <span className="text-[11px] font-mono tabular-nums font-semibold text-white whitespace-nowrap">
+                            {hudFeedback.detail}
+                          </span>
+                        </>
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
 
               {/* Dual-Handle Filmstrip Video Trim Timeline */}
@@ -1081,7 +1360,34 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               />
             </div>
           ) : activeItem.typeCategory === 'audio' && mediaObjectUrl ? (
-            <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 sm:p-5 space-y-4">
+            <div className="relative rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 sm:p-5 space-y-4">
+              <AnimatePresence>
+                {hudFeedback && (
+                  <motion.div
+                    key={hudFeedback.key}
+                    initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 3, scale: 0.97 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    data-studio-hud="active"
+                    className="absolute top-3 right-4 z-20 pointer-events-none px-3 py-1.5 rounded-lg bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] shadow-md flex items-center gap-2"
+                  >
+                    <span className="text-[11px] font-medium opacity-80 whitespace-nowrap">
+                      {hudFeedback.label}
+                    </span>
+                    {hudFeedback.detail && (
+                      <>
+                        <span aria-hidden="true" className="opacity-40 text-[10px]">
+                          ·
+                        </span>
+                        <span className="text-[11px] font-mono tabular-nums font-semibold whitespace-nowrap">
+                          {hudFeedback.detail}
+                        </span>
+                      </>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-semibold text-[var(--stator-fg)]">{activeItem.name}</p>
@@ -1354,6 +1660,16 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
           <div className="flex-1 overflow-hidden">
             <StudioInspector
               item={activeItem}
+              activeTab={inspectorTab}
+              onChangeTab={setInspectorTab}
+              isDirtySinceExport={Boolean(
+                activeItem &&
+                  activeItem.status === 'completed' &&
+                  exportedSignatures[activeItem.id] &&
+                  exportedSignatures[activeItem.id] !==
+                    buildPresetSignature(activeItem.targetFormat, activeItem.presetSettings)
+              )}
+              onStudioFeedback={triggerHud}
               onUpdateTargetFormat={onUpdateTargetFormat}
               onUpdatePresetSettings={onUpdatePresetSettings}
               onPreviewPresetSettings={onPreviewPresetSettings}

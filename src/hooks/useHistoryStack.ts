@@ -7,7 +7,9 @@ export interface HistoryStackAction<T> {
 }
 
 export interface EditSnapshot<T> {
+  id: string;
   label: string;
+  timestamp: number;
   before: T;
   after: T;
 }
@@ -22,7 +24,14 @@ export function useHistoryStack<T>(maxEntries: number = 40) {
 
   const pushSnapshot = useCallback(
     (label: string, before: T, after: T) => {
-      const nextPast = [...pastRef.current, { label, before, after }].slice(-maxEntries);
+      const entry: EditSnapshot<T> = {
+        id: `edit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        label,
+        timestamp: Date.now(),
+        before,
+        after,
+      };
+      const nextPast = [...pastRef.current, entry].slice(-maxEntries);
       pastRef.current = nextPast;
       futureRef.current = [];
       setPast(nextPast);
@@ -57,6 +66,49 @@ export function useHistoryStack<T>(maxEntries: number = 40) {
     return entry;
   }, [maxEntries]);
 
+  /**
+   * Jumps back to the state immediately AFTER past[targetIndex],
+   * or pass targetIndex = -1 to revert all past steps back to the original baseline.
+   * Returns the ordered list of snapshots that were undone so caller can replay their `before` states.
+   */
+  const jumpToPastIndex = useCallback(
+    (targetIndex: number): EditSnapshot<T>[] => {
+      const currentPast = pastRef.current;
+      if (targetIndex >= currentPast.length - 1) return [];
+      const clamped = Math.max(-1, targetIndex);
+      const undoneSlice = currentPast.slice(clamped + 1);
+      if (undoneSlice.length === 0) return [];
+      const nextPast = currentPast.slice(0, clamped + 1);
+      const nextFuture = [...undoneSlice, ...futureRef.current].slice(0, maxEntries);
+      pastRef.current = nextPast;
+      futureRef.current = nextFuture;
+      setPast(nextPast);
+      setFuture(nextFuture);
+      return [...undoneSlice].reverse();
+    },
+    [maxEntries]
+  );
+
+  /**
+   * Re-applies future snapshots up to and including future[targetIndex].
+   * Returns the ordered list of snapshots redone so caller can apply their `after` states.
+   */
+  const jumpToFutureIndex = useCallback(
+    (targetIndex: number): EditSnapshot<T>[] => {
+      const currentFuture = futureRef.current;
+      if (targetIndex < 0 || targetIndex >= currentFuture.length) return [];
+      const redoneSlice = currentFuture.slice(0, targetIndex + 1);
+      const nextFuture = currentFuture.slice(targetIndex + 1);
+      const nextPast = [...pastRef.current, ...redoneSlice].slice(-maxEntries);
+      pastRef.current = nextPast;
+      futureRef.current = nextFuture;
+      setPast(nextPast);
+      setFuture(nextFuture);
+      return redoneSlice;
+    },
+    [maxEntries]
+  );
+
   const clearHistory = useCallback(() => {
     pastRef.current = [];
     futureRef.current = [];
@@ -69,9 +121,13 @@ export function useHistoryStack<T>(maxEntries: number = 40) {
     canRedo: future.length > 0,
     undoLabel: past[past.length - 1]?.label,
     redoLabel: future[0]?.label,
+    pastEntries: past,
+    futureEntries: future,
     pushSnapshot,
     undo,
     redo,
+    jumpToPastIndex,
+    jumpToFutureIndex,
     clearHistory,
   };
 }

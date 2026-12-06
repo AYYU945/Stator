@@ -55,9 +55,21 @@ import {
 import { ExifInspectorModal } from './ExifInspectorModal.tsx';
 import { EffectsInspectorSection } from './EffectsInspectorSection.tsx';
 import { GifStudioTabId } from '../gif-studio/types.ts';
+import {
+  InspectorTabId,
+  STUDIO_DESTINATION_PRESETS,
+  estimateOutputSize,
+  extractActiveEdits,
+  getModifiedTabCounts,
+} from '../../lib/studioFeedback.ts';
+import { STATOR_SPRING } from '../../lib/motion.ts';
 
 export interface StudioInspectorProps {
   item: QueueItem | null;
+  activeTab?: InspectorTabId;
+  onChangeTab?: (tab: InspectorTabId) => void;
+  isDirtySinceExport?: boolean;
+  onStudioFeedback?: (label: string, detail?: string) => void;
   onUpdateTargetFormat: (id: string, format: string) => void;
   onUpdatePresetSettings: (id: string, settings: PresetSettings, label?: string) => void;
   onPreviewPresetSettings?: (id: string, settings: PresetSettings) => void;
@@ -74,8 +86,19 @@ export interface StudioInspectorProps {
   onToast: (msg: string) => void;
 }
 
+const INSPECTOR_TABS: ReadonlyArray<{ id: InspectorTabId; label: string }> = [
+  { id: 'output', label: 'Output' },
+  { id: 'adjust', label: 'Adjust' },
+  { id: 'effects', label: 'Effects' },
+  { id: 'metadata', label: 'Meta' },
+];
+
 export const StudioInspector: React.FC<StudioInspectorProps> = ({
   item,
+  activeTab,
+  onChangeTab,
+  isDirtySinceExport = false,
+  onStudioFeedback,
   onUpdateTargetFormat,
   onUpdatePresetSettings,
   onPreviewPresetSettings,
@@ -91,9 +114,16 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onOpenInGifStudio,
   onToast,
 }) => {
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [showTonePanel, setShowTonePanel] = useState(false);
-  const [showWatermarkPanel, setShowWatermarkPanel] = useState(false);
+  const [internalTab, setInternalTab] = useState<InspectorTabId>('output');
+  const inspectorTab = activeTab ?? internalTab;
+  const setInspectorTab = (tab: InspectorTabId) => {
+    setInternalTab(tab);
+    onChangeTab?.(tab);
+  };
+
+  const [showAdvanced, setShowAdvanced] = useState(true);
+  const [showTonePanel, setShowTonePanel] = useState(true);
+  const [showWatermarkPanel, setShowWatermarkPanel] = useState(true);
   const [showSubtitlesPanel, setShowSubtitlesPanel] = useState(false);
   const [showExifModal, setShowExifModal] = useState(false);
   const [avifSupported, setAvifSupported] = useState(true);
@@ -137,27 +167,36 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   };
   const wmActive = hasActiveWatermark(watermark);
   const formats = TARGET_FORMAT_OPTIONS[item.typeCategory] || [];
+  const activeEdits = extractActiveEdits(item, preset);
+  const tabCounts = getModifiedTabCounts(activeEdits);
+  const sizeEstimate = estimateOutputSize(item, preset);
+  const destinationPresets = STUDIO_DESTINATION_PRESETS.filter(
+    (p) => p.category === item.typeCategory
+  );
 
-  const updatePreset = (patch: Partial<PresetSettings>, label: string) => {
+  const updatePreset = (patch: Partial<PresetSettings>, label: string, detail?: string) => {
     onUpdatePresetSettings(item.id, { ...preset, ...patch }, label);
+    onStudioFeedback?.(label, detail);
   };
 
-  const previewPreset = (patch: Partial<PresetSettings>) => {
+  const previewPreset = (patch: Partial<PresetSettings>, hudLabel?: string, hudDetail?: string) => {
     const next = { ...preset, ...patch };
     if (onPreviewPresetSettings) {
       onPreviewPresetSettings(item.id, next);
     } else {
       onUpdatePresetSettings(item.id, next);
     }
+    if (hudLabel) onStudioFeedback?.(hudLabel, hudDetail);
   };
 
-  const commitPreset = (patch: Partial<PresetSettings>, label: string) => {
+  const commitPreset = (patch: Partial<PresetSettings>, label: string, hudDetail?: string) => {
     const next = { ...preset, ...patch };
     if (onCommitPresetGesture) {
       onCommitPresetGesture(item.id, next, label);
     } else {
       onUpdatePresetSettings(item.id, next, label);
     }
+    onStudioFeedback?.(label, hudDetail);
   };
 
   const handleAutoCropMargins = async () => {
@@ -330,6 +369,59 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
         }}
       />
 
+      {/* 4-Tab Inspector Header Bar with Modified Indicator Counts */}
+      <div className="px-3 py-2 border-b border-[var(--stator-border)] bg-[var(--stator-surface)] shrink-0">
+        <div
+          role="tablist"
+          aria-label="Inspector sections"
+          className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)]"
+        >
+          {INSPECTOR_TABS.map((t) => {
+            const isActive = inspectorTab === t.id;
+            const modCount = tabCounts[t.id];
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  if (!isActive) {
+                    playUiSound('tick');
+                    setInspectorTab(t.id);
+                  }
+                }}
+                className={`relative h-7 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                  isActive
+                    ? 'text-[var(--stator-cta-fg)]'
+                    : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
+                }`}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="stator-inspector-active-tab"
+                    transition={STATOR_SPRING.tactile}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-md bg-[var(--stator-cta-bg)] stator-surface-elevated"
+                  />
+                )}
+                <span className="relative z-10">{t.label}</span>
+                {modCount > 0 && (
+                  <span
+                    aria-label={`${modCount} modified`}
+                    className={`relative z-10 text-[9px] font-mono tabular-nums leading-none ${
+                      isActive ? 'opacity-80' : 'text-[var(--stator-fg)] font-semibold'
+                    }`}
+                  >
+                    {modCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Scrollable Inspector Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
         {/* Missing / Reconnect Banner */}
@@ -355,116 +447,352 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           </div>
         )}
 
-        {/* Essential: Output Format & Compression Goal */}
-        <section className="space-y-3">
-          <div>
-            <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1.5">
-              Output Format
-            </label>
-            <select
-              value={item.targetFormat}
-              onChange={(e) => onUpdateTargetFormat(item.id, e.target.value)}
-              aria-label="Target output format"
-              className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono font-medium text-[var(--stator-fg)] cursor-pointer"
-            >
-              {formats.map((fmt) => {
-                const disabled = fmt === 'WEBP' && !webpSupported;
-                const isAvifWasm = fmt === 'AVIF' && !avifSupported;
-                return (
-                  <option key={fmt} value={fmt} disabled={disabled}>
-                    {fmt}
-                    {disabled
-                      ? ' (Browser unsupported)'
-                      : isAvifWasm
-                      ? ' (WASM Encoder)'
-                      : ''}
-                  </option>
-                );
-              })}
-            </select>
-            {item.typeCategory === 'image' && (!avifSupported || !webpSupported) && (
-              <p className="mt-1 text-[11px] text-[var(--stator-fg-subtle)] leading-snug">
-                {!avifSupported && !webpSupported
-                  ? 'AVIF uses Stator’s lazy-cached libaom WASM encoder; native WebP canvas encoding is unavailable in this browser.'
-                  : !avifSupported
-                  ? 'AVIF exports automatically via Stator’s self-hosted libaom WASM encoder (cached locally after first use).'
-                  : 'Native WebP canvas encoding is unavailable in this browser runtime.'}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1.5">
-              Compression Goal
-            </label>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(
-                [
-                  { id: 'smaller', label: 'Smaller File' },
-                  { id: 'balanced', label: 'Balanced' },
-                  { id: 'highest', label: 'Highest Quality' },
-                  { id: 'target-size', label: 'Target MB' },
-                ] as const
-              ).map((g) => {
-                const active = (preset.compressionGoal || 'balanced') === g.id;
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => {
-                      playUiSound('tick');
-                      onUpdatePresetSettings(
-                        item.id,
-                        applyCompressionGoalToPreset(preset, g.id, item.typeCategory),
-                        `Compression: ${g.label}`
-                      );
-                    }}
-                    className={`h-8 px-2 rounded-lg text-[11px] font-medium border cursor-pointer transition-all active:scale-[0.98] ${
-                      active
-                        ? 'bg-[var(--stator-cta-bg)] border-transparent text-[var(--stator-cta-fg)] stator-surface-elevated'
-                        : 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
-                    }`}
-                  >
-                    {g.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {preset.compressionGoal === 'target-size' && (
-              <div className="mt-2 space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={item.typeCategory === 'image' ? 0.02 : 0.5}
-                    max={1500}
-                    step={item.typeCategory === 'image' ? 0.05 : 0.5}
-                    value={preset.targetMaxSizeMb ?? (item.typeCategory === 'image' ? 0.5 : 10)}
-                    onChange={(e) => {
-                      const floor = item.typeCategory === 'image' ? 0.02 : 0.5;
-                      const parsed = Number(e.target.value);
-                      updatePreset(
-                        { targetMaxSizeMb: Number.isFinite(parsed) && parsed > 0 ? Math.max(floor, parsed) : floor },
-                        'Target size budget'
-                      );
-                    }}
-                    aria-label="Target maximum size in MB"
-                    className="w-24 h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono tabular-nums text-[var(--stator-fg)]"
-                  />
-                  <span className="text-xs font-mono text-[var(--stator-fg-muted)]">MB max</span>
+        {/* TAB 1: OUTPUT — Destination Presets, Format, Live Size Estimate, Compression & Resize */}
+        {inspectorTab === 'output' && (
+          <section className="space-y-4">
+            {/* One-Click Destination Presets */}
+            {destinationPresets.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-[var(--stator-fg-muted)]">
+                    Destination Presets
+                  </span>
+                  <span className="text-[10px] font-mono text-[var(--stator-fg-subtle)]">
+                    1-Click
+                  </span>
                 </div>
-                {!feasibility.feasible && feasibility.warning && (
-                  <p className="text-[11px] text-[var(--stator-warning)] leading-snug">
-                    {feasibility.warning}
-                  </p>
-                )}
+                <div className="grid grid-cols-2 gap-1.5">
+                  {destinationPresets.map((dp) => {
+                    const isMatched =
+                      item.targetFormat === dp.targetFormat &&
+                      (!dp.patch.imageQuality || preset.imageQuality === dp.patch.imageQuality) &&
+                      (!dp.patch.compressionGoal || preset.compressionGoal === dp.patch.compressionGoal);
+                    return (
+                      <button
+                        key={dp.id}
+                        type="button"
+                        onClick={() => {
+                          playUiSound('click');
+                          onUpdateTargetFormat(item.id, dp.targetFormat);
+                          onUpdatePresetSettings(
+                            item.id,
+                            { ...preset, ...dp.patch },
+                            `Preset: ${dp.name}`
+                          );
+                          onStudioFeedback?.('Preset Applied', dp.name);
+                        }}
+                        title={dp.subtitle}
+                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer active:scale-[0.985] ${
+                          isMatched
+                            ? 'bg-[var(--stator-cta-bg)] border-transparent text-[var(--stator-cta-fg)] stator-surface-elevated'
+                            : 'bg-[var(--stator-surface-2)]/70 hover:bg-[var(--stator-surface-2)] border-[var(--stator-border)] text-[var(--stator-fg)]'
+                        }`}
+                      >
+                        <div className="text-[11px] font-semibold leading-tight truncate">
+                          {dp.name}
+                        </div>
+                        <div
+                          className={`text-[10px] leading-tight mt-0.5 truncate ${
+                            isMatched ? 'opacity-80' : 'text-[var(--stator-fg-muted)]'
+                          }`}
+                        >
+                          {dp.subtitle}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
-          </div>
-        </section>
 
-        {/* IMAGE CONTROLS */}
-        {item.typeCategory === 'image' && (
+            {/* Output Format */}
+            <div>
+              <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1.5">
+                Output Format
+              </label>
+              <select
+                value={item.targetFormat}
+                onChange={(e) => {
+                  const fmt = e.target.value;
+                  onUpdateTargetFormat(item.id, fmt);
+                  onStudioFeedback?.('Output Format', fmt);
+                }}
+                aria-label="Target output format"
+                className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono font-medium text-[var(--stator-fg)] cursor-pointer"
+              >
+                {formats.map((fmt) => {
+                  const disabled = fmt === 'WEBP' && !webpSupported;
+                  const isAvifWasm = fmt === 'AVIF' && !avifSupported;
+                  return (
+                    <option key={fmt} value={fmt} disabled={disabled}>
+                      {fmt}
+                      {disabled
+                        ? ' (Browser unsupported)'
+                        : isAvifWasm
+                        ? ' (WASM Encoder)'
+                        : ''}
+                    </option>
+                  );
+                })}
+              </select>
+              {item.typeCategory === 'image' && (!avifSupported || !webpSupported) && (
+                <p className="mt-1 text-[11px] text-[var(--stator-fg-subtle)] leading-snug">
+                  {!avifSupported && !webpSupported
+                    ? 'AVIF uses Stator’s lazy-cached libaom WASM encoder; native WebP canvas encoding is unavailable in this browser.'
+                    : !avifSupported
+                    ? 'AVIF exports automatically via Stator’s self-hosted libaom WASM encoder (cached locally after first use).'
+                    : 'Native WebP canvas encoding is unavailable in this browser runtime.'}
+                </p>
+              )}
+            </div>
+
+            {/* Live Pre-Export Output Size & Savings Estimator */}
+            {sizeEstimate && (
+              <div
+                data-studio-size-estimate="true"
+                className="p-3 rounded-lg bg-[var(--stator-bg)] border border-[var(--stator-border)] space-y-2"
+              >
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[var(--stator-fg-muted)] font-medium">
+                    Estimated Output
+                  </span>
+                  <span className="font-mono text-[10px] text-[var(--stator-fg-subtle)]">
+                    {sizeEstimate.confidenceNote}
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-2 font-mono tabular-nums">
+                  <div className="text-xs text-[var(--stator-fg)]">
+                    <span className="text-[var(--stator-fg-muted)]">{item.sizeFormatted}</span>
+                    <span className="mx-1.5 text-[var(--stator-fg-subtle)]">→</span>
+                    <span className="font-semibold">{sizeEstimate.estimatedFormatted}</span>
+                  </div>
+                  <span
+                    className={`text-xs font-semibold ${
+                      sizeEstimate.isSaving
+                        ? 'text-[var(--stator-success)]'
+                        : 'text-[var(--stator-fg-muted)]'
+                    }`}
+                  >
+                    {sizeEstimate.deltaPct > 0
+                      ? `Est. -${sizeEstimate.deltaPct}%`
+                      : sizeEstimate.deltaPct < 0
+                      ? `+${Math.abs(sizeEstimate.deltaPct)}%`
+                      : 'Same'}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-[var(--stator-surface-2)] overflow-hidden">
+                  <div
+                    style={{
+                      width: `${Math.max(
+                        6,
+                        Math.min(100, Math.round((sizeEstimate.estimatedBytes / Math.max(1, item.sizeBytes || 1)) * 100))
+                      )}%`,
+                    }}
+                    className={`h-full rounded-full transition-[width] duration-200 ${
+                      sizeEstimate.isSaving ? 'bg-[var(--stator-success)]' : 'bg-[var(--stator-fg-muted)]'
+                    }`}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Compression Goal */}
+            <div>
+              <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1.5">
+                Compression Goal
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'smaller', label: 'Smaller File' },
+                    { id: 'balanced', label: 'Balanced' },
+                    { id: 'highest', label: 'Highest Quality' },
+                    { id: 'target-size', label: 'Target MB' },
+                  ] as const
+                ).map((g) => {
+                  const active = (preset.compressionGoal || 'balanced') === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => {
+                        playUiSound('tick');
+                        onUpdatePresetSettings(
+                          item.id,
+                          applyCompressionGoalToPreset(preset, g.id, item.typeCategory),
+                          `Compression: ${g.label}`
+                        );
+                        onStudioFeedback?.('Compression Goal', g.label);
+                      }}
+                      className={`h-8 px-2 rounded-lg text-[11px] font-medium border cursor-pointer transition-all active:scale-[0.98] ${
+                        active
+                          ? 'bg-[var(--stator-cta-bg)] border-transparent text-[var(--stator-cta-fg)] stator-surface-elevated'
+                          : 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {preset.compressionGoal === 'target-size' && (
+                <div className="mt-2 space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={item.typeCategory === 'image' ? 0.02 : 0.5}
+                      max={1500}
+                      step={item.typeCategory === 'image' ? 0.05 : 0.5}
+                      value={preset.targetMaxSizeMb ?? (item.typeCategory === 'image' ? 0.5 : 10)}
+                      onChange={(e) => {
+                        const floor = item.typeCategory === 'image' ? 0.02 : 0.5;
+                        const parsed = Number(e.target.value);
+                        const nextVal = Number.isFinite(parsed) && parsed > 0 ? Math.max(floor, parsed) : floor;
+                        updatePreset(
+                          { targetMaxSizeMb: nextVal },
+                          'Target size budget',
+                          `≤ ${nextVal} MB`
+                        );
+                      }}
+                      aria-label="Target maximum size in MB"
+                      className="w-24 h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono tabular-nums text-[var(--stator-fg)]"
+                    />
+                    <span className="text-xs font-mono text-[var(--stator-fg-muted)]">MB max</span>
+                  </div>
+                  {!feasibility.feasible && feasibility.warning && (
+                    <p className="text-[11px] text-[var(--stator-warning)] leading-snug">
+                      {feasibility.warning}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Direct Quality / CRF / Bitrate Slider (Front & Center in Output Tab) */}
+            {item.typeCategory === 'image' && (
+              <div className="space-y-1 pt-1">
+                <div className="flex justify-between font-mono tabular-nums text-[11px] text-[var(--stator-fg-muted)]">
+                  <span>Encoder Quality</span>
+                  <span
+                    className={
+                      preset.imageQuality !== DEFAULT_PRESET_SETTINGS.imageQuality
+                        ? 'text-[var(--stator-fg)] font-semibold'
+                        : ''
+                    }
+                  >
+                    {preset.imageQuality}%
+                  </span>
+                </div>
+                <PrecisionSlider
+                  aria-label="Image encoder quality"
+                  title="Double-click to reset to 90%"
+                  min={10}
+                  max={100}
+                  value={preset.imageQuality}
+                  defaultValueForReset={90}
+                  onChange={(val) => previewPreset({ imageQuality: val }, 'Encoder Quality', `${val}%`)}
+                  onPointerUp={(e) => {
+                    const v = Number(e.currentTarget.value);
+                    commitPreset({ imageQuality: v }, 'Image quality', `${v}%`);
+                  }}
+                  onKeyUp={(e) => {
+                    const v = Number(e.currentTarget.value);
+                    commitPreset({ imageQuality: v }, 'Image quality', `${v}%`);
+                  }}
+                  className="w-full"
+                />
+              </div>
+            )}
+
+            {item.typeCategory === 'video' && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                    CRF / Bitrate
+                  </label>
+                  <select
+                    aria-label="Video CRF or bitrate"
+                    value={preset.videoBitrate}
+                    onChange={(e) =>
+                      updatePreset({ videoBitrate: e.target.value as any }, 'Video bitrate', e.target.value)
+                    }
+                    className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+                  >
+                    <option value="high">High (CRF 18)</option>
+                    <option value="balanced">Balanced (CRF 23)</option>
+                    <option value="compact">Compact (CRF 28)</option>
+                    <option value="lossless">Lossless</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                    Video Audio
+                  </label>
+                  <select
+                    aria-label="Video audio bitrate"
+                    value={preset.videoAudioBitrate || 'original'}
+                    onChange={(e) =>
+                      updatePreset({ videoAudioBitrate: e.target.value as any }, 'Video audio', e.target.value)
+                    }
+                    className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+                  >
+                    <option value="original">Keep / AAC</option>
+                    <option value="320k">320 kbps</option>
+                    <option value="192k">192 kbps</option>
+                    <option value="128k">128 kbps</option>
+                    <option value="mute">Mute Audio</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {item.typeCategory === 'audio' && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                    Bitrate
+                  </label>
+                  <select
+                    aria-label="Audio bitrate"
+                    value={preset.audioBitrate}
+                    onChange={(e) =>
+                      updatePreset({ audioBitrate: e.target.value as any }, 'Audio bitrate', e.target.value)
+                    }
+                    className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
+                  >
+                    <option value="320k">320 kbps</option>
+                    <option value="256k">256 kbps</option>
+                    <option value="192k">192 kbps</option>
+                    <option value="128k">128 kbps</option>
+                    <option value="64k">64 kbps</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                    Sample Rate
+                  </label>
+                  <select
+                    aria-label="Audio sample rate"
+                    value={preset.audioSampleRate || 'original'}
+                    onChange={(e) =>
+                      updatePreset({ audioSampleRate: e.target.value as any }, 'Sample rate', e.target.value)
+                    }
+                    className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
+                  >
+                    <option value="original">Original</option>
+                    <option value="48000">48 kHz</option>
+                    <option value="44100">44.1 kHz</option>
+                    <option value="22050">22.05 kHz</option>
+                  </select>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* IMAGE RESIZE & OUTPUT UTILITIES (Output Tab) */}
+        {inspectorTab === 'output' && item.typeCategory === 'image' && (
           <section className="space-y-3 pt-3 border-t border-[var(--stator-border)]">
             <div className="grid grid-cols-2 gap-2">
               <div>
@@ -601,15 +929,15 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           </section>
         )}
 
-        {/* SHARED VISUAL CONTROLS (IMAGE + VIDEO): ROTATE/FLIP, CUSTOM ANGLE, TONE/FILTERS, EFFECTS, WATERMARK */}
-        {(item.typeCategory === 'image' || item.typeCategory === 'video') && (
-          <section className="space-y-2.5 pt-3 border-t border-[var(--stator-border)]">
+        {/* TAB 2: ADJUST — ROTATE/FLIP, CUSTOM ANGLE, TONE & FILTERS */}
+        {inspectorTab === 'adjust' && (item.typeCategory === 'image' || item.typeCategory === 'video') && (
+          <section className="space-y-3">
             <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
                 onClick={() => {
                   const nextRot = (((preset.rotation || 0) + 90) % 360) as RotationDegrees;
-                  updatePreset({ rotation: nextRot }, 'Rotate 90°');
+                  updatePreset({ rotation: nextRot }, 'Rotate', `${nextRot}°`);
                 }}
                 className="h-8 px-2 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer"
               >
@@ -618,7 +946,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => updatePreset({ flipH: !preset.flipH }, 'Flip horizontal')}
+                onClick={() => updatePreset({ flipH: !preset.flipH }, 'Flip Horizontal', !preset.flipH ? 'On' : 'Off')}
                 className={`h-8 px-2 rounded-md border text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                   preset.flipH
                     ? 'bg-[var(--stator-cta-bg)] border-transparent text-[var(--stator-cta-fg)]'
@@ -734,35 +1062,43 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                         value={adjustments[slider.key]}
                         defaultValueForReset={slider.def}
                         onChange={(val) =>
-                          previewPreset({
-                            adjustments: {
-                              ...adjustments,
-                              [slider.key]: val,
+                          previewPreset(
+                            {
+                              adjustments: {
+                                ...adjustments,
+                                [slider.key]: val,
+                              },
                             },
-                          })
+                            slider.label,
+                            val > 0 ? `+${val}` : String(val)
+                          )
                         }
-                        onPointerUp={(e) =>
+                        onPointerUp={(e) => {
+                          const v = Number(e.currentTarget.value);
                           commitPreset(
                             {
                               adjustments: {
                                 ...adjustments,
-                                [slider.key]: Number(e.currentTarget.value),
+                                [slider.key]: v,
                               },
                             },
-                            `Adjust ${slider.label}`
-                          )
-                        }
-                        onKeyUp={(e) =>
+                            `Adjust ${slider.label}`,
+                            v > 0 ? `+${v}` : String(v)
+                          );
+                        }}
+                        onKeyUp={(e) => {
+                          const v = Number(e.currentTarget.value);
                           commitPreset(
                             {
                               adjustments: {
                                 ...adjustments,
-                                [slider.key]: Number(e.currentTarget.value),
+                                [slider.key]: v,
                               },
                             },
-                            `Adjust ${slider.label}`
-                          )
-                        }
+                            `Adjust ${slider.label}`,
+                            v > 0 ? `+${v}` : String(v)
+                          );
+                        }}
                         className="w-full"
                       />
                     </div>
@@ -770,7 +1106,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 </div>
               </AccordionPanel>
             </div>
+          </section>
+        )}
 
+        {/* TAB 3: EFFECTS & WATERMARK */}
+        {inspectorTab === 'effects' && (item.typeCategory === 'image' || item.typeCategory === 'video') && (
+          <section className="space-y-3">
             {/* Effects, Censor, Distortion, Borders & Background Removal */}
             <EffectsInspectorSection
               category={item.typeCategory}
@@ -1015,8 +1356,26 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           </section>
         )}
 
-        {/* VIDEO CONTROLS */}
-        {item.typeCategory === 'video' && (
+        {/* Audio note on Effects tab */}
+        {inspectorTab === 'effects' && item.typeCategory === 'audio' && (
+          <section className="p-3.5 rounded-lg bg-[var(--stator-bg)] border border-[var(--stator-border)] space-y-1.5 text-xs">
+            <p className="font-medium text-[var(--stator-fg)]">Audio DSP &amp; Spectrogram</p>
+            <p className="text-[11px] text-[var(--stator-fg-muted)] leading-relaxed">
+              Adjust loudness normalization, high-pass filter, compressor, EQ, and fades in the{' '}
+              <button
+                type="button"
+                onClick={() => setInspectorTab('adjust')}
+                className="underline font-medium text-[var(--stator-fg)] cursor-pointer"
+              >
+                Adjust tab
+              </button>
+              , or open Audio Workshop from the toolbar for the full 10-band parametric EQ and FFT spectrogram.
+            </p>
+          </section>
+        )}
+
+        {/* VIDEO CONTROLS (Adjust Tab) */}
+        {inspectorTab === 'adjust' && item.typeCategory === 'video' && (
           <section className="space-y-3 pt-3 border-t border-[var(--stator-border)]">
             <div className="grid grid-cols-2 gap-2">
               <div>
@@ -1377,8 +1736,9 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           </section>
         )}
 
-        {/* GRANULAR ANIMATION OUTPUT SETTINGS (GIF / APNG / WEBP / AVIF) */}
-        {(item.typeCategory === 'video' || isSourceAnimated || item.targetFormat === 'GIF' || item.targetFormat === 'APNG') &&
+        {/* GRANULAR ANIMATION OUTPUT SETTINGS (Output Tab) */}
+        {inspectorTab === 'output' &&
+          (item.typeCategory === 'video' || isSourceAnimated || item.targetFormat === 'GIF' || item.targetFormat === 'APNG') &&
           isAnimTarget && (
             <section className="space-y-2.5 pt-3 border-t border-[var(--stator-border)]">
               <p className="text-[11px] font-medium text-[var(--stator-fg-muted)]">
@@ -1523,9 +1883,9 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             </section>
           )}
 
-        {/* AUDIO CONTROLS */}
-        {item.typeCategory === 'audio' && (
-          <section className="space-y-3 pt-3 border-t border-[var(--stator-border)]">
+        {/* AUDIO CONTROLS (Adjust Tab) */}
+        {inspectorTab === 'adjust' && item.typeCategory === 'audio' && (
+          <section className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs text-[var(--stator-fg-muted)]">Normalize (-16 LUFS)</span>
               <ToggleSwitch
@@ -1634,8 +1994,9 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           </section>
         )}
 
-        {/* Progressive Disclosure: Advanced Technical Section */}
-        <section className="pt-3 border-t border-[var(--stator-border)]">
+        {/* TAB 4: METADATA, PRIVACY & TECHNICAL */}
+        {inspectorTab === 'metadata' && (
+        <section className="space-y-3">
           <button
             type="button"
             aria-expanded={showAdvanced}
@@ -1643,9 +2004,9 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               playUiSound('tick');
               setShowAdvanced((v) => !v);
             }}
-            className="w-full flex items-center justify-between text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] transition-colors cursor-pointer"
+            className="w-full flex items-center justify-between text-xs font-medium text-[var(--stator-fg)] transition-colors cursor-pointer"
           >
-            <span>Advanced Technical</span>
+            <span>Metadata, Privacy &amp; Encoder Specs</span>
             <ChevronRight
               className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ${
                 showAdvanced ? 'rotate-90 text-[var(--stator-fg)]' : ''
@@ -1819,10 +2180,19 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             </div>
           </AccordionPanel>
         </section>
+        )}
       </div>
 
       {/* Bottom Sticky Action Footer */}
       <div className="p-3.5 border-t border-[var(--stator-border)] bg-[var(--stator-surface)] space-y-2.5 shrink-0">
+        {isDirtySinceExport && item.status === 'completed' && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg)] flex items-center justify-between gap-2">
+            <span className="truncate">Edits changed since last export</span>
+            <span className="font-mono text-[10px] text-[var(--stator-warning)] shrink-0">
+              Re-encode
+            </span>
+          </div>
+        )}
         {item.status === 'error' && item.errorMessage && (
           <div className="p-2.5 rounded-lg bg-[var(--stator-danger-soft)] border border-[var(--stator-danger)]/30 text-[11px] text-[var(--stator-danger)] flex items-start justify-between gap-2">
             <span className="leading-snug">{item.errorMessage}</span>
@@ -1867,7 +2237,9 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             <Zap className="w-3.5 h-3.5 fill-current" />
             <span>
               {item.status === 'completed'
-                ? `Re-Encode ${item.targetFormat}`
+                ? isDirtySinceExport
+                  ? `Re-Encode Updated ${item.targetFormat}`
+                  : `Re-Encode ${item.targetFormat}`
                 : item.status === 'error'
                 ? `Retry ${item.targetFormat}`
                 : `Convert to ${item.targetFormat}`}

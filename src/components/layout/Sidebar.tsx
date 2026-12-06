@@ -222,6 +222,7 @@ export interface SidebarProps {
   ephemeralMode: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  onOpenLandingPage?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -237,6 +238,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   queuedCount,
   mobileOpen,
   onCloseMobile,
+  onOpenLandingPage,
 }) => {
   const { isOnline } = usePWAInstall();
   const [tooltip, setTooltip] = useState<FloatingTooltipState | null>(null);
@@ -515,14 +517,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <button
             type="button"
-            onClick={() => navigate('home')}
+            onClick={() => {
+              if (onOpenLandingPage) {
+                playUiSound('tick');
+                setTooltip(null);
+                onCloseMobile();
+                onOpenLandingPage();
+              } else {
+                navigate('home');
+              }
+            }}
             onMouseEnter={(e) =>
               compact &&
               showRailTooltip(
                 {
                   key: 'brand',
                   label: 'Stator 1.0',
-                  hint: 'Return to Home dashboard',
+                  hint: onOpenLandingPage ? 'Return to Landing Overview' : 'Return to Home dashboard',
                   icon: Home,
                   isActive: false,
                 },
@@ -531,7 +542,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }
             onMouseLeave={() => compact && setTooltip(null)}
             className="flex items-center gap-2.5 cursor-pointer group focus-visible:rounded-md"
-            aria-label="Stator Home"
+            aria-label={onOpenLandingPage ? 'Stator Overview' : 'Stator Home'}
           >
             <svg
               viewBox="0 0 28 28"

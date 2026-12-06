@@ -240,22 +240,25 @@ export const HeroWordReveal: React.FC<HeroWordRevealProps> = ({
   }
 
   return (
-    <Tag className={className}>
+    <Tag className={className} style={{ textWrap: 'balance' }}>
       {words.map((word, idx) => (
-        <span key={`${word}-${idx}`} className="inline-block overflow-hidden align-bottom mr-[0.26em] last:mr-0">
-          <motion.span
-            className="inline-block"
-            initial={{ y: '100%', opacity: 0 }}
-            animate={{ y: '0%', opacity: 1 }}
-            transition={{
-              duration: 0.42,
-              ease: STATOR_EASE,
-              delay: Math.min(idx, 6) * 0.045,
-            }}
-          >
-            {word}
-          </motion.span>
-        </span>
+        <React.Fragment key={`${word}-${idx}`}>
+          <span className="inline-block overflow-hidden align-bottom">
+            <motion.span
+              className="inline-block"
+              initial={{ y: '100%', opacity: 0 }}
+              animate={{ y: '0%', opacity: 1 }}
+              transition={{
+                duration: 0.42,
+                ease: STATOR_EASE,
+                delay: Math.min(idx, 6) * 0.045,
+              }}
+            >
+              {word}
+            </motion.span>
+          </span>
+          {idx < words.length - 1 && <span className="whitespace-pre"> </span>}
+        </React.Fragment>
       ))}
     </Tag>
   );

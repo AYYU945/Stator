@@ -1,5 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Crop, ZoomIn, ZoomOut, Grid, RotateCcw, Pipette, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Crop,
+  ZoomIn,
+  ZoomOut,
+  Grid,
+  RotateCcw,
+  Pipette,
+  X,
+  Eye,
+  SplitSquareHorizontal,
+  Move,
+} from 'lucide-react';
 import {
   CensorRegion,
   MediaAdjustments,
@@ -19,6 +31,14 @@ import {
   CropDragEdge,
   projectScreenDeltaToLocalCrop,
 } from '../../utils/cropGeometry.ts';
+import { STATOR_TRANSITION } from '../../lib/motion.ts';
+import { playUiSound } from '../../lib/uiSound.ts';
+
+export interface CanvasHudFeedback {
+  key: number;
+  label: string;
+  detail?: string;
+}
 
 export interface CropOverlayCanvasProps {
   imageUrl: string;
@@ -38,7 +58,11 @@ export interface CropOverlayCanvasProps {
   onUpdateCensorRegions?: (regions: CensorRegion[], commit: boolean) => void;
   showCheckerboard: boolean;
   onToggleCheckerboard: () => void;
+  hudFeedback?: CanvasHudFeedback | null;
+  onLocalHud?: (label: string, detail?: string) => void;
 }
+
+const ZOOM_STEPS = [1, 1.5, 2, 3] as const;
 
 export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
   imageUrl,
@@ -58,10 +82,21 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
   onUpdateCensorRegions,
   showCheckerboard,
   onToggleCheckerboard,
+  hudFeedback,
+  onLocalHud,
 }) => {
   const [cropMode, setCropMode] = useState(false);
-  const [zoom, setZoom] = useState<1 | 1.5 | 2>(1);
+  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const [spacePressed, setSpacePressed] = useState(false);
+  const [holdingOriginal, setHoldingOriginal] = useState(false);
+  const [liveSplitActive, setLiveSplitActive] = useState(false);
+  const [liveSplitPct, setLiveSplitPct] = useState(50);
+  const [naturalDims, setNaturalDims] = useState<{ w: number; h: number } | null>(null);
   const [liveEffectUrl, setLiveEffectUrl] = useState<string | null>(null);
+
+  const stageViewportRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
 
@@ -71,7 +106,73 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
   const needsPixelPreview = hasPixelOnlyEffects(effects) && !eyedropperActive;
   const effectiveCheckerboard = showCheckerboard || Boolean(effects?.bgRemoval?.enabled);
 
-  // Live debounced stage preview for pixel-buffer effects (Smart BG removal, pixel art, halftone, distortion, etc.)
+  // Reset pan when zooming back to Fit (1x)
+  useEffect(() => {
+    if (zoom <= 1) {
+      setPan({ x: 0, y: 0 });
+    }
+  }, [zoom]);
+
+  const applyZoom = useCallback(
+    (nextZoom: number) => {
+      const clamped = Math.max(1, Math.min(3, Number(nextZoom.toFixed(2))));
+      setZoom(clamped);
+      onLocalHud?.('Zoom', clamped === 1 ? 'Fit (100%)' : `${Math.round(clamped * 100)}%`);
+    },
+    [onLocalHud]
+  );
+
+  // Darkroom keyboard shortcuts: \ (hold original), =/+ (zoom in), - (zoom out), 0 (fit), Space (pan)
+  useEffect(() => {
+    const isEditable = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      return Boolean(
+        el &&
+          (el.tagName === 'INPUT' ||
+            el.tagName === 'TEXTAREA' ||
+            el.tagName === 'SELECT' ||
+            el.isContentEditable)
+      );
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditable(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '\\') {
+        if (!holdingOriginal) {
+          setHoldingOriginal(true);
+        }
+      } else if (e.key === ' ' && zoom > 1) {
+        e.preventDefault();
+        setSpacePressed(true);
+      } else if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        const next = ZOOM_STEPS.find((s) => s > zoom) ?? 3;
+        applyZoom(next);
+      } else if (e.key === '-') {
+        e.preventDefault();
+        const prev = [...ZOOM_STEPS].reverse().find((s) => s < zoom) ?? 1;
+        applyZoom(prev);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setPan({ x: 0, y: 0 });
+        applyZoom(1);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === '\\') setHoldingOriginal(false);
+      if (e.key === ' ') setSpacePressed(false);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [holdingOriginal, zoom, applyZoom]);
+
+  // Live debounced stage preview for pixel-buffer effects
   useEffect(() => {
     if (!needsPixelPreview || !effects || !imageUrl) {
       setLiveEffectUrl(null);
@@ -95,7 +196,6 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
         if (!ctx) return;
         ctx.drawImage(img, 0, 0, w, h);
 
-        // Apply pixel-level effects (omit CSS-duplicated color/preset/censor overlays which stay crisp on top)
         const previewEffects: MediaEffectsConfig = {
           ...effects,
           colorMode: 'none',
@@ -150,6 +250,15 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
 
   const filterCss = buildEffectsCssFilter(adjustments, effects);
   const totalRotation = (rotation || 0) + (customAngle || 0);
+  const hasVisualEdits =
+    filterCss !== 'none' ||
+    Boolean(liveEffectUrl) ||
+    totalRotation !== 0 ||
+    flipH ||
+    flipV ||
+    Boolean(watermark?.enabled) ||
+    (effects?.borderRadiusPx || 0) > 0 ||
+    (effects?.borderWidthPx || 0) > 0;
 
   const startHandleDrag = (
     edge: CropDragEdge,
@@ -182,6 +291,10 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
       );
       latestRect = applyCropDragDelta(init, edge, dx, dy, 0.08);
       emitPreview(latestRect);
+      onLocalHud?.(
+        'Crop Frame',
+        `${Math.round(latestRect.w * 100)}% × ${Math.round(latestRect.h * 100)}%`
+      );
     };
 
     const onUp = () => {
@@ -248,6 +361,39 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (zoom <= 1 || eyedropperActive || liveSplitActive) return;
+    if (!spacePressed && cropMode) return;
+    e.preventDefault();
+    setIsPanning(true);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startPan = { ...pan };
+
+    const onMove = (ev: PointerEvent) => {
+      const maxOffset = (zoom - 1) * 240;
+      const nx = Math.max(-maxOffset, Math.min(maxOffset, startPan.x + (ev.clientX - startX)));
+      const ny = Math.max(-maxOffset, Math.min(maxOffset, startPan.y + (ev.clientY - startY)));
+      setPan({ x: nx, y: ny });
+    };
+
+    const onUp = () => {
+      setIsPanning(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!e.ctrlKey && !e.metaKey && zoom === 1) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.25 : -0.25;
+    applyZoom(zoom + delta);
+  };
+
   const handleImageClickEyedropper = (e: React.MouseEvent<HTMLImageElement>) => {
     if (!eyedropperActive || !onPickBgColor) return;
     const img = imgRef.current;
@@ -287,19 +433,22 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
 
   return (
     <div className="space-y-2.5 w-full">
-      {/* Canvas Toolbar */}
+      {/* Darkroom Canvas Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => {
+              playUiSound('tick');
               const next = !cropMode;
               setCropMode(next);
+              if (next) setLiveSplitActive(false);
               if (next && !cropRect) {
                 onChangeCropRect({ x: 0.08, y: 0.08, w: 0.84, h: 0.84 });
+                onLocalHud?.('Crop Area', '84% × 84%');
               }
             }}
-            className={`h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
+            className={`h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer border transition-colors whitespace-nowrap ${
               cropMode || cropRect
                 ? 'bg-[#EEEDE9] text-[#191A1D] border-transparent'
                 : 'bg-[#1B1C1F] text-[#E4E4E7] border-[#313338] hover:text-white'
@@ -313,15 +462,62 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
             <button
               type="button"
               onClick={() => {
+                playUiSound('tick');
                 onChangeCropRect(undefined);
                 setCropMode(false);
+                onLocalHud?.('Crop', 'Cleared');
               }}
-              className="h-7 px-2 rounded-md bg-[#1B1C1F] border border-[#313338] text-[11px] font-mono text-[#B4B5B8] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+              className="h-7 px-2 rounded-md bg-[#1B1C1F] border border-[#313338] text-[11px] font-mono text-[#B4B5B8] hover:text-white inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
               <RotateCcw className="w-3 h-3" />
               <span>Clear Crop</span>
             </button>
           )}
+
+          {/* Hold-to-Compare Original (\) */}
+          <button
+            type="button"
+            onPointerDown={() => setHoldingOriginal(true)}
+            onPointerUp={() => setHoldingOriginal(false)}
+            onPointerLeave={() => setHoldingOriginal(false)}
+            onKeyDown={(e) => {
+              if (e.key === ' ' || e.key === 'Enter') setHoldingOriginal(true);
+            }}
+            onKeyUp={() => setHoldingOriginal(false)}
+            title="Hold to compare untouched original (or hold \ key)"
+            className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap select-none ${
+              holdingOriginal
+                ? 'bg-[#EEEDE9] text-[#191A1D] border-transparent'
+                : 'bg-[#1B1C1F] border-[#313338] text-[#D4D5D9] hover:text-white'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>{holdingOriginal ? 'Showing Original' : 'Hold Original'}</span>
+            <kbd className="hidden sm:inline px-1 rounded bg-white/10 text-[9px] font-mono opacity-75">
+              \
+            </kbd>
+          </button>
+
+          {/* Pre-Export Live Split Preview */}
+          <button
+            type="button"
+            onClick={() => {
+              playUiSound('tick');
+              const next = !liveSplitActive;
+              setLiveSplitActive(next);
+              if (next) setCropMode(false);
+              onLocalHud?.('Live Split Preview', next ? 'Enabled' : 'Off');
+            }}
+            title="Compare untouched original vs. live adjustments side-by-side before exporting"
+            className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+              liveSplitActive
+                ? 'bg-[#EEEDE9] text-[#191A1D] border-transparent'
+                : 'bg-[#1B1C1F] border-[#313338] text-[#D4D5D9] hover:text-white'
+            }`}
+          >
+            <SplitSquareHorizontal className="w-3.5 h-3.5" />
+            <span>Live Split</span>
+          </button>
 
           {eyedropperActive && (
             <span className="h-7 px-2.5 rounded-md bg-[#EEEDE9] text-[#191A1D] text-[11px] font-medium inline-flex items-center gap-1.5">
@@ -332,9 +528,18 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {naturalDims && (
+            <span className="hidden md:inline text-[11px] font-mono tabular-nums text-[#8F9299] mr-1">
+              {naturalDims.w}×{naturalDims.h}
+            </span>
+          )}
+
           <button
             type="button"
-            onClick={onToggleCheckerboard}
+            onClick={() => {
+              playUiSound('tick');
+              onToggleCheckerboard();
+            }}
             title="Toggle transparency grid"
             className={`h-7 px-2 rounded-md border text-[11px] font-mono inline-flex items-center gap-1 cursor-pointer ${
               showCheckerboard
@@ -346,113 +551,209 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
             <span>Alpha</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setZoom((z) => (z === 1 ? 1.5 : z === 1.5 ? 2 : 1))}
-            className="h-7 px-2 rounded-md bg-[#1B1C1F] border border-[#313338] text-[11px] font-mono text-[#E4E4E7] inline-flex items-center gap-1 cursor-pointer"
-          >
-            {zoom === 1 ? <ZoomIn className="w-3 h-3" /> : <ZoomOut className="w-3 h-3" />}
-            <span>{zoom === 1 ? 'Fit' : `${zoom}×`}</span>
-          </button>
+          <div className="inline-flex items-center rounded-md border border-[#313338] bg-[#1B1C1F] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => {
+                playUiSound('tick');
+                const prev = [...ZOOM_STEPS].reverse().find((s) => s < zoom) ?? 1;
+                applyZoom(prev);
+              }}
+              disabled={zoom <= 1}
+              aria-label="Zoom out"
+              title="Zoom out (-)"
+              className="h-7 px-1.5 text-[#D4D5D9] hover:text-white disabled:opacity-35 cursor-pointer"
+            >
+              <ZoomOut className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playUiSound('tick');
+                if (zoom === 1) applyZoom(1.5);
+                else if (zoom < 2) applyZoom(2);
+                else {
+                  setPan({ x: 0, y: 0 });
+                  applyZoom(1);
+                }
+              }}
+              title="Cycle zoom level (0 to reset)"
+              className="h-7 px-2 border-x border-[#313338] text-[11px] font-mono tabular-nums text-[#E4E4E7] hover:text-white cursor-pointer"
+            >
+              {zoom === 1 ? 'Fit' : `${Math.round(zoom * 100)}%`}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playUiSound('tick');
+                const next = ZOOM_STEPS.find((s) => s > zoom) ?? 3;
+                applyZoom(next);
+              }}
+              disabled={zoom >= 3}
+              aria-label="Zoom in"
+              title="Zoom in (+)"
+              className="h-7 px-1.5 text-[#D4D5D9] hover:text-white disabled:opacity-35 cursor-pointer"
+            >
+              <ZoomIn className="w-3 h-3" />
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Interactive Image Frame */}
+      {/* Interactive Darkroom Image Viewport */}
       <div
-        className={`relative w-full h-[290px] sm:h-[360px] rounded-xl border border-[#313338] overflow-hidden flex items-center justify-center ${
+        ref={stageViewportRef}
+        onPointerDown={handleStagePointerDown}
+        onWheel={handleStageWheel}
+        className={`relative w-full h-[300px] sm:h-[375px] rounded-xl border border-[#313338] overflow-hidden flex items-center justify-center select-none ${
           effectiveCheckerboard ? 'stator-checkerboard' : 'bg-[#101112]'
+        } ${
+          zoom > 1 && !eyedropperActive && !liveSplitActive
+            ? isPanning
+              ? 'cursor-grabbing'
+              : 'cursor-grab'
+            : ''
         }`}
       >
         <div
           ref={frameRef}
           style={{
-            transform: `scale(${zoom}) rotate(${totalRotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${
-              flipV ? -1 : 1
-            })`,
-            transition: 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
+            transform: holdingOriginal
+              ? `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`
+              : `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom}) rotate(${totalRotation}deg) scaleX(${
+                  flipH ? -1 : 1
+                }) scaleY(${flipV ? -1 : 1})`,
+            transition: isPanning ? 'none' : 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1)',
           }}
           className="relative max-w-full max-h-full flex items-center justify-center"
         >
+          {/* Base Image (Original when holdingOriginal, or Edited live preview) */}
           <img
             ref={imgRef}
-            src={liveEffectUrl || imageUrl}
+            src={holdingOriginal ? imageUrl : liveEffectUrl || imageUrl}
             alt={alt}
             draggable={false}
-            onClick={handleImageClickEyedropper}
-            style={{
-              filter: filterCss === 'none' ? undefined : filterCss,
-              borderRadius: previewBorderRadius > 0 ? `${previewBorderRadius}px` : undefined,
-              boxShadow:
-                previewBorderWidth > 0
-                  ? `inset 0 0 0 ${previewBorderWidth}px ${effects?.borderColor || '#FFFFFF'}`
-                  : undefined,
-              outline:
-                previewBorderWidth > 0
-                  ? `${previewBorderWidth}px solid ${effects?.borderColor || '#FFFFFF'}`
-                  : undefined,
-              outlineOffset: previewBorderWidth > 0 ? `-${previewBorderWidth}px` : undefined,
+            onLoad={(e) => {
+              setNaturalDims({
+                w: e.currentTarget.naturalWidth,
+                h: e.currentTarget.naturalHeight,
+              });
             }}
-            className={`max-h-[270px] sm:max-h-[340px] max-w-full object-contain select-none ${
+            onClick={handleImageClickEyedropper}
+            style={
+              holdingOriginal
+                ? undefined
+                : {
+                    filter: filterCss === 'none' ? undefined : filterCss,
+                    borderRadius: previewBorderRadius > 0 ? `${previewBorderRadius}px` : undefined,
+                    boxShadow:
+                      previewBorderWidth > 0
+                        ? `inset 0 0 0 ${previewBorderWidth}px ${effects?.borderColor || '#FFFFFF'}`
+                        : undefined,
+                    outline:
+                      previewBorderWidth > 0
+                        ? `${previewBorderWidth}px solid ${effects?.borderColor || '#FFFFFF'}`
+                        : undefined,
+                    outlineOffset: previewBorderWidth > 0 ? `-${previewBorderWidth}px` : undefined,
+                  }
+            }
+            className={`max-h-[280px] sm:max-h-[355px] max-w-full object-contain select-none ${
               eyedropperActive ? 'cursor-crosshair' : ''
             }`}
           />
 
-          {/* Interactive Censor Blur / Pixelate Regions */}
-          {censorRegions.map((region, idx) => (
-            <div
-              key={region.id}
-              onPointerDown={(e) => startCensorDrag(region.id, 'move', e)}
-              style={{
-                left: `${region.x * 100}%`,
-                top: `${region.y * 100}%`,
-                width: `${region.w * 100}%`,
-                height: `${region.h * 100}%`,
-                backdropFilter:
-                  region.mode === 'blur'
-                    ? `blur(${Math.max(4, Math.round(region.strength * 0.65))}px)`
-                    : 'blur(3px) contrast(1.1)',
-                backgroundImage:
-                  region.mode === 'pixelate'
-                    ? 'repeating-conic-gradient(rgba(25,26,29,0.42) 0% 25%, rgba(238,237,233,0.22) 0% 50%)'
-                    : 'linear-gradient(rgba(16,17,18,0.18), rgba(16,17,18,0.18))',
-                backgroundSize:
-                  region.mode === 'pixelate'
-                    ? `${Math.max(8, Math.round(region.strength * 0.8))}px ${Math.max(
-                        8,
-                        Math.round(region.strength * 0.8)
-                      )}px`
-                    : undefined,
-              }}
-              className="absolute border border-dashed border-[#EEEDE9] shadow-[0_0_0_1px_rgba(0,0,0,0.7)] cursor-move touch-none"
-            >
-              <span className="absolute top-0.5 left-1 px-1 py-0.5 rounded bg-black/75 text-white text-[9px] font-mono pointer-events-none">
-                #{idx + 1} {region.mode === 'blur' ? 'BLUR' : 'PIXEL'}
-              </span>
-              {onUpdateCensorRegions && (
-                <button
-                  type="button"
-                  aria-label={`Remove censor box ${idx + 1}`}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUpdateCensorRegions(
-                      censorRegions.filter((r) => r.id !== region.id),
-                      true
-                    );
-                  }}
-                  className="absolute -top-2 -right-2 w-4 h-4 rounded-full bg-[#191A1D] border border-white/70 text-white flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-2.5 h-2.5" />
-                </button>
-              )}
-              <div
-                onPointerDown={(e) => startCensorDrag(region.id, 'se', e)}
-                className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-sm bg-[#EEEDE9] border border-[#191A1D] cursor-nwse-resize"
+          {/* Pre-Export Live Split Overlay (Untouched Original clipped to left %) */}
+          {liveSplitActive && !holdingOriginal && (
+            <>
+              <img
+                src={imageUrl}
+                alt=""
+                aria-hidden="true"
+                draggable={false}
+                style={{
+                  clipPath: `inset(0 ${100 - liveSplitPct}% 0 0)`,
+                }}
+                className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none"
               />
-            </div>
-          ))}
+              <div
+                aria-hidden="true"
+                style={{ left: `${liveSplitPct}%` }}
+                className="absolute top-0 bottom-0 w-px bg-white/90 pointer-events-none shadow-[0_0_8px_rgba(0,0,0,0.8)]"
+              >
+                <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-white text-[#101112] flex items-center justify-center text-[11px] font-mono shadow-md">
+                  ↔
+                </div>
+              </div>
+              <input
+                type="range"
+                min={5}
+                max={95}
+                value={liveSplitPct}
+                onChange={(e) => setLiveSplitPct(Number(e.target.value))}
+                aria-label="Drag live pre-export comparison slider"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-20"
+              />
+            </>
+          )}
 
-          {watermark?.enabled &&
+          {/* Interactive Censor Blur / Pixelate Regions */}
+          {!holdingOriginal &&
+            censorRegions.map((region, idx) => (
+              <div
+                key={region.id}
+                onPointerDown={(e) => startCensorDrag(region.id, 'move', e)}
+                style={{
+                  left: `${region.x * 100}%`,
+                  top: `${region.y * 100}%`,
+                  width: `${region.w * 100}%`,
+                  height: `${region.h * 100}%`,
+                  backdropFilter:
+                    region.mode === 'blur'
+                      ? `blur(${Math.max(4, Math.round(region.strength * 0.65))}px)`
+                      : 'blur(3px) contrast(1.1)',
+                  backgroundImage:
+                    region.mode === 'pixelate'
+                      ? 'repeating-conic-gradient(rgba(25,26,29,0.42) 0% 25%, rgba(238,237,233,0.22) 0% 50%)'
+                      : 'linear-gradient(rgba(16,17,18,0.18), rgba(16,17,18,0.18))',
+                  backgroundSize:
+                    region.mode === 'pixelate'
+                      ? `${Math.max(8, Math.round(region.strength * 0.8))}px ${Math.max(
+                          8,
+                          Math.round(region.strength * 0.8)
+                        )}px`
+                      : undefined,
+                }}
+                className="absolute border border-dashed border-[#EEEDE9] shadow-[0_0_0_1px_rgba(0,0,0,0.7)] cursor-move touch-none"
+              >
+                <span className="absolute top-0.5 left-1 px-1 py-0.5 rounded bg-black/75 text-white text-[9px] font-mono pointer-events-none">
+                  #{idx + 1} {region.mode === 'blur' ? 'BLUR' : 'PIXEL'}
+                </span>
+                {onUpdateCensorRegions && (
+                  <button
+                    type="button"
+                    aria-label={`Remove censor box ${idx + 1}`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUpdateCensorRegions(
+                        censorRegions.filter((r) => r.id !== region.id),
+                        true
+                      );
+                    }}
+                    className="absolute -top-2 -right-2 w-4 h-4 rounded-full bg-[#191A1D] border border-white/70 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+                <div
+                  onPointerDown={(e) => startCensorDrag(region.id, 'se', e)}
+                  className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-sm bg-[#EEEDE9] border border-[#191A1D] cursor-nwse-resize"
+                />
+              </div>
+            ))}
+
+          {!holdingOriginal &&
+            watermark?.enabled &&
             (() => {
               const mode = watermark.mode || 'text';
               const safeColor =
@@ -535,7 +836,7 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
               return null;
             })()}
 
-          {(cropMode || cropRect) && (
+          {!holdingOriginal && (cropMode || cropRect) && (
             <div
               onPointerDown={(e) => startHandleDrag('move', e)}
               style={{
@@ -569,6 +870,71 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
             </div>
           )}
         </div>
+
+        {/* Top-Left Live Compare Indicator */}
+        {holdingOriginal && (
+          <div className="absolute top-3 left-3 z-30 px-2.5 py-1 rounded-md bg-black/82 border border-white/15 text-[11px] font-mono text-white pointer-events-none">
+            Original · Unedited
+          </div>
+        )}
+
+        {liveSplitActive && !holdingOriginal && (
+          <div className="absolute top-3 left-3 right-3 z-30 flex items-center justify-between text-[11px] font-mono text-white pointer-events-none">
+            <span className="px-2 py-0.5 rounded bg-black/75 border border-white/15">
+              Original
+            </span>
+            <span className="px-2 py-0.5 rounded bg-black/75 border border-white/15">
+              {hasVisualEdits ? 'Live Edited' : 'Live Preview (no visual edits yet)'}
+            </span>
+          </div>
+        )}
+
+        {/* Zoom / Pan Hint when Zoomed In */}
+        {zoom > 1 && (
+          <div className="absolute top-3 right-3 z-30 flex items-center gap-1.5">
+            <span className="px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-mono text-white/85 inline-flex items-center gap-1 pointer-events-none">
+              <Move className="w-3 h-3" />
+              <span>Drag to pan</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setPan({ x: 0, y: 0 });
+                applyZoom(1);
+              }}
+              className="px-2 py-0.5 rounded bg-white text-[#101112] text-[10px] font-mono font-medium cursor-pointer"
+            >
+              Reset
+            </button>
+          </div>
+        )}
+
+        {/* Auto-Fading On-Canvas Live Action HUD */}
+        <AnimatePresence>
+          {hudFeedback && (
+            <motion.div
+              key={hudFeedback.key}
+              initial={{ opacity: 0, y: 8, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 4, scale: 0.98 }}
+              transition={STATOR_TRANSITION.micro}
+              data-studio-hud="active"
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-3 py-1.5 rounded-lg bg-[#101112]/90 backdrop-blur-md border border-white/15 text-white shadow-lg flex items-center gap-2 text-xs whitespace-nowrap"
+            >
+              <span className="text-white/75 font-medium">{hudFeedback.label}</span>
+              {hudFeedback.detail && (
+                <>
+                  <span aria-hidden="true" className="text-white/35">
+                    ·
+                  </span>
+                  <span className="font-mono tabular-nums font-semibold text-white">
+                    {hudFeedback.detail}
+                  </span>
+                </>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </div>
   );

@@ -4,6 +4,8 @@ import { AlertCircle, RotateCcw } from 'lucide-react';
 import { Sidebar, NAV_ITEMS } from './components/layout/Sidebar.tsx';
 import { TopBar } from './components/layout/TopBar.tsx';
 import { HomeDashboard } from './components/HomeDashboard.tsx';
+import { LandingPage } from './components/landing/LandingPage.tsx';
+import type { LandingLaunchTarget } from './components/landing/landingData.ts';
 import { ProjectsView } from './components/ProjectsView.tsx';
 import { StatorStudio } from './components/studio/StatorStudio.tsx';
 import { ExportCenterModal } from './components/studio/ExportCenterModal.tsx';
@@ -11,6 +13,7 @@ import { CommandPalette } from './components/CommandPalette.tsx';
 import { PresetModal } from './components/PresetModal.tsx';
 import { NewProjectModal } from './components/NewProjectModal.tsx';
 import { ToolsDirectoryModal } from './components/ToolsDirectoryModal.tsx';
+import { StudioShortcutsModal } from './components/studio/StudioShortcutsModal.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { StatusFooter } from './components/StatusFooter.tsx';
 import { LegalRoute, legalRouteToPath, parseLegalRoute } from './lib/links.ts';
@@ -119,6 +122,50 @@ const VIEW_TITLES: Record<NavToolId, string> = {
   help: 'Help & Engine',
 };
 
+const DESIGN_LAB_TAB_LABELS: Record<DesignLabTabId, string> = {
+  'bg-remover': 'Background Remover',
+  markup: 'Annotate & Markup',
+  'color-grade': 'Color Grade & Curves',
+  'trace-qr': 'SVG Tracer & QR',
+  mockup: 'Device Mockups',
+  collage: 'Collage Grid',
+  svg: 'SVG Studio',
+  palette: 'Palette Extractor',
+};
+
+const MOTION_LAB_TAB_LABELS: Record<MotionLabTabId, string> = {
+  'timed-text': 'Timed Text & Captions',
+  'clip-merger': 'Multi-Clip Merger',
+  'srt-editor': 'SRT Subtitle Editor',
+  storyboard: 'Storyboard Grid',
+  'pip-split': 'PiP & Split Screen',
+  'waveform-video': 'Waveform Video',
+};
+
+const AUDIO_LAB_TAB_LABELS: Record<AudioLabTabId, string> = {
+  recorder: 'Voice Recorder',
+  'pitch-loop': 'Pitch & Loop',
+  'eq-spectrogram': 'Spectrogram, EQ & BPM',
+};
+
+const PDF_DEV_LAB_TAB_LABELS: Record<PdfDevLabTabId, string> = {
+  pdf: 'PDF Tools & Signer',
+  'exif-privacy': 'EXIF & Privacy',
+  'image-diff': 'Image Diff',
+  'dev-assets': 'Dev Assets',
+  analyzer: 'Media Analyzer',
+};
+
+const GIF_STUDIO_TAB_LABELS: Record<GifStudioTabId, string> = {
+  maker: 'GIF Maker',
+  'video-to-anim': 'Video to Animation',
+  splitter: 'Frame Splitter',
+  optimizer: 'GIF Optimizer',
+  sprites: 'Sprite Sheets',
+  recorder: 'Screen Recorder',
+  repair: 'GIF Repair',
+};
+
 const TRACKABLE_TOOL_IDS = new Set<NavToolId>([
   'video',
   'gif-studio',
@@ -139,6 +186,7 @@ export default function App() {
   const { theme, isDark, setTheme, toggleTheme } = useTheme();
   const { settings, updateSettings, resetSettings } = useStatorSettings();
 
+  const [viewMode, setViewMode] = useState<'landing' | 'studio'>('landing');
   const [activeNav, setActiveNav] = useState<NavToolId>('home');
   const [gifStudioTab, setGifStudioTab] = useState<GifStudioTabId>('maker');
   const [designLabTab, setDesignLabTab] = useState<DesignLabTabId>('bg-remover');
@@ -152,6 +200,7 @@ export default function App() {
   const [isExportCenterOpen, setIsExportCenterOpen] = useState(false);
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
   const [isToolsDirectoryOpen, setIsToolsDirectoryOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [legalRoute, setLegalRoute] = useState<LegalRoute>(() =>
     typeof window !== 'undefined'
       ? parseLegalRoute(window.location.pathname, window.location.hash)
@@ -175,9 +224,15 @@ export default function App() {
     canRedoEdit,
     undoEditLabel,
     redoEditLabel,
+    editHistoryPast,
+    editHistoryFuture,
     clearEditHistory,
     handleUndoEdit,
     handleRedoEdit,
+    handleJumpToPastEdit,
+    handleJumpToFutureEdit,
+    exportedSignatures,
+    lastStudioHudEvent,
     handleToggleEphemeralMode,
     handleDeleteHistoryEntry,
     handleClearAllHistory,
@@ -292,11 +347,24 @@ export default function App() {
         e.preventDefault();
         if (e.shiftKey) handleRedoEdit();
         else handleUndoEdit();
+      } else if (e.key === '?' && viewMode === 'studio' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setIsShortcutsOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeNav, handleUndoEdit, handleRedoEdit]);
+  }, [activeNav, viewMode, handleUndoEdit, handleRedoEdit]);
 
   // Global Cmd/Ctrl+V clipboard media paste
   const openFilesSmartRef = useRef(projectWorkspace.openFilesInSmartProject);
@@ -312,6 +380,7 @@ export default function App() {
         const files = Array.from(items);
         void openFilesSmartRef.current(files).then((proj) => {
           exitLegalRoute();
+          setViewMode('studio');
           setActiveNav(proj.type === 'image' ? 'images' : proj.type === 'audio' ? 'audio' : proj.type === 'video' ? 'video' : 'converter');
           showToast(`Opened ${files.length} pasted file${files.length === 1 ? '' : 's'} in Studio`);
         });
@@ -323,6 +392,7 @@ export default function App() {
 
   const handleSelectNav = (id: NavToolId) => {
     exitLegalRoute();
+    setViewMode('studio');
     if (id === 'presets') {
       setIsPresetModalOpen(true);
       return;
@@ -349,6 +419,7 @@ export default function App() {
 
   const handleOpenGifStudioTab = (tab: GifStudioTabId) => {
     exitLegalRoute();
+    setViewMode('studio');
     setGifStudioTab(tab);
     setActiveNav('gif-studio');
     const nextRecent: NavToolId[] = [
@@ -360,6 +431,7 @@ export default function App() {
 
   const handleOpenDesignLabTab = (tab: DesignLabTabId) => {
     exitLegalRoute();
+    setViewMode('studio');
     setDesignLabTab(tab);
     setActiveNav('design-lab');
     const nextRecent: NavToolId[] = [
@@ -371,6 +443,7 @@ export default function App() {
 
   const handleOpenMotionLabTab = (tab: MotionLabTabId) => {
     exitLegalRoute();
+    setViewMode('studio');
     setMotionLabTab(tab);
     setActiveNav('motion-lab');
     const nextRecent: NavToolId[] = [
@@ -382,6 +455,7 @@ export default function App() {
 
   const handleOpenAudioLabTab = (tab: AudioLabTabId) => {
     exitLegalRoute();
+    setViewMode('studio');
     setAudioLabTab(tab);
     setActiveNav('audio-lab');
     const nextRecent: NavToolId[] = [
@@ -393,6 +467,7 @@ export default function App() {
 
   const handleOpenPdfDevLabTab = (tab: PdfDevLabTabId) => {
     exitLegalRoute();
+    setViewMode('studio');
     setPdfDevLabTab(tab);
     setActiveNav('pdf-dev-lab');
     const nextRecent: NavToolId[] = [
@@ -404,6 +479,7 @@ export default function App() {
 
   const handleCreateNewProject = async (type: ProjectType) => {
     exitLegalRoute();
+    setViewMode('studio');
     const nextTypes = [type, ...settings.recentProjectTypes.filter((t) => t !== type)].slice(0, 4);
     updateSettings({ recentProjectTypes: nextTypes });
 
@@ -428,6 +504,7 @@ export default function App() {
 
   const handleOpenExistingProject = async (projectId: string) => {
     exitLegalRoute();
+    setViewMode('studio');
     const opened = await projectWorkspace.openProject(projectId);
     if (!opened) return;
     if (opened.type === 'gif') setActiveNav('gif-studio');
@@ -441,6 +518,7 @@ export default function App() {
   const handleIncomingMediaFiles = async (files: IncomingMediaInput[]) => {
     if (!files || files.length === 0) return;
     exitLegalRoute();
+    setViewMode('studio');
     const proj = await projectWorkspace.openFilesInSmartProject(files);
     const navTarget: NavToolId =
       files.length > 1
@@ -453,6 +531,41 @@ export default function App() {
         ? 'audio'
         : 'converter';
     setActiveNav(navTarget);
+  };
+
+  const handleLaunchFromLanding = (target?: LandingLaunchTarget) => {
+    exitLegalRoute();
+    setViewMode('studio');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    if (!target) {
+      setActiveNav('home');
+      return;
+    }
+    if (target.kind === 'nav') {
+      handleSelectNav(target.nav);
+    } else if (target.kind === 'mode') {
+      handleSwitchUnifiedMode(target.mode);
+    } else if (target.kind === 'design') {
+      handleOpenDesignLabTab(target.tab);
+    } else if (target.kind === 'motion') {
+      handleOpenMotionLabTab(target.tab);
+    } else if (target.kind === 'audio') {
+      handleOpenAudioLabTab(target.tab);
+    } else if (target.kind === 'pdf-dev') {
+      handleOpenPdfDevLabTab(target.tab);
+    } else if (target.kind === 'gif') {
+      handleOpenGifStudioTab(target.tab);
+    }
+  };
+
+  const handleOpenLandingPage = () => {
+    exitLegalRoute();
+    setViewMode('landing');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleTogglePinTool = (id: NavToolId) => {
@@ -494,6 +607,49 @@ export default function App() {
     const targetNav = unifiedModeToDefaultNav(mode);
     handleSelectNav(targetNav);
   };
+
+  const workspaceTrail = (() => {
+    if (legalRoute !== 'none' || activeNav === 'home') return undefined;
+    if (activeNav === 'design-lab') {
+      return {
+        rootLabel: 'Studio',
+        sectionLabel: 'Design Lab',
+        subLabel: DESIGN_LAB_TAB_LABELS[designLabTab],
+      };
+    }
+    if (activeNav === 'motion-lab') {
+      return {
+        rootLabel: 'Studio',
+        sectionLabel: 'Motion Lab',
+        subLabel: MOTION_LAB_TAB_LABELS[motionLabTab],
+      };
+    }
+    if (activeNav === 'audio-lab') {
+      return {
+        rootLabel: 'Studio',
+        sectionLabel: 'Audio Workshop',
+        subLabel: AUDIO_LAB_TAB_LABELS[audioLabTab],
+      };
+    }
+    if (activeNav === 'pdf-dev-lab') {
+      return {
+        rootLabel: 'Studio',
+        sectionLabel: 'PDF & Dev Lab',
+        subLabel: PDF_DEV_LAB_TAB_LABELS[pdfDevLabTab],
+      };
+    }
+    if (activeNav === 'gif-studio') {
+      return {
+        rootLabel: 'Studio',
+        sectionLabel: 'GIF Studio',
+        subLabel: GIF_STUDIO_TAB_LABELS[gifStudioTab],
+      };
+    }
+    return {
+      rootLabel: 'Studio',
+      sectionLabel: VIEW_TITLES[activeNav],
+    };
+  })();
 
   const motionMode =
     settings.motionPreference === 'reduced'
@@ -542,6 +698,44 @@ export default function App() {
           }}
         />
 
+        <AnimatePresence mode="wait" initial={false}>
+        {viewMode === 'landing' && legalRoute === 'none' ? (
+          <motion.div
+            key="stator-landing-shell"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="flex-1 min-w-0"
+          >
+            <LandingPage
+              isDark={isDark}
+              onToggleTheme={() => {
+                const next = isDark ? 'light' : 'dark';
+                setTheme(next);
+                updateSettings({ theme: next });
+              }}
+              onLaunchStudio={handleLaunchFromLanding}
+              onLoadSamples={async () => {
+                setViewMode('studio');
+                await projectWorkspace.createProject('batch', 'Sample Media Session');
+                const loaded = await handleLoadSampleFiles();
+                if (loaded.length > 0) {
+                  setActiveNav('batch');
+                }
+              }}
+              onNavigateLegal={(r) => navigateLegal(r)}
+            />
+          </motion.div>
+        ) : (
+        <motion.div
+          key="stator-studio-shell"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="flex-1 flex min-w-0 min-h-screen"
+        >
         {/* Persistent Left Navigation Sidebar */}
         <Sidebar
           activeNav={activeNav}
@@ -562,6 +756,7 @@ export default function App() {
           ephemeralMode={ephemeralMode}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
+          onOpenLandingPage={handleOpenLandingPage}
         />
 
         {/* Main Shell Column */}
@@ -576,6 +771,7 @@ export default function App() {
                 ? 'Copyright & DMCA Notice'
                 : VIEW_TITLES[activeNav]
             }
+            workspaceTrail={workspaceTrail}
             isStudioView={isStudioView}
             isHomeView={legalRoute === 'none' && activeNav === 'home'}
             projectName={projectWorkspace.activeProject?.name || 'Active Studio'}
@@ -593,14 +789,19 @@ export default function App() {
             canRedo={canRedoEdit}
             undoLabel={undoEditLabel}
             redoLabel={redoEditLabel}
+            editHistoryPast={editHistoryPast}
+            editHistoryFuture={editHistoryFuture}
             onUndo={handleUndoEdit}
             onRedo={handleRedoEdit}
+            onJumpToPastEdit={handleJumpToPastEdit}
+            onJumpToFutureEdit={handleJumpToFutureEdit}
             onSaveSnapshot={
               projectWorkspace.activeProject
                 ? () => void projectWorkspace.createProjectSnapshot()
                 : undefined
             }
             onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+            onOpenShortcuts={() => setIsShortcutsOpen(true)}
             onOpenExportCenter={() => setIsExportCenterOpen(true)}
             onOpenNewProjectModal={() => setIsNewProjectModalOpen(true)}
             readyCount={readyCount}
@@ -718,7 +919,14 @@ export default function App() {
                 onResizeRight={(rightPanelWidth) => updateSettings({ rightPanelWidth })}
                 showCheckerboardDefault={settings.showCheckerboardDefault}
                 wasmLoadProgress={wasmLoadProgress}
+                exportedSignatures={exportedSignatures}
+                externalHudEvent={lastStudioHudEvent}
                 onOpenInGifStudio={handleOpenGifStudioTab}
+                onSendToLab={(target, label) => {
+                  handleLaunchFromLanding(target);
+                  showToast(`Opened active media in ${label}`);
+                }}
+                onOpenShortcuts={() => setIsShortcutsOpen(true)}
                 onToast={showToast}
               />
             ) : activeNav === 'gif-studio' ? (
@@ -863,11 +1071,14 @@ export default function App() {
             )}
             </Suspense>
             </RouteTransition>
-            {activeUnifiedMode && <SharedMediaTray />}
+            {activeUnifiedMode && <SharedMediaTray defaultCollapsed={isStudioView} />}
           </main>
 
           <StatusFooter />
         </div>
+        </motion.div>
+        )}
+        </AnimatePresence>
 
         <ExportCenterModal
           isOpen={isExportCenterOpen}
@@ -894,10 +1105,14 @@ export default function App() {
           onOpenMotionLabTab={handleOpenMotionLabTab}
           onOpenAudioLabTab={handleOpenAudioLabTab}
           onOpenPdfDevLabTab={handleOpenPdfDevLabTab}
+          onOpenLandingPage={handleOpenLandingPage}
           onNavigateLegal={(r) => navigateLegal(r)}
           onCreateBlankProject={() => void handleCreateNewProject('blank')}
           onChooseFiles={() => globalFileInputRef.current?.click()}
-          onLoadSamples={() => void handleLoadSampleFiles()}
+          onLoadSamples={() => {
+            setViewMode('studio');
+            void handleLoadSampleFiles();
+          }}
           onConvertAll={() => void handleConvertAll()}
           onClearQueue={handleClearQueue}
           onOpenExportCenter={() => setIsExportCenterOpen(true)}
@@ -930,6 +1145,11 @@ export default function App() {
           recentTools={settings.recentTools}
           onSelectTool={handleSelectNav}
           onTogglePinTool={handleTogglePinTool}
+        />
+
+        <StudioShortcutsModal
+          isOpen={isShortcutsOpen}
+          onClose={() => setIsShortcutsOpen(false)}
         />
 
         <AnimatePresence>

@@ -55,6 +55,7 @@ import {
   sanitizeArchiveRelativePath,
 } from '../utils/folderDrop.ts';
 import { decodeHeicToBitmap, isHeicFile } from '../utils/wasmImageCodecs.ts';
+import { buildPresetSignature } from '../lib/studioFeedback.ts';
 
 export type IncomingMediaInput = File | DroppedMediaFile;
 
@@ -104,6 +105,36 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
   const gestureBaselineRef = useRef<{ itemId: string; preset: PresetSettings } | null>(null);
 
   const editStack = useHistoryStack<PresetEditAction>(40);
+  const [exportedSignatures, setExportedSignatures] = useState<Record<string, string>>({});
+  const lastCompletedOutputRef = useRef<Map<string, string>>(new Map());
+  const [lastStudioHudEvent, setLastStudioHudEvent] = useState<{
+    key: number;
+    label: string;
+    detail?: string;
+  } | null>(null);
+
+  const emitHudEvent = useCallback((label: string, detail?: string) => {
+    setLastStudioHudEvent({ key: Date.now() + Math.random(), label, detail });
+  }, []);
+
+  // Automatically record the exact format+preset signature whenever an item finishes encoding
+  useEffect(() => {
+    const nextUpdates: Record<string, string> = {};
+    let changed = false;
+    for (const item of queue) {
+      if (item.status === 'completed' && item.outputUrl) {
+        const prevUrl = lastCompletedOutputRef.current.get(item.id);
+        if (prevUrl !== item.outputUrl) {
+          lastCompletedOutputRef.current.set(item.id, item.outputUrl);
+          nextUpdates[item.id] = buildPresetSignature(item.targetFormat, item.presetSettings);
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      setExportedSignatures((prev) => ({ ...prev, ...nextUpdates }));
+    }
+  }, [queue]);
 
   useEffect(() => {
     imageWorkerPool.setMaxWorkers(maxImageWorkers);
@@ -708,16 +739,51 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     const entry = editStack.undo();
     if (!entry) return;
     applyPresetMutation(entry.before.itemId, entry.before.preset, false);
+    emitHudEvent('Undid', entry.label);
     showToast(`Undid: ${entry.label}`);
-  }, [editStack, applyPresetMutation, showToast]);
+  }, [editStack, applyPresetMutation, emitHudEvent, showToast]);
 
   const handleRedoEdit = useCallback(() => {
     gestureBaselineRef.current = null;
     const entry = editStack.redo();
     if (!entry) return;
     applyPresetMutation(entry.after.itemId, entry.after.preset, false);
+    emitHudEvent('Redid', entry.label);
     showToast(`Redid: ${entry.label}`);
-  }, [editStack, applyPresetMutation, showToast]);
+  }, [editStack, applyPresetMutation, emitHudEvent, showToast]);
+
+  const handleJumpToPastEdit = useCallback(
+    (targetIndex: number) => {
+      gestureBaselineRef.current = null;
+      const undone = editStack.jumpToPastIndex(targetIndex);
+      if (undone.length === 0) return;
+      for (const snap of undone) {
+        applyPresetMutation(snap.before.itemId, snap.before.preset, false);
+      }
+      const msg =
+        targetIndex < 0
+          ? 'Reverted to original state'
+          : `Jumped back ${undone.length} step${undone.length === 1 ? '' : 's'}`;
+      emitHudEvent('History', msg);
+      showToast(msg);
+    },
+    [editStack, applyPresetMutation, emitHudEvent, showToast]
+  );
+
+  const handleJumpToFutureEdit = useCallback(
+    (targetIndex: number) => {
+      gestureBaselineRef.current = null;
+      const redone = editStack.jumpToFutureIndex(targetIndex);
+      if (redone.length === 0) return;
+      for (const snap of redone) {
+        applyPresetMutation(snap.after.itemId, snap.after.preset, false);
+      }
+      const msg = `Restored ${redone.length} edit${redone.length === 1 ? '' : 's'}`;
+      emitHudEvent('History', msg);
+      showToast(msg);
+    },
+    [editStack, applyPresetMutation, emitHudEvent, showToast]
+  );
 
   const handleApplyPreset = useCallback(
     (settings: PresetSettings, itemId: string | null) => {
@@ -1307,9 +1373,16 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     canRedoEdit: editStack.canRedo,
     undoEditLabel: editStack.undoLabel,
     redoEditLabel: editStack.redoLabel,
+    editHistoryPast: editStack.pastEntries,
+    editHistoryFuture: editStack.futureEntries,
     clearEditHistory: editStack.clearHistory,
     handleUndoEdit,
     handleRedoEdit,
+    handleJumpToPastEdit,
+    handleJumpToFutureEdit,
+    exportedSignatures,
+    lastStudioHudEvent,
+    emitHudEvent,
     handleToggleEphemeralMode,
     handleDeleteHistoryEntry,
     handleClearAllHistory,

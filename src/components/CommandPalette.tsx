@@ -91,6 +91,7 @@ export interface CommandPaletteProps {
   onOpenMotionLabTab?: (tab: MotionLabTabId) => void;
   onOpenAudioLabTab?: (tab: AudioLabTabId) => void;
   onOpenPdfDevLabTab?: (tab: PdfDevLabTabId) => void;
+  onOpenLandingPage?: () => void;
   onNavigateLegal?: (route: Exclude<LegalRoute, 'none'>) => void;
   onCreateBlankProject: () => void;
   onChooseFiles: () => void;
@@ -115,6 +116,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenMotionLabTab,
   onOpenAudioLabTab,
   onOpenPdfDevLabTab,
+  onOpenLandingPage,
   onNavigateLegal,
   onCreateBlankProject,
   onChooseFiles,
@@ -162,6 +164,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     ];
 
     const navActions: CommandPaletteAction[] = [
+      ...(onOpenLandingPage
+        ? [
+            {
+              id: 'nav-landing-overview',
+              label: 'View Landing Page & Product Overview',
+              section: 'Navigation' as const,
+              keywords: 'landing page overview intro marketing welcome showcase',
+              icon: <Sparkles className="w-4 h-4" />,
+              onSelect: () => onOpenLandingPage(),
+            },
+          ]
+        : []),
       ...navMap.map((n) => ({
         id: `nav-${n.id}`,
         label: n.label,

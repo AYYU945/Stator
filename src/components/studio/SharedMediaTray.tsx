@@ -34,11 +34,21 @@ function renderAssetIcon(asset: SharedMediaAsset) {
  * Persistent Shared Media Tray anchored at the bottom of the Unified Studio Workspace.
  * Files dropped or generated anywhere remain accessible and auto-synced across Studio and all Labs.
  */
-export const SharedMediaTray: React.FC = () => {
+export interface SharedMediaTrayProps {
+  defaultCollapsed?: boolean;
+}
+
+export const SharedMediaTray: React.FC<SharedMediaTrayProps> = ({
+  defaultCollapsed = false,
+}) => {
   const ctx = useSharedMedia();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    setCollapsed(defaultCollapsed);
+  }, [defaultCollapsed]);
 
   if (!ctx) return null;
 
