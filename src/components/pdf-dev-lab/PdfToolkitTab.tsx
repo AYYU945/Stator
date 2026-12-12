@@ -27,7 +27,8 @@ import {
 } from '../../utils/qaPrivacyPdfEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useSharedMedia } from '../../lib/sharedMediaContext.tsx';
-import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 type PdfMode = 'merge' | 'organize' | 'to-images' | 'sign-watermark' | 'images-to-pdf';
 
@@ -384,7 +385,27 @@ export const PdfToolkitTab: React.FC<PdfToolkitTabProps> = ({ onToast }) => {
   };
 
   return (
-    <div className="space-y-4">
+    <LabDropZone
+      acceptKinds={mode === 'images-to-pdf' ? ['image'] : ['pdf']}
+      expectedLabel={mode === 'images-to-pdf' ? 'PNG, JPEG, WebP, or AVIF images' : 'PDF document'}
+      onFilesDrop={(files) => {
+        if (mode === 'images-to-pdf') {
+          addDeckImages(files);
+        } else if (mode === 'merge') {
+          sharedMedia?.registerFiles(files, true);
+          setMergeFiles((prev) => [...prev, ...files]);
+        } else if (mode === 'organize' && files[0]) {
+          void loadOrgPdf(files[0]);
+        } else if (mode === 'to-images' && files[0]) {
+          void loadImgPdf(files[0]);
+        } else if (mode === 'sign-watermark' && files[0]) {
+          setSignPdfFile(files[0]);
+          sharedMedia?.registerFiles([files[0]], true);
+        }
+      }}
+      onInvalidDrop={onToast}
+      className="space-y-4"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="overflow-x-auto pb-0.5 max-w-full">
           <SegmentedControl
@@ -976,15 +997,14 @@ export const PdfToolkitTab: React.FC<PdfToolkitTabProps> = ({ onToast }) => {
                     unit="%"
                     onChange={setWatermarkOpacity}
                   />
-                  <label className="flex items-center justify-between text-xs text-[var(--stator-fg)] cursor-pointer">
+                  <div className="flex items-center justify-between text-xs text-[var(--stator-fg)]">
                     <span>Tile Watermark Across Page</span>
-                    <input
-                      type="checkbox"
+                    <ToggleSwitch
                       checked={watermarkTiled}
-                      onChange={(e) => setWatermarkTiled(e.target.checked)}
-                      className="accent-[var(--stator-fg)]"
+                      onChange={setWatermarkTiled}
+                      ariaLabel="Tile Watermark Across Page"
                     />
-                  </label>
+                  </div>
                 </>
               )}
             </div>
@@ -1214,6 +1234,6 @@ export const PdfToolkitTab: React.FC<PdfToolkitTabProps> = ({ onToast }) => {
           </div>
         </div>
       )}
-    </div>
+    </LabDropZone>
   );
 };

@@ -197,7 +197,7 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
   };
 
   return (
-    <section className="rounded-xl overflow-hidden border border-[#313338] bg-[#101112] text-[#F4F3F0] stator-surface-elevated">
+    <section className="rounded-xl overflow-hidden border border-[var(--stator-border)] bg-[var(--stator-surface)] text-[var(--stator-fg)] stator-surface-elevated">
       <input
         ref={cutInputRef}
         type="file"
@@ -221,9 +221,9 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
         }}
       />
 
-      <div className="px-4 sm:px-5 py-3 border-b border-[#313338] bg-[#1B1C1F] flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 sm:px-5 py-3 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)] flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 text-xs font-mono text-[#F4F3F0]">
+          <div className="flex items-center gap-2 text-xs font-mono text-[var(--stator-fg)]">
             <Grid className="w-3.5 h-3.5" />
             <span className="font-medium">Sprite Sheet Studio</span>
           </div>
@@ -244,7 +244,7 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
         <button
           type="button"
           onClick={() => (mode === 'cut' ? cutInputRef.current?.click() : packInputRef.current?.click())}
-          className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs font-medium text-[#F4F3F0] inline-flex items-center gap-1.5 cursor-pointer"
+          className="h-7 px-2.5 rounded bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
         >
           {mode === 'cut' ? <Upload className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
           <span>{mode === 'cut' ? 'Load Sprite Sheet' : 'Add Sprite Frames'}</span>
@@ -271,26 +271,26 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
                     cutInputRef.current?.click();
                   }
                 }}
-                className="border border-dashed border-[#46484F] hover:border-[#EEEDE9] rounded-xl py-14 px-4 text-center cursor-pointer transition-colors bg-[#1B1C1F]/60"
+                className="border border-dashed border-[var(--stator-border-control)] hover:border-[var(--stator-fg-muted)] rounded-xl py-14 px-4 text-center cursor-pointer transition-colors bg-[var(--stator-surface-2)]/60"
               >
-                <Scissors className="w-6 h-6 mx-auto text-[#B4B5B8] mb-2" />
-                <p className="text-base font-semibold text-[#F4F3F0]">
+                <Scissors className="w-6 h-6 mx-auto text-[var(--stator-fg-muted)] mb-2" />
+                <p className="text-base font-semibold text-[var(--stator-fg)]">
                   Drop a sprite sheet PNG / WebP to slice into individual frames
                 </p>
-                <p className="text-xs text-[#B4B5B8] mt-1.5 max-w-md mx-auto">
+                <p className="text-xs text-[var(--stator-fg-muted)] mt-1.5 max-w-md mx-auto">
                   Slice by Grid (Columns × Rows) or exact Tile Size (W × H) with live hairline cut guides, then download as ZIP or animate in Maker.
                 </p>
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="rounded-lg bg-[#1B1C1F] border border-[#313338] p-3">
-                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#B4B5B8] mb-2">
+                <div className="rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] p-3">
+                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--stator-fg-muted)] mb-2">
                     <span>
                       {sheetFile.name} · {sheetDims.w}×{sheetDims.h}px
                     </span>
-                    <span className="text-[#EEEDE9]">{previewCells.length} cut cells detected</span>
+                    <span className="text-[var(--stator-fg)]">{previewCells.length} cut cells detected</span>
                   </div>
-                  <div className="flex items-center justify-center stator-checkerboard rounded border border-[#313338] p-3 overflow-auto max-h-[340px]">
+                  <div className="flex items-center justify-center stator-checkerboard rounded border border-[var(--stator-border)] p-3 overflow-auto max-h-[340px]">
                     {sheetUrl && (
                       <div className="relative inline-block">
                         <img
@@ -332,7 +332,7 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
                 {cutFrames.length > 0 && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-mono text-emerald-400">
+                      <span className="text-xs font-mono text-[var(--stator-success)]">
                         Sliced {cutFrames.length} non-empty tiles
                       </span>
                       <div className="flex items-center gap-2">
@@ -343,7 +343,7 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
                               cutFrames.map((f) => ({ file: f.file, durationMs: 80 }))
                             )
                           }
-                          className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-[11px] text-[#F4F3F0] inline-flex items-center gap-1 cursor-pointer"
+                          className="h-7 px-2.5 rounded bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Film className="w-3 h-3" />
                           <span>Animate in Maker</span>
@@ -351,7 +351,7 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
                         <button
                           type="button"
                           onClick={handleDownloadCutZip}
-                          className="h-7 px-3 rounded bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                          className="h-7 px-3 rounded bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Archive className="w-3 h-3" />
                           <span>Download ZIP</span>
@@ -363,12 +363,12 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
                       {cutFrames.map((f, idx) => (
                         <div
                           key={f.file.name}
-                          className="rounded border border-[#313338] bg-[#1B1C1F] p-1 text-center"
+                          className="rounded border border-[var(--stator-border)] bg-[var(--stator-surface-2)] p-1 text-center"
                         >
                           <div className="aspect-square stator-checkerboard rounded flex items-center justify-center p-1">
                             <img src={f.previewUrl} alt={`Tile ${idx + 1}`} className="max-w-full max-h-full object-contain" />
                           </div>
-                          <p className="text-[10px] font-mono text-[#B4B5B8] mt-1">#{idx + 1}</p>
+                          <p className="text-[10px] font-mono text-[var(--stator-fg-muted)] mt-1">#{idx + 1}</p>
                         </div>
                       ))}
                     </div>
@@ -378,9 +378,9 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
             )}
           </div>
 
-          <div className="px-4 sm:px-5 py-3.5 border-t border-[#313338] bg-[#1B1C1F] grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 items-end">
+          <div className="px-4 sm:px-5 py-3.5 border-t border-[var(--stator-border)] bg-[var(--stator-surface-2)] grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 items-end">
             <div className="col-span-2 sm:col-span-2">
-              <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">Cut Method</label>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">Cut Method</label>
               <SegmentedControl<'grid' | 'tileSize'>
                 layoutId="sprite-cut-method"
                 tone="darkStage"
@@ -399,57 +399,57 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
             {cutMode === 'grid' ? (
               <>
                 <div>
-                  <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">Columns</label>
+                  <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">Columns</label>
                   <input
                     type="number"
                     min={1}
                     max={64}
                     value={cols}
                     onChange={(e) => setCols(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0]"
+                    className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">Rows</label>
+                  <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">Rows</label>
                   <input
                     type="number"
                     min={1}
                     max={64}
                     value={rows}
                     onChange={(e) => setRows(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0]"
+                    className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
                   />
                 </div>
               </>
             ) : (
               <>
                 <div>
-                  <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">Tile W (px)</label>
+                  <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">Tile W (px)</label>
                   <input
                     type="number"
                     min={4}
                     max={2048}
                     value={tileWidth}
                     onChange={(e) => setTileWidth(Math.max(4, Number(e.target.value) || 32))}
-                    className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0]"
+                    className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">Tile H (px)</label>
+                  <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">Tile H (px)</label>
                   <input
                     type="number"
                     min={4}
                     max={2048}
                     value={tileHeight}
                     onChange={(e) => setTileHeight(Math.max(4, Number(e.target.value) || 32))}
-                    className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0]"
+                    className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
                   />
                 </div>
               </>
             )}
 
             <div>
-              <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">Gap (px)</label>
+              <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">Gap (px)</label>
               <input
                 type="number"
                 min={0}
@@ -460,12 +460,12 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
                   setSpacingX(v);
                   setSpacingY(v);
                 }}
-                className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0]"
+                className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
               />
             </div>
 
-            <div className="flex items-center justify-between h-8 px-2 rounded-md bg-[#292A2D] border border-[#46484F]">
-              <span className="text-[10px] text-[#F4F3F0]">Skip Blank</span>
+            <div className="flex items-center justify-between h-8 px-2 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)]">
+              <span className="text-[10px] text-[var(--stator-fg)]">Skip Blank</span>
               <ToggleSwitch checked={skipEmpty} onChange={setSkipEmpty} ariaLabel="Skip empty transparent tiles" />
             </div>
 
@@ -493,16 +493,16 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
                 }}
                 role="button"
                 tabIndex={0}
-                className="border border-dashed border-[#46484F] hover:border-[#EEEDE9] rounded-xl py-14 px-4 text-center cursor-pointer bg-[#1B1C1F]/60"
+                className="border border-dashed border-[var(--stator-border-control)] hover:border-[var(--stator-fg-muted)] rounded-xl py-14 px-4 text-center cursor-pointer bg-[var(--stator-surface-2)]/60"
               >
-                <Grid className="w-6 h-6 mx-auto text-[#B4B5B8] mb-2" />
-                <p className="text-base font-semibold text-[#F4F3F0]">
+                <Grid className="w-6 h-6 mx-auto text-[var(--stator-fg-muted)] mb-2" />
+                <p className="text-base font-semibold text-[var(--stator-fg)]">
                   Drop 2+ sprite frames to pack into a unified PNG Sprite Sheet + JSON Atlas
                 </p>
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="flex items-center justify-between text-xs font-mono text-[#B4B5B8]">
+                <div className="flex items-center justify-between text-xs font-mono text-[var(--stator-fg-muted)]">
                   <span>{packFiles.length} sprites queued</span>
                   <button
                     type="button"
@@ -519,24 +519,24 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
                 </div>
                 <div className="grid grid-cols-3 sm:grid-cols-6 md:grid-cols-8 gap-2 max-h-44 overflow-y-auto">
                   {packFiles.map((item, idx) => (
-                    <div key={item.id} className="rounded border border-[#313338] bg-[#1B1C1F] p-1 text-center">
+                    <div key={item.id} className="rounded border border-[var(--stator-border)] bg-[var(--stator-surface-2)] p-1 text-center">
                       <div className="aspect-square stator-checkerboard rounded flex items-center justify-center p-1">
                         <img src={item.previewUrl} alt={item.file.name} className="max-w-full max-h-full object-contain" />
                       </div>
-                      <p className="text-[10px] font-mono text-[#B4B5B8] mt-1">#{idx + 1}</p>
+                      <p className="text-[10px] font-mono text-[var(--stator-fg-muted)] mt-1">#{idx + 1}</p>
                     </div>
                   ))}
                 </div>
 
                 {packedResult && (
-                  <div className="p-4 rounded-xl bg-[#1B1C1F] border border-[#313338] flex flex-col sm:flex-row items-center justify-between gap-4">
+                  <div className="p-4 rounded-xl bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex flex-col sm:flex-row items-center justify-between gap-4">
                     <div className="flex items-center gap-4 min-w-0">
-                      <div className="w-24 h-24 rounded stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden shrink-0">
+                      <div className="w-24 h-24 rounded stator-checkerboard border border-[var(--stator-border)] flex items-center justify-center overflow-hidden shrink-0">
                         <img src={packedResult.url} alt="Packed sprite sheet" className="max-w-full max-h-full object-contain" />
                       </div>
                       <div>
-                        <p className="text-sm font-medium text-[#F4F3F0]">{packedResult.filename}</p>
-                        <p className="text-xs font-mono tabular-nums text-[#B4B5B8] mt-0.5">
+                        <p className="text-sm font-medium text-[var(--stator-fg)]">{packedResult.filename}</p>
+                        <p className="text-xs font-mono tabular-nums text-[var(--stator-fg-muted)] mt-0.5">
                           {packedResult.width} × {packedResult.height} px · {formatFileSize(packedResult.sizeBytes)}
                         </p>
                       </div>
@@ -545,7 +545,7 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
                       <button
                         type="button"
                         onClick={handleDownloadAtlasJson}
-                        className="h-8 px-3 rounded-lg bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs text-[#F4F3F0] inline-flex items-center gap-1.5 cursor-pointer"
+                        className="h-8 px-3 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Code2 className="w-3.5 h-3.5" />
                         <span>JSON Atlas</span>
@@ -553,7 +553,7 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
                       <a
                         href={packedResult.url}
                         download={packedResult.filename}
-                        className="h-8 px-3.5 rounded-lg bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-xs font-medium inline-flex items-center gap-1.5"
+                        className="h-8 px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5"
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span>Download PNG</span>
@@ -565,21 +565,21 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
             )}
           </div>
 
-          <div className="px-4 sm:px-5 py-3.5 border-t border-[#313338] bg-[#1B1C1F] flex flex-wrap items-end justify-between gap-3">
+          <div className="px-4 sm:px-5 py-3.5 border-t border-[var(--stator-border)] bg-[var(--stator-surface-2)] flex flex-wrap items-end justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <div>
-                <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">Columns</label>
+                <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">Columns</label>
                 <input
                   type="number"
                   min={1}
                   max={12}
                   value={packCols}
                   onChange={(e) => setPackCols(Math.max(1, Math.min(12, Number(e.target.value) || 4)))}
-                  className="w-24 h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0]"
+                  className="w-24 h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">Cell Size (px)</label>
+                <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">Cell Size (px)</label>
                 <input
                   type="number"
                   min={16}
@@ -587,18 +587,18 @@ export const SpriteSheetTab: React.FC<SpriteSheetTabProps> = ({ handoff, onToast
                   step={16}
                   value={packTileSize}
                   onChange={(e) => setPackTileSize(Math.max(16, Math.min(1024, Number(e.target.value) || 128)))}
-                  className="w-28 h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0]"
+                  className="w-28 h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">Padding (px)</label>
+                <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">Padding (px)</label>
                 <input
                   type="number"
                   min={0}
                   max={64}
                   value={packGap}
                   onChange={(e) => setPackGap(Math.max(0, Math.min(64, Number(e.target.value) || 0)))}
-                  className="w-24 h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0]"
+                  className="w-24 h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
                 />
               </div>
             </div>

@@ -38,8 +38,9 @@ jobs:
       - name: Production Vite + PWA build
         run: bun run build
 
-      - name: Verify bundled WASM, PWA, and license notice artifacts
+      - name: Verify bundled WASM, PWA, CSP scripts, and license notice artifacts
         run: |
+          test -s dist/theme-init.js
           test -s dist/wasm/core-mt/ffmpeg-core.wasm
           test -s dist/wasm/core-st/ffmpeg-core.wasm
           test -s dist/wasm/codecs/avif_enc.wasm
@@ -50,3 +51,7 @@ jobs:
           test -s dist/THIRD_PARTY_NOTICES.md
           test -s dist/manifest.webmanifest
           test -s dist/sw.js
+
+      - name: Dependency security audit
+        continue-on-error: true
+        run: bun audit --audit-level=high

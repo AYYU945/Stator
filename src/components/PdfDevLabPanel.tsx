@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { SegmentedControl } from './ui/Primitives.tsx';
+import { TabPanelTransition } from './ui/MotionPrimitives.tsx';
 import { PdfToolkitTab } from './pdf-dev-lab/PdfToolkitTab.tsx';
 import { DevAssetsTab } from './pdf-dev-lab/DevAssetsTab.tsx';
 import { StreamAnalyzerTab } from './pdf-dev-lab/StreamAnalyzerTab.tsx';
@@ -7,6 +8,14 @@ import { ExifPrivacyTab } from './pdf-dev-lab/ExifPrivacyTab.tsx';
 import { ImageDiffTab } from './pdf-dev-lab/ImageDiffTab.tsx';
 
 export type PdfDevLabTabId = 'pdf' | 'exif-privacy' | 'image-diff' | 'dev-assets' | 'analyzer';
+
+const PDF_DEV_TAB_ORDER: readonly PdfDevLabTabId[] = [
+  'pdf',
+  'exif-privacy',
+  'image-diff',
+  'dev-assets',
+  'analyzer',
+];
 
 export interface PdfDevLabPanelProps {
   initialTab?: PdfDevLabTabId;
@@ -20,6 +29,16 @@ export const PdfDevLabPanel: React.FC<PdfDevLabPanelProps> = ({
   onToast,
 }) => {
   const [activeTab, setActiveTab] = useState<PdfDevLabTabId>(initialTab);
+  const [tabDirection, setTabDirection] = useState(1);
+
+  const handleSelectTab = (next: PdfDevLabTabId) => {
+    const prevIdx = PDF_DEV_TAB_ORDER.indexOf(activeTab);
+    const nextIdx = PDF_DEV_TAB_ORDER.indexOf(next);
+    if (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx) {
+      setTabDirection(nextIdx > prevIdx ? 1 : -1);
+    }
+    setActiveTab(next);
+  };
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -42,7 +61,7 @@ export const PdfDevLabPanel: React.FC<PdfDevLabPanelProps> = ({
             ariaLabel="PDF and Developer Lab tool tabs"
             size="sm"
             value={activeTab}
-            onChange={setActiveTab}
+            onChange={handleSelectTab}
             options={[
               { value: 'pdf', label: 'PDF Toolkit' },
               { value: 'exif-privacy', label: 'EXIF & Privacy' },
@@ -54,13 +73,15 @@ export const PdfDevLabPanel: React.FC<PdfDevLabPanelProps> = ({
         </div>
       </div>
 
-      {activeTab === 'pdf' && <PdfToolkitTab onToast={onToast} />}
-      {activeTab === 'exif-privacy' && (
-        <ExifPrivacyTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
-      )}
-      {activeTab === 'image-diff' && <ImageDiffTab onToast={onToast} />}
-      {activeTab === 'dev-assets' && <DevAssetsTab onToast={onToast} />}
-      {activeTab === 'analyzer' && <StreamAnalyzerTab onToast={onToast} />}
+      <TabPanelTransition activeKey={activeTab} direction={tabDirection}>
+        {activeTab === 'pdf' && <PdfToolkitTab onToast={onToast} />}
+        {activeTab === 'exif-privacy' && (
+          <ExifPrivacyTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+        )}
+        {activeTab === 'image-diff' && <ImageDiffTab onToast={onToast} />}
+        {activeTab === 'dev-assets' && <DevAssetsTab onToast={onToast} />}
+        {activeTab === 'analyzer' && <StreamAnalyzerTab onToast={onToast} />}
+      </TabPanelTransition>
     </div>
   );
 };

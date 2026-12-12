@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Plus,
   Trash2,
-  Sparkles,
+  FolderOpen,
   PanelLeft,
   PanelRight,
   Scissors,
@@ -29,7 +29,16 @@ import {
   ArrowUpRight,
   ChevronDown,
   Keyboard,
+  LayoutGrid,
+  List,
+  Tag,
+  Undo2,
+  Redo2,
+  SlidersHorizontal,
+  Loader2,
+  Check,
 } from 'lucide-react';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.ts';
 import {
   CompressionGoal,
   DEFAULT_MEDIA_EFFECTS,
@@ -57,11 +66,15 @@ import {
   ProgressBar,
   SegmentedControl,
 } from '../ui/Primitives.tsx';
+import { TabPanelTransition } from '../ui/MotionPrimitives.tsx';
 import { CanvasHudFeedback, CropOverlayCanvas } from './CropOverlayCanvas.tsx';
 import { AudioWaveformBar } from './AudioWaveformBar.tsx';
 import { StudioInspector } from './StudioInspector.tsx';
 import { VideoTrimTimeline } from './VideoTrimTimeline.tsx';
 import { ImagesToPdfModal } from './ImagesToPdfModal.tsx';
+import { BatchContactSheet } from './BatchContactSheet.tsx';
+import { BatchRenamePanel } from './BatchRenamePanel.tsx';
+import { BatchRenameRule, DEFAULT_BATCH_RENAME_RULE } from '../../utils/batchRename.ts';
 import {
   InspectorTabId,
   buildPresetSignature,
@@ -109,6 +122,19 @@ export interface StatorStudioProps {
   onOpenInGifStudio?: (tab: GifStudioTabId) => void;
   onSendToLab?: (target: LandingLaunchTarget, label: string) => void;
   onOpenShortcuts?: () => void;
+  batchRenameRule?: BatchRenameRule;
+  onChangeBatchRenameRule?: (rule: BatchRenameRule) => void;
+  onApplyBatchRename?: (rule: BatchRenameRule) => void;
+  onBulkSetFormatForItems?: (ids: string[], fmt: string) => void;
+  onApplyPresetToSelectedItems?: (sourceItemId: string, targetIds: string[]) => void;
+  onConvertSelected?: (ids: string[]) => void;
+  onRemoveSelected?: (ids: string[]) => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  undoLabel?: string;
+  redoLabel?: string;
+  onUndo?: () => void;
+  onRedo?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -150,10 +176,27 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   onOpenInGifStudio,
   onSendToLab,
   onOpenShortcuts,
+  batchRenameRule,
+  onChangeBatchRenameRule,
+  onApplyBatchRename,
+  onBulkSetFormatForItems,
+  onApplyPresetToSelectedItems,
+  onConvertSelected,
+  onRemoveSelected,
+  canUndo = false,
+  canRedo = false,
+  undoLabel,
+  redoLabel,
+  onUndo,
+  onRedo,
   onToast,
 }) => {
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [mobileBinOpen, setMobileBinOpen] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const mobileBinDialogRef = useRef<HTMLDivElement>(null);
+  const mobileInspectorDialogRef = useRef<HTMLDivElement>(null);
   const [showCheckerboard, setShowCheckerboard] = useState(showCheckerboardDefault);
   const [compareMode, setCompareMode] = useState<'edit' | 'split'>('split');
   const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('output');
@@ -162,12 +205,40 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   const [sendToMenuOpen, setSendToMenuOpen] = useState(false);
   const sendToMenuRef = useRef<HTMLDivElement>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchViewMode, setBatchViewMode] = useState<'contact-sheet' | 'table'>(() =>
+    activeTool === 'batch' ? 'contact-sheet' : 'table'
+  );
+  const [showRenamePanel, setShowRenamePanel] = useState(false);
+  const [localRenameRule, setLocalRenameRule] = useState<BatchRenameRule>(DEFAULT_BATCH_RENAME_RULE);
   const [mediaCurrentSec, setMediaCurrentSec] = useState(0);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [showSnapshots, setShowSnapshots] = useState(false);
   const [showPdfModal, setShowPdfModal] = useState(false);
   const [eyedropperActive, setEyedropperActive] = useState(false);
+
+  useDialogFocusTrap({
+    isOpen: mobileBinOpen,
+    containerRef: mobileBinDialogRef,
+    onClose: () => setMobileBinOpen(false),
+    disabled: showPdfModal,
+  });
+
+  useDialogFocusTrap({
+    isOpen: mobileInspectorOpen,
+    containerRef: mobileInspectorDialogRef,
+    onClose: () => setMobileInspectorOpen(false),
+    disabled: showPdfModal,
+  });
+
+  const effectiveRenameRule = batchRenameRule || localRenameRule;
+  const handleRenameRuleChange = onChangeBatchRenameRule || setLocalRenameRule;
+
+  useEffect(() => {
+    if (activeTool === 'batch') {
+      setBatchViewMode('contact-sheet');
+    }
+  }, [activeTool]);
 
   const triggerHud = React.useCallback((label: string, detail?: string) => {
     if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
@@ -376,7 +447,37 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   const canSpriteSheet =
     selectedItems.length >= 2 && selectedItems.every((i) => i.typeCategory === 'image');
 
+  const [busyToolAction, setBusyToolAction] = useState<'sprite' | 'icon-pack' | 'extract-frame' | null>(null);
+  const [doneToolAction, setDoneToolAction] = useState<'sprite' | 'icon-pack' | 'extract-frame' | null>(null);
+  const [bulkFeedback, setBulkFeedback] = useState<{ note: string; category: FileTypeCategory } | null>(null);
+  const doneToolTimerRef = useRef<number | null>(null);
+  const bulkTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (doneToolTimerRef.current) window.clearTimeout(doneToolTimerRef.current);
+      if (bulkTimerRef.current) window.clearTimeout(bulkTimerRef.current);
+    };
+  }, []);
+
+  const flashToolDone = (action: 'sprite' | 'icon-pack' | 'extract-frame') => {
+    setDoneToolAction(action);
+    if (doneToolTimerRef.current) window.clearTimeout(doneToolTimerRef.current);
+    doneToolTimerRef.current = window.setTimeout(() => setDoneToolAction(null), 1300);
+  };
+
+  const triggerBulkFormatUpdate = (category: FileTypeCategory, fmt: string) => {
+    onBatchUpdateFormat(category, fmt);
+    const affectedCount = queue.filter((i) => i.typeCategory === category).length;
+    const noun = category === 'audio' ? 'audio' : affectedCount === 1 ? category : `${category}s`;
+    setBulkFeedback({ note: `Updated ${affectedCount} ${noun} → ${fmt}`, category });
+    if (bulkTimerRef.current) window.clearTimeout(bulkTimerRef.current);
+    bulkTimerRef.current = window.setTimeout(() => setBulkFeedback(null), 2500);
+  };
+
   const handleCreateSpriteSheet = async () => {
+    if (busyToolAction) return;
+    setBusyToolAction('sprite');
     try {
       const files = selectedItems.map((i) => i.file!).filter(Boolean);
       const sheet = await generateSpriteSheet(files, Math.min(4, files.length), 256, 8);
@@ -385,14 +486,18 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
       a.download = sheet.filename;
       a.click();
       URL.revokeObjectURL(sheet.url);
+      flashToolDone('sprite');
       onToast(`Generated ${sheet.width}×${sheet.height} sprite sheet PNG`);
     } catch (err: any) {
       onToast(err?.message || 'Failed to generate sprite sheet');
+    } finally {
+      setBusyToolAction(null);
     }
   };
 
   const handleGenerateIconPack = async (item: QueueItem) => {
-    if (!item.file) return;
+    if (!item.file || busyToolAction) return;
+    setBusyToolAction('icon-pack');
     try {
       const pack = await generateIconPackZip(item.file);
       const a = document.createElement('a');
@@ -400,25 +505,43 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
       a.download = pack.filename;
       a.click();
       URL.revokeObjectURL(pack.url);
+      flashToolDone('icon-pack');
       onToast(`Downloaded ${pack.filename}`);
     } catch (err: any) {
       onToast(err?.message || 'Failed to build Icon Pack ZIP');
+    } finally {
+      setBusyToolAction(null);
     }
   };
 
   const handleExtractFrame = async (item: QueueItem) => {
-    if (!item.file) return;
+    if (!item.file || busyToolAction) return;
+    setBusyToolAction('extract-frame');
     try {
       onToast('Capturing PNG frame locally…');
       const res = await ffmpegManager.extractVideoFramePng(item.file, mediaCurrentSec);
       onFilesDropped([res.file]);
+      flashToolDone('extract-frame');
       onToast(`Captured frame ${res.file.name} into studio`);
     } catch (err: any) {
       onToast(err?.message || 'Frame capture failed');
+    } finally {
+      setBusyToolAction(null);
     }
   };
 
   const readyCount = queue.filter((i) => (i.status === 'ready' || i.status === 'error') && !i.needsReconnect).length;
+  const convertingCount = queue.filter((i) => i.status === 'converting').length;
+  const completedCount = queue.filter((i) => i.status === 'completed').length;
+  const aggregateBatchPercent = useMemo(() => {
+    if (queue.length === 0) return 0;
+    const sum = queue.reduce((acc, item) => {
+      if (item.status === 'completed') return acc + 100;
+      if (item.status === 'converting') return acc + (item.progress || 0);
+      return acc;
+    }, 0);
+    return Math.round(sum / queue.length);
+  }, [queue]);
   const showBatchTable = activeTool === 'batch' || queue.length > 1;
 
   return (
@@ -444,6 +567,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
       }}
       className="flex-1 flex flex-col lg:flex-row min-h-[calc(100vh-3.5rem)] w-full overflow-hidden relative"
     >
+      <h1 className="sr-only">{project?.name || 'Stator Studio'}</h1>
       <AnimatePresence>
         {isDragOver && (
           <motion.div
@@ -472,10 +596,15 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
       </AnimatePresence>
 
       {/* LEFT ASSET & TOOL RAIL */}
+      <AnimatePresence initial={false}>
       {!leftCollapsed && (
-        <aside
-          style={{ width: leftWidth }}
-          className="hidden xl:flex flex-col shrink-0 bg-[var(--stator-surface)] border-r border-[var(--stator-border)] relative"
+        <motion.aside
+          key="stator-left-bin"
+          initial={{ width: 0, opacity: 0, x: -16 }}
+          animate={{ width: leftWidth, opacity: 1, x: 0 }}
+          exit={{ width: 0, opacity: 0, x: -16 }}
+          transition={{ duration: 0.21, ease: [0.22, 1, 0.36, 1] }}
+          className="hidden xl:flex flex-col shrink-0 bg-[var(--stator-surface)] border-r border-[var(--stator-border)] relative overflow-hidden"
         >
           <div className="px-3.5 py-2.5 border-b border-[var(--stator-border)] flex items-center justify-between">
             <span className="text-xs font-medium text-[var(--stator-fg-muted)]">
@@ -487,7 +616,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                 onClick={onAddFilesClick}
                 title="Add media files"
                 aria-label="Add media files"
-                className="p-1 rounded hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
+                className="p-1 rounded hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer transition-all active:scale-[0.95]"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -521,7 +650,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                   onClick={onLoadSamples}
                   className="w-full h-8 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <Sparkles className="w-3 h-3 text-[var(--stator-fg)]" />
+                  <FolderOpen className="w-3 h-3 text-[var(--stator-fg)]" />
                   <span>Load Samples</span>
                 </button>
               </div>
@@ -596,7 +725,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                                 <AnimatedCheckmark className="w-3 h-3 text-[var(--stator-success)] shrink-0" />
                               )}
                             </div>
-                            <p className="text-[10px] font-mono tabular-nums text-[var(--stator-fg-subtle)] truncate">
+                            <p className="text-[11px] font-mono tabular-nums text-[var(--stator-fg-subtle)] truncate">
                               {item.needsReconnect ? (
                                 <span className="text-[var(--stator-warning)]">Reconnect</span>
                               ) : item.status === 'converting' ? (
@@ -617,9 +746,9 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                             onRemoveItem(item.id);
                           }}
                           aria-label={`Remove ${item.name}`}
-                          className="opacity-0 group-hover:opacity-100 p-1 rounded text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] transition-opacity cursor-pointer"
+                          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 stator-touch-visible p-1 rounded text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] transition-opacity cursor-pointer"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                       {item.status === 'converting' && (
@@ -657,11 +786,24 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               {canSpriteSheet && (
                 <button
                   type="button"
+                  disabled={busyToolAction === 'sprite'}
                   onClick={handleCreateSpriteSheet}
-                  className="w-full h-8 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full h-8 px-2.5 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] disabled:opacity-55 border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.98]"
                 >
-                  <Grid className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
-                  <span>Sprite Sheet ({selectedItems.length})</span>
+                  {busyToolAction === 'sprite' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : doneToolAction === 'sprite' ? (
+                    <Check className="w-3.5 h-3.5 text-[var(--stator-success)]" />
+                  ) : (
+                    <Grid className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
+                  )}
+                  <span>
+                    {busyToolAction === 'sprite'
+                      ? 'Building…'
+                      : doneToolAction === 'sprite'
+                      ? 'Sprite Saved'
+                      : `Sprite Sheet (${selectedItems.length})`}
+                  </span>
                 </button>
               )}
               {queuedImageItems.length >= 1 && (
@@ -718,8 +860,9 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
             onPointerDown={handleDragResizeLeft}
             className="absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-[var(--stator-border-control)]"
           />
-        </aside>
+        </motion.aside>
       )}
+      </AnimatePresence>
 
       {/* CENTER WORKSPACE (CANVAS + CONTEXT-AWARE BOTTOM WORKSPACE) */}
       <div className="flex-1 flex flex-col min-w-0 bg-[var(--stator-bg)] overflow-y-auto">
@@ -738,25 +881,78 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
             )}
             <button
               type="button"
+              onClick={() => setMobileBinOpen(true)}
+              aria-label={`Open Media Bin (${queue.length} files)`}
+              className="xl:hidden h-8 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <PanelLeft className="w-3.5 h-3.5" />
+              <span>Bin ({queue.length})</span>
+            </button>
+            <button
+              type="button"
               onClick={onAddFilesClick}
-              className="xl:hidden h-7 px-2.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+              className="xl:hidden h-8 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Add Files</span>
+              <span className="hidden sm:inline">Add Files</span>
+              <span className="sm:hidden">Add</span>
             </button>
+            {(onUndo || onRedo) && (
+              <div className="sm:hidden inline-flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  aria-label="Undo edit"
+                  title={undoLabel ? `Undo ${undoLabel}` : 'Nothing to undo'}
+                  className="w-8 h-8 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] flex items-center justify-center text-[var(--stator-fg)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                  aria-label="Redo edit"
+                  title={redoLabel ? `Redo ${redoLabel}` : 'Nothing to redo'}
+                  className="w-8 h-8 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] flex items-center justify-center text-[var(--stator-fg)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             {activeItem && (
               <span className="text-xs font-mono text-[var(--stator-fg-muted)] truncate">
                 {activeItem.name} · {activeItem.technicalTag || activeItem.sizeFormatted}
               </span>
             )}
             {wasmLoadProgress && (
-              <span className="text-[11px] font-mono text-[var(--stator-fg)]">
-                {wasmLoadProgress}
+              <span
+                role="status"
+                aria-live="polite"
+                title="Preparing local video engine — cached on your device for offline reuse"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)]"
+              >
+                <span className="w-2 h-2 rounded-full bg-[var(--stator-info)] animate-pulse" aria-hidden="true" />
+                <span>{wasmLoadProgress}</span>
               </span>
             )}
           </div>
 
           <div className="flex items-center gap-1.5">
+            {/* Mobile/Tablet Inspector Drawer Trigger */}
+            <button
+              type="button"
+              onClick={() => {
+                playUiSound('tick');
+                setMobileInspectorOpen(true);
+              }}
+              className="lg:hidden h-8 px-2.5 rounded-md bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Inspector</span>
+            </button>
+
             {/* One-Click Send Active File to Specialized Lab */}
             {activeItem && onSendToLab && (
               <div ref={sendToMenuRef} className="relative">
@@ -767,7 +963,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                     playUiSound('tick');
                     setSendToMenuOpen((v) => !v);
                   }}
-                  className="h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+                  className="h-8 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
                 >
                   <span>Send to Lab</span>
                   <ChevronDown className="w-3 h-3 text-[var(--stator-fg-muted)]" />
@@ -781,7 +977,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                       transition={STATOR_SPRING.tactile}
                       className="absolute right-0 top-9 z-40 w-56 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] stator-surface-floating p-1.5 space-y-0.5"
                     >
-                      <div className="px-2 py-1 text-[10px] font-mono text-[var(--stator-fg-muted)]">
+                      <div className="px-2 py-1 text-[11px] font-mono text-[var(--stator-fg-muted)] truncate">
                         Open {activeItem.name} in…
                       </div>
                       {(activeItem.typeCategory === 'image'
@@ -901,6 +1097,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                     onClick={() => {
                       playUiSound('tick');
                       setRightCollapsed(false);
+                      setMobileInspectorOpen(true);
                       setInspectorTab(chip.tab);
                       triggerHud('Focused Inspector', `${chip.label} (${chip.value})`);
                     }}
@@ -1033,14 +1230,12 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               )}
             </div>
           )}
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={activeItem ? `${activeItem.id}-${activeItem.needsReconnect ? 're' : 'ok'}-${compareMode}` : 'empty-stage'}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={STATOR_TRANSITION.stage}
-            >
+          <motion.div
+            key={activeItem ? `${activeItem.id}-${activeItem.needsReconnect ? 're' : 'ok'}-${compareMode}` : 'empty-stage'}
+            initial={{ opacity: 0.85 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          >
           {!activeItem ? (
             <div className="rounded-xl border border-dashed border-[var(--stator-border-control)] bg-[var(--stator-surface)] stator-surface-elevated py-16 px-6 text-center space-y-3">
               <p className="text-base font-semibold text-[var(--stator-fg)]">
@@ -1062,7 +1257,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                   onClick={onLoadSamples}
                   className="h-9 px-3.5 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer transition-colors active:scale-[0.985]"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
+                  <FolderOpen className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
                   <span>Load Samples</span>
                 </button>
               </div>
@@ -1076,11 +1271,14 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               <p className="text-xs text-[var(--stator-fg-muted)] max-w-md mx-auto">
                 All your non-destructive crop, trim, and compression settings are preserved. Re-select the local file from disk to unlock live preview &amp; export.
               </p>
-              <label className="inline-flex h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium items-center gap-1.5 cursor-pointer transition-colors">
+              <label
+                data-stator-file-label="true"
+                className="inline-flex h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium items-center gap-1.5 cursor-pointer transition-colors"
+              >
                 <span>Choose Local File</span>
                 <input
                   type="file"
-                  className="hidden"
+                  className="sr-only"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) onReconnectFile(activeItem.id, f);
@@ -1090,7 +1288,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               </label>
             </div>
           ) : activeItem.typeCategory === 'image' && activeItem.previewUrl ? (
-            <div className="rounded-xl bg-[#101112] border border-[#313338] stator-surface-elevated p-3.5 sm:p-4">
+            <div className="rounded-xl bg-[var(--stator-stage)] border border-[var(--stator-stage-border)] stator-surface-elevated p-3.5 sm:p-4">
               {compareMode === 'split' && activeItem.outputUrl ? (
                 <BeforeAfterSlider
                   originalUrl={activeItem.previewUrl}
@@ -1164,6 +1362,23 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                       onUpdatePresetSettings(activeItem.id, nextPreset);
                     }
                   }}
+                  onUpdateWatermark={(watermark, commit) => {
+                    const nextPreset = {
+                      ...activePreset,
+                      watermark,
+                    };
+                    if (commit) {
+                      (onCommitPresetGesture || onUpdatePresetSettings)(
+                        activeItem.id,
+                        nextPreset,
+                        'Reposition watermark'
+                      );
+                    } else if (onPreviewPresetSettings) {
+                      onPreviewPresetSettings(activeItem.id, nextPreset);
+                    } else {
+                      onUpdatePresetSettings(activeItem.id, nextPreset);
+                    }
+                  }}
                   showCheckerboard={showCheckerboard}
                   onToggleCheckerboard={() => {
                     setShowCheckerboard((v) => {
@@ -1178,7 +1393,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
             </div>
           ) : activeItem.typeCategory === 'video' && mediaObjectUrl ? (
             <div className="space-y-3">
-              <div className="relative rounded-xl bg-[#101112] border border-[#313338] overflow-hidden flex items-center justify-center min-h-[260px]">
+              <div className="relative rounded-xl bg-[var(--stator-stage)] border border-[var(--stator-stage-border)] overflow-hidden flex items-center justify-center min-h-[260px]">
                 <div
                   className="relative w-full flex items-center justify-center overflow-hidden"
                   style={{
@@ -1203,9 +1418,9 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                   />
                 </div>
 
-                {/* Aspect crop guide pill indicator when non-original */}
+                {/* Aspect crop guide indicator when non-original */}
                 {activePreset.aspectCrop && activePreset.aspectCrop !== 'original' && (
-                  <span className="absolute top-3 left-3 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-mono text-white pointer-events-none">
+                  <span className="absolute top-3 left-3 px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[11px] font-mono text-white pointer-events-none">
                     Crop {activePreset.aspectCrop}
                   </span>
                 )}
@@ -1303,6 +1518,8 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                       exit={{ opacity: 0, y: 4, scale: 0.97 }}
                       transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                       data-studio-hud="active"
+                      role="status"
+                      aria-live="polite"
                       className="absolute top-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-3 py-1.5 rounded-lg bg-[#0d0e11]/92 border border-white/15 shadow-lg backdrop-blur-md flex items-center gap-2"
                     >
                       <span className="text-[11px] font-medium text-[#a3a6ad] whitespace-nowrap">
@@ -1370,6 +1587,8 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                     exit={{ opacity: 0, y: 3, scale: 0.97 }}
                     transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                     data-studio-hud="active"
+                    role="status"
+                    aria-live="polite"
                     className="absolute top-3 right-4 z-20 pointer-events-none px-3 py-1.5 rounded-lg bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] shadow-md flex items-center gap-2"
                   >
                     <span className="text-[11px] font-medium opacity-80 whitespace-nowrap">
@@ -1431,22 +1650,68 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               />
             </div>
           ) : null}
-            </motion.div>
-          </AnimatePresence>
+          </motion.div>
 
-          {/* Batch Queue Ledger (shown only when 2+ files or Batch tool active) */}
+          {/* Batch Queue Ledger & Contact Sheet (shown when 2+ files or Batch tool active) */}
           {showBatchTable && queue.length > 0 && (
             <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] stator-surface-elevated overflow-hidden">
-              <div className="px-4 py-2.5 border-b border-[var(--stator-border)] flex flex-wrap items-center justify-between gap-2">
+              <div className="relative px-4 py-2.5 border-b border-[var(--stator-border)] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-xs font-medium text-[var(--stator-fg-muted)]">
+                  <h2 className="text-xs font-medium text-[var(--stator-fg-muted)]">
                     Batch Queue ({queue.length})
-                  </h3>
+                  </h2>
+
+                  {/* View Switcher: Contact Sheet vs Table */}
+                  <SegmentedControl<'contact-sheet' | 'table'>
+                    layoutId="stator-batch-view-mode"
+                    ariaLabel="Batch view mode"
+                    size="xs"
+                    value={batchViewMode}
+                    onChange={setBatchViewMode}
+                    options={[
+                      {
+                        value: 'contact-sheet',
+                        label: (
+                          <>
+                            <LayoutGrid className="w-3 h-3" />
+                            <span>Contact Sheet</span>
+                          </>
+                        ),
+                      },
+                      {
+                        value: 'table',
+                        label: (
+                          <>
+                            <List className="w-3 h-3" />
+                            <span>Queue Table</span>
+                          </>
+                        ),
+                      },
+                    ]}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiSound('tick');
+                      setShowRenamePanel((v) => !v);
+                    }}
+                    aria-expanded={showRenamePanel}
+                    className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-all active:scale-[0.98] ${
+                      showRenamePanel
+                        ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
+                        : 'bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border-[var(--stator-border-control)] text-[var(--stator-fg)]'
+                    }`}
+                  >
+                    <Tag className="w-3 h-3" />
+                    <span>Rename Rules</span>
+                  </button>
+
                   {queue.some((i) => i.typeCategory === 'image') && (
                     <select
                       defaultValue=""
                       onChange={(e) => {
-                        if (e.target.value) onBatchUpdateFormat('image', e.target.value);
+                        if (e.target.value) triggerBulkFormatUpdate('image', e.target.value);
                         e.target.value = '';
                       }}
                       aria-label="Bulk set all image formats"
@@ -1464,7 +1729,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                     <select
                       defaultValue=""
                       onChange={(e) => {
-                        if (e.target.value) onBatchUpdateFormat('video', e.target.value);
+                        if (e.target.value) triggerBulkFormatUpdate('video', e.target.value);
                         e.target.value = '';
                       }}
                       aria-label="Bulk set all video formats"
@@ -1482,7 +1747,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                     <select
                       defaultValue=""
                       onChange={(e) => {
-                        if (e.target.value) onBatchUpdateFormat('audio', e.target.value);
+                        if (e.target.value) triggerBulkFormatUpdate('audio', e.target.value);
                         e.target.value = '';
                       }}
                       aria-label="Bulk set all audio formats"
@@ -1496,6 +1761,22 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                       ))}
                     </select>
                   )}
+                  <AnimatePresence>
+                    {bulkFeedback && (
+                      <motion.span
+                        key={bulkFeedback.note}
+                        initial={{ opacity: 0, y: -2 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.14 }}
+                        role="status"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--stator-success-soft)] text-[var(--stator-success)] text-[11px] font-medium"
+                      >
+                        <Check className="w-3 h-3 shrink-0" />
+                        <span>{bulkFeedback.note}</span>
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                   {activeItem &&
                     onApplyPresetToCategory &&
                     queue.filter(
@@ -1504,18 +1785,39 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                       <button
                         type="button"
                         onClick={() => onApplyPresetToCategory(activeItem.id)}
-                        className="h-7 px-2.5 rounded bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] whitespace-nowrap cursor-pointer"
+                        className="h-7 px-2.5 rounded bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] whitespace-nowrap cursor-pointer transition-all active:scale-[0.98]"
                       >
-                        Sync settings to all {activeItem.typeCategory}s
+                        Sync settings to all{' '}
+                        {activeItem.typeCategory === 'audio'
+                          ? 'audio files'
+                          : `${activeItem.typeCategory}s`}
                       </button>
                     )}
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {isPaused && (
+                    <span
+                      role="status"
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--stator-warning-soft)] border border-[var(--stator-warning)]/30 text-[11px] font-mono tabular-nums text-[var(--stator-warning)]"
+                    >
+                      <Pause className="w-3 h-3" />
+                      <span>
+                        Paused · {completedCount}/{queue.length} done
+                      </span>
+                    </span>
+                  )}
                   <button
                     type="button"
-                    onClick={onTogglePause}
-                    className="h-7 px-2.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
+                    onClick={() => {
+                      playUiSound('tick');
+                      onTogglePause();
+                    }}
+                    className={`h-7 px-2.5 rounded border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-all active:scale-[0.97] ${
+                      isPaused
+                        ? 'bg-[var(--stator-warning-soft)] border-[var(--stator-warning)]/40 text-[var(--stator-warning)]'
+                        : 'bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border-[var(--stator-border-control)] text-[var(--stator-fg)]'
+                    }`}
                   >
                     {isPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
                     <span>{isPaused ? 'Resume' : 'Pause'}</span>
@@ -1523,32 +1825,120 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                   {readyCount > 0 && (
                     <button
                       type="button"
-                      onClick={onConvertAll}
-                      className="h-7 px-3 rounded bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      onClick={() => {
+                        playUiSound('click');
+                        onConvertAll();
+                      }}
+                      className="h-7 px-3 rounded bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-all active:scale-[0.98]"
                     >
                       <Zap className="w-3 h-3 fill-current" />
                       <span>Convert All ({readyCount})</span>
                     </button>
                   )}
                 </div>
+
+                {/* Aggregate live batch progress hairline along bottom edge of header */}
+                {(convertingCount > 0 || (isPaused && completedCount > 0 && completedCount < queue.length)) && (
+                  <div
+                    aria-label={`Batch progress ${aggregateBatchPercent}%`}
+                    className="absolute bottom-0 left-0 right-0 h-[3px] bg-[var(--stator-surface-2)] overflow-hidden"
+                  >
+                    <motion.div
+                      initial={false}
+                      animate={{ scaleX: Math.max(0.03, aggregateBatchPercent / 100) }}
+                      transition={STATOR_SPRING.progress}
+                      className={`relative h-full w-full origin-left ${
+                        isPaused
+                          ? 'bg-[var(--stator-warning)]'
+                          : 'bg-[var(--stator-cta-bg)] stator-progress-shimmer'
+                      }`}
+                    />
+                  </div>
+                )}
               </div>
 
+              <AccordionPanel open={showRenamePanel}>
+                <BatchRenamePanel
+                  queue={queue}
+                  rule={effectiveRenameRule}
+                  onChangeRule={handleRenameRuleChange}
+                  onApplyRename={(rule) => {
+                    if (onApplyBatchRename) {
+                      onApplyBatchRename(rule);
+                    }
+                  }}
+                />
+              </AccordionPanel>
+
+              <TabPanelTransition activeKey={batchViewMode}>
+              {batchViewMode === 'contact-sheet' ? (
+                <BatchContactSheet
+                  queue={queue}
+                  activeItemId={activeItem?.id || null}
+                  selectedIds={selectedIds}
+                  onToggleSelect={(id) =>
+                    setSelectedIds((prev) =>
+                      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+                    )
+                  }
+                  onSelectAll={() => setSelectedIds(queue.map((i) => i.id))}
+                  onClearSelection={() => setSelectedIds([])}
+                  onSelectActiveItem={onSelectActiveItem}
+                  onUpdateTargetFormat={onUpdateTargetFormat}
+                  onBulkSetFormat={(ids, fmt) => {
+                    if (onBulkSetFormatForItems) {
+                      onBulkSetFormatForItems(ids, fmt);
+                    } else {
+                      ids.forEach((id) => onUpdateTargetFormat(id, fmt));
+                    }
+                  }}
+                  onApplyActivePresetToSelected={
+                    activeItem && onApplyPresetToSelectedItems
+                      ? (ids) => onApplyPresetToSelectedItems(activeItem.id, ids)
+                      : undefined
+                  }
+                  onConvertSelected={(ids) => {
+                    if (onConvertSelected) {
+                      onConvertSelected(ids);
+                    } else {
+                      ids.forEach((id) => onStartConversion(id));
+                    }
+                  }}
+                  onRemoveSelected={(ids) => {
+                    setSelectedIds((prev) => prev.filter((x) => !ids.includes(x)));
+                    if (onRemoveSelected) {
+                      onRemoveSelected(ids);
+                    } else {
+                      ids.forEach((id) => onRemoveItem(id));
+                    }
+                  }}
+                  onStartConversion={onStartConversion}
+                  onRemoveItem={onRemoveItem}
+                />
+              ) : (
               <div className="divide-y divide-[var(--stator-border)]">
                 {queue.map((item, idx) => {
                   const isActiveRow = activeItem?.id === item.id;
+                  const isBulkHighlighted = bulkFeedback?.category === item.typeCategory;
                   const formats = TARGET_FORMAT_OPTIONS[item.typeCategory] || [];
                   return (
                     <div
                       key={item.id}
-                      onClick={() => onSelectActiveItem(item.id)}
-                      className={`px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
-                        isActiveRow
+                      className={`px-4 py-2.5 flex items-center justify-between gap-3 transition-colors duration-300 ${
+                        isBulkHighlighted
+                          ? 'bg-[var(--stator-success-soft)]'
+                          : isActiveRow
                           ? 'bg-[var(--stator-surface-2)]'
                           : 'hover:bg-[var(--stator-surface-2)]/50'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <span className="font-mono tabular-nums text-[10px] text-[var(--stator-fg-subtle)] w-4">
+                      <button
+                        type="button"
+                        onClick={() => onSelectActiveItem(item.id)}
+                        aria-current={isActiveRow ? 'true' : undefined}
+                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-md cursor-pointer"
+                      >
+                        <span className="font-mono tabular-nums text-[11px] text-[var(--stator-fg-subtle)] w-5 shrink-0">
                           {idx + 1}
                         </span>
                         <div className="min-w-0 flex-1 space-y-1">
@@ -1574,17 +1964,14 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                             <ProgressBar percent={item.progress} active heightClass="h-1" className="max-w-xs" />
                           )}
                         </div>
-                      </div>
+                      </button>
 
-                      <div
-                        className="flex items-center gap-1.5 shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <select
                           value={item.targetFormat}
                           onChange={(e) => onUpdateTargetFormat(item.id, e.target.value)}
                           aria-label={`Format for ${item.name}`}
-                          className="h-7 px-2 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)] cursor-pointer"
+                          className="h-8 px-2 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)] cursor-pointer"
                         >
                           {formats.map((f) => (
                             <option key={f} value={f}>
@@ -1597,44 +1984,323 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                           type="button"
                           disabled={idx === 0}
                           onClick={() => onReorderItem(item.id, 'up')}
-                          aria-label="Move up"
-                          className="p-1 text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] disabled:opacity-25 cursor-pointer"
+                          aria-label={`Move ${item.name} up`}
+                          className="w-7 h-7 rounded flex items-center justify-center text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] disabled:opacity-25 cursor-pointer transition-all active:scale-[0.94]"
                         >
-                          <ArrowUp className="w-3 h-3" />
+                          <ArrowUp className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
                           disabled={idx === queue.length - 1}
                           onClick={() => onReorderItem(item.id, 'down')}
-                          aria-label="Move down"
-                          className="p-1 text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] disabled:opacity-25 cursor-pointer"
+                          aria-label={`Move ${item.name} down`}
+                          className="w-7 h-7 rounded flex items-center justify-center text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] disabled:opacity-25 cursor-pointer transition-all active:scale-[0.94]"
                         >
-                          <ArrowDown className="w-3 h-3" />
+                          <ArrowDown className="w-3.5 h-3.5" />
                         </button>
 
                         <button
                           type="button"
                           onClick={() => onRemoveItem(item.id)}
                           aria-label={`Remove ${item.name}`}
-                          className="p-1 text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] cursor-pointer"
+                          className="w-7 h-7 rounded flex items-center justify-center text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] hover:bg-[var(--stator-surface-2)] cursor-pointer transition-all active:scale-[0.94]"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
                   );
                 })}
               </div>
+              )}
+              </TabPanelTransition>
             </section>
           )}
         </div>
       </div>
 
-      {/* RIGHT CONTEXTUAL INSPECTOR */}
+      {/* MOBILE / TABLET MEDIA BIN DRAWER (< xl) */}
+      <AnimatePresence>
+        {mobileBinOpen && (
+          <div className="xl:hidden fixed inset-0 z-50 flex">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+              onClick={() => setMobileBinOpen(false)}
+            />
+            <motion.div
+              ref={mobileBinDialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Media Bin"
+              tabIndex={-1}
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={STATOR_SPRING.editorial}
+              className="relative z-10 w-[300px] max-w-[85vw] h-full bg-[var(--stator-surface)] border-r border-[var(--stator-border)] flex flex-col stator-surface-floating"
+            >
+              <div className="px-4 py-3 border-b border-[var(--stator-border)] flex items-center justify-between shrink-0">
+                <span className="text-xs font-semibold text-[var(--stator-fg)]">
+                  Media Bin ({queue.length})
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileBinOpen(false);
+                      onAddFilesClick();
+                    }}
+                    aria-label="Add media files"
+                    className="w-8 h-8 rounded-md hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] flex items-center justify-center cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileBinOpen(false)}
+                    aria-label="Close Media Bin"
+                    className="w-8 h-8 rounded-md hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
+                {queue.length === 0 ? (
+                  <div className="py-10 px-3 text-center space-y-2.5">
+                    <p className="text-xs text-[var(--stator-fg-muted)]">
+                      No files in this studio session yet.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileBinOpen(false);
+                        onAddFilesClick();
+                      }}
+                      className="w-full h-9 rounded-lg bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] text-xs font-medium cursor-pointer"
+                    >
+                      Choose Files
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileBinOpen(false);
+                        onLoadSamples();
+                      }}
+                      className="w-full h-9 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Load Samples</span>
+                    </button>
+                  </div>
+                ) : (
+                  queue.map((item) => {
+                    const isSelected = selectedIds.includes(item.id);
+                    const isActive = activeItem?.id === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-lg p-2 border flex items-center gap-2 ${
+                          isActive
+                            ? 'bg-[var(--stator-surface-2)] border-[var(--stator-border-control)]'
+                            : 'border-transparent hover:bg-[var(--stator-surface-2)]/70'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playUiSound('tick');
+                            toggleSelectId(item.id);
+                          }}
+                          aria-label={`Select ${item.name}`}
+                          className="w-7 h-7 rounded flex items-center justify-center text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] cursor-pointer shrink-0"
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="w-4 h-4 text-[var(--stator-fg)]" />
+                          ) : (
+                            <Square className="w-4 h-4" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!isActive) playUiSound('tick');
+                            onSelectActiveItem(item.id);
+                            setMobileBinOpen(false);
+                          }}
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="w-8 h-8 rounded bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden flex items-center justify-center shrink-0">
+                            {item.previewUrl ? (
+                              <img src={item.previewUrl} alt="" className="w-full h-full object-cover" />
+                            ) : item.typeCategory === 'video' ? (
+                              <VideoIcon className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
+                            ) : item.typeCategory === 'audio' ? (
+                              <Music className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
+                            ) : (
+                              <ImageIcon className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-medium text-[var(--stator-fg)] truncate">{item.name}</p>
+                            <p className="text-[11px] font-mono tabular-nums text-[var(--stator-fg-muted)] truncate">
+                              {item.formatBadge} → {item.targetFormat}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveItem(item.id)}
+                          aria-label={`Remove ${item.name}`}
+                          className="w-7 h-7 rounded flex items-center justify-center text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              {(canMergeSelected || canSpriteSheet || queuedImageItems.length >= 1) && (
+                <div className="p-3 border-t border-[var(--stator-border)] space-y-1.5">
+                  {canMergeSelected && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const mode = selectedItems[0].typeCategory === 'audio' ? 'audio' : 'video';
+                        onMergeClips(selectedItems.map((i) => i.id), mode, mode === 'audio' ? 'MP3' : 'MP4');
+                        setMobileBinOpen(false);
+                      }}
+                      className="w-full h-9 px-3 rounded-lg bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Combine className="w-3.5 h-3.5" />
+                      <span>Merge {selectedItems.length} Clips</span>
+                    </button>
+                  )}
+                  {canSpriteSheet && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleCreateSpriteSheet();
+                        setMobileBinOpen(false);
+                      }}
+                      className="w-full h-9 px-3 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Grid className="w-3.5 h-3.5" />
+                      <span>Sprite Sheet ({selectedItems.length})</span>
+                    </button>
+                  )}
+                  {queuedImageItems.length >= 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileBinOpen(false);
+                        setShowPdfModal(true);
+                      }}
+                      className="w-full h-9 px-3 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Images → PDF ({queuedImageItems.length})</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* MOBILE / TABLET INSPECTOR DRAWER (< lg) */}
+      <AnimatePresence>
+        {mobileInspectorOpen && (
+          <div className="lg:hidden fixed inset-0 z-50 flex justify-end">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+              onClick={() => setMobileInspectorOpen(false)}
+            />
+            <motion.div
+              ref={mobileInspectorDialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Studio Inspector"
+              tabIndex={-1}
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={STATOR_SPRING.editorial}
+              className="relative z-10 w-full max-w-[390px] h-full bg-[var(--stator-surface)] border-l border-[var(--stator-border)] flex flex-col stator-surface-floating"
+            >
+              <div className="px-4 py-3 border-b border-[var(--stator-border)] flex items-center justify-between shrink-0">
+                <span className="text-xs font-semibold text-[var(--stator-fg)] capitalize">
+                  Inspector {activeItem ? `· ${activeItem.typeCategory}` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileInspectorOpen(false)}
+                  aria-label="Close Inspector"
+                  className="w-8 h-8 rounded-md hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-hidden">
+                <StudioInspector
+                  item={activeItem}
+                  activeTab={inspectorTab}
+                  onChangeTab={setInspectorTab}
+                  isDirtySinceExport={Boolean(
+                    activeItem &&
+                      activeItem.status === 'completed' &&
+                      exportedSignatures[activeItem.id] &&
+                      exportedSignatures[activeItem.id] !==
+                        buildPresetSignature(activeItem.targetFormat, activeItem.presetSettings)
+                  )}
+                  onStudioFeedback={triggerHud}
+                  onUpdateTargetFormat={onUpdateTargetFormat}
+                  onUpdatePresetSettings={onUpdatePresetSettings}
+                  onPreviewPresetSettings={onPreviewPresetSettings}
+                  onCommitPresetGesture={onCommitPresetGesture}
+                  onStartConversion={onStartConversion}
+                  onCancelConversion={onCancelConversion}
+                  onReconnectFile={onReconnectFile}
+                  onGenerateIconPack={handleGenerateIconPack}
+                  onExtractVideoFrame={handleExtractFrame}
+                  busyAction={busyToolAction === 'icon-pack' || busyToolAction === 'extract-frame' ? busyToolAction : null}
+                  doneAction={doneToolAction === 'icon-pack' || doneToolAction === 'extract-frame' ? doneToolAction : null}
+                  onReplaceVideoAudio={onReplaceVideoAudio}
+                  eyedropperActive={eyedropperActive}
+                  onToggleEyedropper={() => {
+                    setCompareMode('edit');
+                    setEyedropperActive((v) => !v);
+                    setMobileInspectorOpen(false);
+                  }}
+                  onOpenInGifStudio={onOpenInGifStudio}
+                  onToast={onToast}
+                />
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* RIGHT CONTEXTUAL INSPECTOR (DESKTOP >= lg) */}
+      <AnimatePresence initial={false}>
       {!rightCollapsed && (
-        <aside
-          style={{ '--stator-right-w': `${rightWidth}px` } as React.CSSProperties}
-          className="w-full lg:w-[var(--stator-right-w)] shrink-0 bg-[var(--stator-surface)] border-t lg:border-t-0 lg:border-l border-[var(--stator-border)] relative flex flex-col"
+        <motion.aside
+          key="stator-right-inspector"
+          initial={{ width: 0, opacity: 0, x: 16 }}
+          animate={{ width: rightWidth, opacity: 1, x: 0 }}
+          exit={{ width: 0, opacity: 0, x: 16 }}
+          transition={{ duration: 0.21, ease: [0.22, 1, 0.36, 1] }}
+          className="hidden lg:flex shrink-0 bg-[var(--stator-surface)] border-l border-[var(--stator-border)] relative flex-col overflow-hidden"
         >
           <div
             role="separator"
@@ -1651,7 +2317,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               onClick={() => setRightCollapsed(true)}
               title="Collapse Inspector"
               aria-label="Collapse Inspector"
-              className="hidden lg:inline-flex p-1 rounded hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] cursor-pointer"
+              className="hidden lg:inline-flex p-1 rounded hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] cursor-pointer transition-all active:scale-[0.95]"
             >
               <PanelRight className="w-3.5 h-3.5" />
             </button>
@@ -1679,6 +2345,8 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               onReconnectFile={onReconnectFile}
               onGenerateIconPack={handleGenerateIconPack}
               onExtractVideoFrame={handleExtractFrame}
+              busyAction={busyToolAction === 'icon-pack' || busyToolAction === 'extract-frame' ? busyToolAction : null}
+              doneAction={doneToolAction === 'icon-pack' || doneToolAction === 'extract-frame' ? doneToolAction : null}
               onReplaceVideoAudio={onReplaceVideoAudio}
               eyedropperActive={eyedropperActive}
               onToggleEyedropper={() => {
@@ -1689,8 +2357,9 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               onToast={onToast}
             />
           </div>
-        </aside>
+        </motion.aside>
       )}
+      </AnimatePresence>
       <ImagesToPdfModal
         open={showPdfModal}
         imageItems={queuedImageItems}

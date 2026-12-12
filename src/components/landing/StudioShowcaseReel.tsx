@@ -119,16 +119,6 @@ const EQ_FREQS = ['32', '64', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'
 
 const SCENE_DURATION_MS = 5200;
 
-interface PointerState {
-  visible: boolean;
-  x: number;
-  y: number;
-  pressing: boolean;
-  label?: string;
-  flipX?: boolean;
-  flipY?: boolean;
-}
-
 function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
@@ -138,7 +128,12 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
   const [sceneIdx, setSceneIdx] = useState(0);
   const [isPlaying, setIsPlaying] = useState(!prefersReduced);
   const [isHoverPaused, setIsHoverPaused] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [isFocusPaused, setIsFocusPaused] = useState(false);
+  const [isInView, setIsInView] = useState(true);
+  const [isTabVisible, setIsTabVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState === 'visible'
+  );
+  const [sliderFocused, setSliderFocused] = useState(false);
 
   // Live scene states driven by both choreographed cursor actions and direct user interaction
   const [splitPct, setSplitPct] = useState(34);
@@ -149,18 +144,21 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
   const [exifScrubbed, setExifScrubbed] = useState(false);
   const [hoveredTargetId, setHoveredTargetId] = useState<string | null>(null);
   const [clickPulse, setClickPulse] = useState<{ key: number; x: number; y: number } | null>(null);
-  const [pointer, setPointer] = useState<PointerState>({
-    visible: false,
-    x: 0,
-    y: 0,
-    pressing: false,
-  });
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
 
-  // DOM refs for mathematically exact pixel coordinate targeting
+  // DOM refs for cached geometry & zero-re-render 60fps cursor / progress updates
   const stageRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const activeProgressBarRef = useRef<HTMLDivElement | null>(null);
+  const cursorWrapRef = useRef<HTMLDivElement | null>(null);
+  const cursorScaleRef = useRef<HTMLDivElement | null>(null);
+  const cursorLabelRef = useRef<HTMLSpanElement | null>(null);
   const pointerPosRef = useRef<{ x: number; y: number }>({ x: 120, y: 120 });
+  const hoveredTargetRef = useRef<string | null>(null);
+  const targetCacheRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const mediaRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
+  const viewportSizeRef = useRef<{ width: number; height: number }>({ width: 640, height: 340 });
 
   // Subtle visitor-cursor parallax depth on the outer stage
   const px = useMotionValue(0);
@@ -169,46 +167,90 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
   const smoothY = useSpring(py, { stiffness: 180, damping: 24 });
 
   const currentScene = REEL_SCENES[sceneIdx] ?? REEL_SCENES[0];
-  const activePlaying = isPlaying && !isHoverPaused && !prefersReduced;
+  const activePlaying =
+    isPlaying && !isHoverPaused && !isFocusPaused && isInView && isTabVisible && !prefersReduced;
 
-  /**
-   * Measures the exact pixel center (relative to viewportRef) of any tagged interactive control
-   * so the choreographed cursor lands dead-center on every button and slider handle at any width.
-   */
-  const measureTarget = useCallback((targetId: string): { x: number; y: number } | null => {
-    const root = viewportRef.current;
-    if (!root) return null;
-    const el = root.querySelector<HTMLElement>(`[data-reel-target="${targetId}"]`);
-    if (!el) return null;
-    const rootRect = root.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    if (elRect.width === 0 && elRect.height === 0) return null;
-    return {
-      x: elRect.left - rootRect.left + elRect.width / 2,
-      y: elRect.top - rootRect.top + elRect.height / 2,
+  // Pause rAF loop automatically when scrolled off-screen or when browser tab is backgrounded
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setIsInView(entry.isIntersecting);
+      },
+      { threshold: 0.12 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      setIsTabVisible(document.visibilityState === 'visible');
     };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
   /**
-   * Computes exact pixel coordinates for the Core Studio split curtain handle at a given percent.
+   * Measures and caches every [data-reel-target] relative to viewportRef once per scene
+   * mount or resize — zero getBoundingClientRect() forced reflows inside the 60fps loop.
    */
-  const measureSplitHandle = useCallback((pct: number): { x: number; y: number } | null => {
+  const rebuildTargetCache = useCallback(() => {
     const root = viewportRef.current;
-    if (!root) return null;
-    const media = root.querySelector<HTMLElement>('[data-reel-target="core-media"]');
-    if (!media) return null;
+    if (!root) return;
     const rootRect = root.getBoundingClientRect();
-    const mediaRect = media.getBoundingClientRect();
+    viewportSizeRef.current = { width: rootRect.width, height: rootRect.height };
+    const nextMap = new Map<string, { x: number; y: number }>();
+    root.querySelectorAll<HTMLElement>('[data-reel-target]').forEach((el) => {
+      const id = el.dataset.reelTarget;
+      if (!id) return;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return;
+      if (id === 'core-media') {
+        mediaRectRef.current = {
+          left: r.left - rootRect.left,
+          top: r.top - rootRect.top,
+          width: r.width,
+          height: r.height,
+        };
+      }
+      nextMap.set(id, {
+        x: r.left - rootRect.left + r.width / 2,
+        y: r.top - rootRect.top + r.height / 2,
+      });
+    });
+    targetCacheRef.current = nextMap;
+  }, []);
+
+  useEffect(() => {
+    const root = viewportRef.current;
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => rebuildTargetCache());
+    ro.observe(root);
+    return () => ro.disconnect();
+  }, [rebuildTargetCache]);
+
+  const measureTarget = useCallback((targetId: string): { x: number; y: number } | null => {
+    return targetCacheRef.current.get(targetId) ?? null;
+  }, []);
+
+  const measureSplitHandle = useCallback((pct: number): { x: number; y: number } | null => {
+    const m = mediaRectRef.current;
+    if (!m) return null;
     return {
-      x: mediaRect.left - rootRect.left + (mediaRect.width * pct) / 100,
-      y: mediaRect.top - rootRect.top + mediaRect.height / 2,
+      x: m.left + (m.width * pct) / 100,
+      y: m.top + m.height / 2,
     };
   }, []);
 
   // Choreographed Move -> Hover -> Press/Click -> Action timeline per scene
   useEffect(() => {
     if (!activePlaying) {
+      hoveredTargetRef.current = null;
       setHoveredTargetId(null);
+      if (cursorWrapRef.current) cursorWrapRef.current.style.opacity = '0';
       return;
     }
 
@@ -216,9 +258,12 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
     let rafId = 0;
     const startTs = performance.now();
     const fired = new Set<string>();
+    let cacheBuilt = false;
 
     // Reset each scene cleanly on entry
+    hoveredTargetRef.current = null;
     setHoveredTargetId(null);
+    if (activeProgressBarRef.current) activeProgressBarRef.current.style.width = '0%';
     if (sceneId === 'core') {
       setSplitPct(34);
       setExportedCore(false);
@@ -232,6 +277,13 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
       setExifScrubbed(false);
     }
 
+    const syncHoveredTarget = (next: string | null) => {
+      if (hoveredTargetRef.current !== next) {
+        hoveredTargetRef.current = next;
+        setHoveredTargetId(next);
+      }
+    };
+
     const updatePointer = (
       x: number,
       y: number,
@@ -239,10 +291,29 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
       label?: string
     ) => {
       pointerPosRef.current = { x, y };
-      const root = viewportRef.current;
-      const flipX = root ? x > root.clientWidth - 136 : false;
-      const flipY = root ? y > root.clientHeight - 44 : false;
-      setPointer({ visible: true, x, y, pressing, label, flipX, flipY });
+      const wrap = cursorWrapRef.current;
+      if (wrap) {
+        wrap.style.opacity = '1';
+        wrap.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      }
+      if (cursorScaleRef.current) {
+        cursorScaleRef.current.style.transform = `scale(${pressing ? 0.86 : 1})`;
+      }
+      const labelEl = cursorLabelRef.current;
+      if (labelEl) {
+        if (label) {
+          labelEl.textContent = label;
+          labelEl.style.display = 'inline-block';
+          const { width, height } = viewportSizeRef.current;
+          const flipX = x > width - 136;
+          const flipY = y > height - 44;
+          labelEl.style.left = flipX ? 'auto' : '16px';
+          labelEl.style.right = flipX ? '16px' : 'auto';
+          labelEl.style.top = flipY ? '-24px' : '16px';
+        } else {
+          labelEl.style.display = 'none';
+        }
+      }
     };
 
     const fireClickOnce = (
@@ -272,48 +343,49 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
     const entryStart = { ...pointerPosRef.current };
 
     const tick = (now: number) => {
+      if (!cacheBuilt) {
+        rebuildTargetCache();
+        cacheBuilt = targetCacheRef.current.size > 0;
+      }
       const elapsed = now - startTs;
       const t = Math.min(1, elapsed / SCENE_DURATION_MS);
-      setProgress(t * 100);
+      if (activeProgressBarRef.current) {
+        activeProgressBarRef.current.style.width = `${(t * 100).toFixed(1)}%`;
+      }
 
       if (sceneId === 'core') {
         const handleStart = measureSplitHandle(34);
         const exportBtn = measureTarget('core-export');
         if (handleStart && exportBtn) {
           if (t < 0.14) {
-            // Glide precisely onto the split handle
             const p = interpolate(entryStart, handleStart, t / 0.14);
             updatePointer(p.x, p.y, false, 'Grab handle');
-            setHoveredTargetId(t > 0.1 ? 'core-handle' : null);
+            syncHoveredTarget(t > 0.1 ? 'core-handle' : null);
           } else if (t < 0.44) {
-            // Press and drag handle right from 34% -> 72% in 1:1 sub-pixel lockstep
             const e = easeInOutCubic((t - 0.14) / 0.30);
             const pct = 34 + e * 38;
             setSplitPct(pct);
             const pt = measureSplitHandle(pct) ?? handleStart;
-            setHoveredTargetId('core-handle');
+            syncHoveredTarget('core-handle');
             updatePointer(pt.x, pt.y, true, `AVIF ${Math.round(pct)}%`);
           } else if (t < 0.64) {
-            // Drag back smoothly 72% -> 50% in 1:1 sub-pixel lockstep
             const e = easeInOutCubic((t - 0.44) / 0.20);
             const pct = 72 - e * 22;
             setSplitPct(pct);
             const pt = measureSplitHandle(pct) ?? handleStart;
-            setHoveredTargetId('core-handle');
+            syncHoveredTarget('core-handle');
             updatePointer(pt.x, pt.y, true, 'Compare -92.7%');
           } else if (t < 0.80) {
-            // Release handle and glide cleanly to the Export AVIF button
             const handleEnd = measureSplitHandle(50) ?? handleStart;
             const p = interpolate(handleEnd, exportBtn, (t - 0.64) / 0.16);
-            setHoveredTargetId(t > 0.76 ? 'core-export' : null);
+            syncHoveredTarget(t > 0.76 ? 'core-export' : null);
             updatePointer(p.x, p.y, false, 'Export AVIF');
           } else if (t < 0.88) {
-            // Click directly on Export AVIF
-            setHoveredTargetId('core-export');
+            syncHoveredTarget('core-export');
             updatePointer(exportBtn.x, exportBtn.y, true, 'Saved locally');
             fireClickOnce('core-export', exportBtn, () => setExportedCore(true));
           } else {
-            setHoveredTargetId('core-export');
+            syncHoveredTarget('core-export');
             updatePointer(exportBtn.x, exportBtn.y, false, 'Saved locally');
           }
         }
@@ -324,26 +396,26 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
         if (look1 && look2 && curveBox) {
           if (t < 0.20) {
             const p = interpolate(entryStart, look1, t / 0.20);
-            setHoveredTargetId(t > 0.16 ? 'design-look-1' : null);
+            syncHoveredTarget(t > 0.16 ? 'design-look-1' : null);
             updatePointer(p.x, p.y, false, 'Travertine');
           } else if (t < 0.30) {
-            setHoveredTargetId('design-look-1');
+            syncHoveredTarget('design-look-1');
             updatePointer(look1.x, look1.y, t < 0.26, 'Travertine');
             fireClickOnce('design-1', look1, () => setColorLookIdx(1));
           } else if (t < 0.52) {
             const p = interpolate(look1, look2, (t - 0.30) / 0.22);
-            setHoveredTargetId(t > 0.48 ? 'design-look-2' : null);
+            syncHoveredTarget(t > 0.48 ? 'design-look-2' : null);
             updatePointer(p.x, p.y, false, 'Noir Matte');
           } else if (t < 0.64) {
-            setHoveredTargetId('design-look-2');
+            syncHoveredTarget('design-look-2');
             updatePointer(look2.x, look2.y, t < 0.59, 'Noir Matte');
             fireClickOnce('design-2', look2, () => setColorLookIdx(2));
           } else if (t < 0.86) {
             const p = interpolate(look2, curveBox, (t - 0.64) / 0.22);
-            setHoveredTargetId(t > 0.82 ? 'design-curve' : null);
+            syncHoveredTarget(t > 0.82 ? 'design-curve' : null);
             updatePointer(p.x, p.y, false, 'Tone curve');
           } else {
-            setHoveredTargetId('design-curve');
+            syncHoveredTarget('design-curve');
             updatePointer(curveBox.x, curveBox.y, false, '.CUBE 3D LUT');
           }
         }
@@ -353,18 +425,18 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
         if (cue1 && cue2) {
           if (t < 0.22) {
             const p = interpolate(entryStart, cue1, t / 0.22);
-            setHoveredTargetId(t > 0.18 ? 'motion-cue-1' : null);
+            syncHoveredTarget(t > 0.18 ? 'motion-cue-1' : null);
             updatePointer(p.x, p.y, false, 'Jump to Cue 2');
           } else if (t < 0.42) {
-            setHoveredTargetId('motion-cue-1');
+            syncHoveredTarget('motion-cue-1');
             updatePointer(cue1.x, cue1.y, t < 0.28, 'Cue 2 active');
             fireClickOnce('motion-1', cue1, () => setMotionCueIdx(1));
           } else if (t < 0.64) {
             const p = interpolate(cue1, cue2, (t - 0.42) / 0.22);
-            setHoveredTargetId(t > 0.60 ? 'motion-cue-2' : null);
+            syncHoveredTarget(t > 0.60 ? 'motion-cue-2' : null);
             updatePointer(p.x, p.y, false, 'Jump to Cue 3');
           } else {
-            setHoveredTargetId('motion-cue-2');
+            syncHoveredTarget('motion-cue-2');
             updatePointer(cue2.x, cue2.y, t < 0.70, 'Cue 3 active');
             fireClickOnce('motion-2', cue2, () => setMotionCueIdx(2));
           }
@@ -375,18 +447,18 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
         if (eq1 && eq2) {
           if (t < 0.22) {
             const p = interpolate(entryStart, eq1, t / 0.22);
-            setHoveredTargetId(t > 0.18 ? 'audio-eq-1' : null);
+            syncHoveredTarget(t > 0.18 ? 'audio-eq-1' : null);
             updatePointer(p.x, p.y, false, 'Warm Master');
           } else if (t < 0.42) {
-            setHoveredTargetId('audio-eq-1');
+            syncHoveredTarget('audio-eq-1');
             updatePointer(eq1.x, eq1.y, t < 0.28, 'Warm Master');
             fireClickOnce('audio-1', eq1, () => setEqPresetIdx(1));
           } else if (t < 0.64) {
             const p = interpolate(eq1, eq2, (t - 0.42) / 0.22);
-            setHoveredTargetId(t > 0.60 ? 'audio-eq-2' : null);
+            syncHoveredTarget(t > 0.60 ? 'audio-eq-2' : null);
             updatePointer(p.x, p.y, false, 'Sub Focus');
           } else {
-            setHoveredTargetId('audio-eq-2');
+            syncHoveredTarget('audio-eq-2');
             updatePointer(eq2.x, eq2.y, t < 0.70, 'Sub Focus');
             fireClickOnce('audio-2', eq2, () => setEqPresetIdx(2));
           }
@@ -397,18 +469,18 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
         if (scrubBtn && verifiedCard) {
           if (t < 0.26) {
             const p = interpolate(entryStart, scrubBtn, t / 0.26);
-            setHoveredTargetId(t > 0.22 ? 'privacy-scrub' : null);
+            syncHoveredTarget(t > 0.22 ? 'privacy-scrub' : null);
             updatePointer(p.x, p.y, false, 'Scrub EXIF');
           } else if (t < 0.44) {
-            setHoveredTargetId('privacy-scrub');
+            syncHoveredTarget('privacy-scrub');
             updatePointer(scrubBtn.x, scrubBtn.y, t < 0.34, 'Scrubbed');
             fireClickOnce('privacy-scrub', scrubBtn, () => setExifScrubbed(true));
           } else if (t < 0.72) {
             const p = interpolate(scrubBtn, verifiedCard, (t - 0.44) / 0.28);
-            setHoveredTargetId(t > 0.68 ? 'privacy-verified' : null);
+            syncHoveredTarget(t > 0.68 ? 'privacy-verified' : null);
             updatePointer(p.x, p.y, false, '0 bytes EXIF');
           } else {
-            setHoveredTargetId('privacy-verified');
+            syncHoveredTarget('privacy-verified');
             updatePointer(verifiedCard.x, verifiedCard.y, false, 'Verified clean');
           }
         }
@@ -424,12 +496,26 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
     // Wait one animation frame after scene mount so newly mounted buttons have exact rects
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [sceneIdx, activePlaying, measureTarget, measureSplitHandle]);
+  }, [sceneIdx, activePlaying, measureTarget, measureSplitHandle, rebuildTargetCache]);
 
   const handleSelectScene = (idx: number) => {
     playUiSound('tick');
     setSceneIdx(idx);
-    setProgress(0);
+    if (activeProgressBarRef.current) activeProgressBarRef.current.style.width = '0%';
+  };
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    const count = REEL_SCENES.length;
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % count;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + count) % count;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = count - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      handleSelectScene(nextIdx);
+      tabRefs.current[nextIdx]?.focus();
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -457,24 +543,37 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
       onPointerEnter={() => setIsHoverPaused(true)}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
+      onFocus={() => setIsFocusPaused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsFocusPaused(false);
+        }
+      }}
       className="flex flex-col h-full rounded-2xl border border-[var(--stator-border-strong)]/80 bg-[var(--stator-surface)] text-[var(--stator-fg)] overflow-hidden stator-surface-floating"
     >
-      {/* Window Chrome matching Stator Studio's exact surface palette */}
+      {/* Clean Workspace Frame Header matching Stator Studio */}
       <div className="px-4 py-2.5 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)]/65 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
-            <span className="w-2.5 h-2.5 rounded-full bg-[var(--stator-border-control)]/70" />
-            <span className="w-2.5 h-2.5 rounded-full bg-[var(--stator-border-control)]/70" />
-            <span className="w-2.5 h-2.5 rounded-full bg-[var(--stator-border-control)]/70" />
-          </div>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-xs font-medium text-[var(--stator-fg-muted)] whitespace-nowrap">
+            Studio
+          </span>
+          <span aria-hidden="true" className="text-xs text-[var(--stator-border-control)]">
+            /
+          </span>
           <span className="text-xs font-medium text-[var(--stator-fg)] truncate">
-            Stator Studio — {currentScene.workspaceTitle}
+            {currentScene.workspaceTitle}
           </span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
           <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-[var(--stator-fg-muted)] mr-1">
-            {isHoverPaused && isPlaying ? 'Paused on hover' : activePlaying ? 'Showcase reel' : 'Paused'}
+            {isFocusPaused && isPlaying
+              ? 'Paused on focus'
+              : isHoverPaused && isPlaying
+              ? 'Paused on hover'
+              : activePlaying
+              ? 'Preview'
+              : 'Paused'}
           </span>
           <button
             type="button"
@@ -483,7 +582,7 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
               setIsPlaying((p) => !p);
             }}
             aria-label={isPlaying ? 'Pause showcase motion reel' : 'Play showcase motion reel'}
-            className="w-7 h-7 rounded-md inline-flex items-center justify-center border border-[var(--stator-border-control)] bg-[var(--stator-surface)] text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-md inline-flex items-center justify-center border border-[var(--stator-border-control)] bg-[var(--stator-surface)] text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
           </button>
@@ -492,22 +591,22 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
             onClick={() => {
               playUiSound('tick');
               setSceneIdx(0);
-              setProgress(0);
+              if (activeProgressBarRef.current) activeProgressBarRef.current.style.width = '0%';
               setIsPlaying(true);
             }}
             aria-label="Replay showcase reel from start"
-            className="w-7 h-7 rounded-md inline-flex items-center justify-center border border-[var(--stator-border-control)] bg-[var(--stator-surface)] text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-md inline-flex items-center justify-center border border-[var(--stator-border-control)] bg-[var(--stator-surface)] text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Chapter Progress Switcher Strip */}
+      {/* Chapter Progress Switcher Strip (scrollable on narrow phones, 5-column grid from sm up) */}
       <div
         role="tablist"
         aria-label="Stator Studio showcase scenes"
-        className="px-3.5 py-2 border-b border-[var(--stator-border)] bg-[var(--stator-surface)] grid grid-cols-5 gap-1.5"
+        className="px-3.5 py-2 border-b border-[var(--stator-border)] bg-[var(--stator-surface)] flex sm:grid sm:grid-cols-5 gap-1.5 overflow-x-auto no-scrollbar"
       >
         {REEL_SCENES.map((scene, idx) => {
           const isActive = idx === sceneIdx;
@@ -515,30 +614,38 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
           return (
             <button
               key={scene.id}
+              ref={(el) => {
+                tabRefs.current[idx] = el;
+              }}
+              id={`reel-tab-${scene.id}`}
               type="button"
               role="tab"
               aria-selected={isActive}
+              aria-controls={`reel-panel-${scene.id}`}
+              tabIndex={isActive ? 0 : -1}
               onClick={() => handleSelectScene(idx)}
-              className="group text-left space-y-1.5 py-1 px-1.5 rounded-md hover:bg-[var(--stator-surface-2)]/70 transition-colors cursor-pointer min-w-0"
+              onKeyDown={(e) => handleTabKeyDown(e, idx)}
+              className="group text-left space-y-1.5 py-1.5 px-2 rounded-md hover:bg-[var(--stator-surface-2)]/70 transition-colors cursor-pointer shrink-0 min-w-[98px] sm:min-w-0"
             >
               <div className="flex items-center justify-between gap-1 text-[11px] leading-none">
                 <span
-                  className={`font-medium truncate ${
+                  className={`font-medium whitespace-nowrap sm:truncate ${
                     isActive ? 'text-[var(--stator-fg)]' : 'text-[var(--stator-fg-muted)]'
                   }`}
                 >
                   {scene.label}
                 </span>
-                <span className="hidden xl:inline font-mono text-[10px] tabular-nums text-[var(--stator-fg-muted)]">
+                <span className="hidden xl:inline font-mono text-[11px] tabular-nums text-[var(--stator-fg-muted)]">
                   {scene.index}
                 </span>
               </div>
               <div className="h-[2.5px] w-full rounded-full bg-[var(--stator-surface-2)] overflow-hidden">
                 <div
+                  ref={isActive ? activeProgressBarRef : undefined}
                   style={{
-                    width: isActive ? `${activePlaying ? progress : 100}%` : isPast ? '100%' : '0%',
+                    width: isActive ? (activePlaying ? '0%' : '100%') : isPast ? '100%' : '0%',
                   }}
-                  className="h-full bg-[var(--stator-fg)] transition-[width] duration-75"
+                  className="h-full bg-[var(--stator-fg)]"
                 />
               </div>
             </button>
@@ -547,21 +654,24 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
       </div>
 
       {/* Motion Viewport with Exact DOM-Targeted Cursor Overlay */}
-      <div className="relative flex-1 min-h-[305px] sm:min-h-[345px] p-3.5 bg-[var(--stator-bg)] flex flex-col">
+      <div
+        role="tabpanel"
+        id={`reel-panel-${currentScene.id}`}
+        aria-labelledby={`reel-tab-${currentScene.id}`}
+        className="relative flex-1 min-h-[305px] sm:min-h-[345px] p-3.5 bg-[var(--stator-bg)] flex flex-col"
+      >
         <motion.div
           ref={viewportRef}
           style={prefersReduced ? undefined : { x: smoothX, y: smoothY }}
           className="relative flex-1 rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] overflow-hidden flex flex-col stator-surface-elevated"
         >
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={currentScene.id}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16, ease: STATOR_EASE }}
-              className="flex-1 flex flex-col"
-            >
+          <motion.div
+            key={currentScene.id}
+            initial={prefersReduced ? { opacity: 1 } : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: prefersReduced ? 0.01 : 0.15, ease: STATOR_EASE }}
+            className="flex-1 flex flex-col"
+          >
               {/* SCENE 1: CORE STUDIO COMPRESS & SPLIT CURTAIN */}
               {currentScene.id === 'core' && (
                 <div className="flex-1 flex flex-col">
@@ -604,7 +714,11 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
                       <div
                         data-reel-target="core-handle"
                         className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-white text-[#101112] flex items-center justify-center text-[11px] font-mono shadow-md transition-transform ${
-                          hoveredTargetId === 'core-handle' ? 'scale-110 ring-2 ring-white/50' : ''
+                          sliderFocused
+                            ? 'scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#101112]'
+                            : hoveredTargetId === 'core-handle'
+                            ? 'scale-110 ring-2 ring-white/50'
+                            : ''
                         }`}
                       >
                         ↔
@@ -626,6 +740,8 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
                       max={88}
                       value={splitPct}
                       onChange={(e) => setSplitPct(Number(e.target.value))}
+                      onFocus={() => setSliderFocused(true)}
+                      onBlur={() => setSliderFocused(false)}
                       aria-label="Drag before and after compression slider"
                       className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize"
                     />
@@ -955,8 +1071,7 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
                   </div>
                 </div>
               )}
-            </motion.div>
-          </AnimatePresence>
+          </motion.div>
 
           {/* Exact Tip-Aligned Click Ripple Effect */}
           <AnimatePresence>
@@ -974,49 +1089,40 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
             )}
           </AnimatePresence>
 
-          {/* Exact Tip-Aligned Choreographed Studio Pointer (hot-spot at 0,0, zero drag lag) */}
-          {activePlaying && pointer.visible && (
+          {/* Exact Tip-Aligned Choreographed Studio Pointer (direct ref transform, zero 60fps React re-renders) */}
+          <div
+            ref={cursorWrapRef}
+            aria-hidden="true"
+            data-reel-cursor={activePlaying ? 'active' : 'paused'}
+            style={{ opacity: 0, transform: 'translate3d(120px, 120px, 0)' }}
+            className="pointer-events-none absolute left-0 top-0 z-30 will-change-transform transition-opacity duration-150"
+          >
             <div
-              aria-hidden="true"
-              data-reel-cursor="active"
-              style={{
-                transform: `translate3d(${pointer.x.toFixed(1)}px, ${pointer.y.toFixed(1)}px, 0)`,
-              }}
-              className="pointer-events-none absolute left-0 top-0 z-30 will-change-transform"
+              ref={cursorScaleRef}
+              className="relative origin-top-left transition-transform duration-100"
             >
-              <div
-                style={{
-                  transform: `scale(${pointer.pressing ? 0.86 : 1})`,
-                }}
-                className="relative origin-top-left transition-transform duration-100"
+              <svg
+                width="19"
+                height="21"
+                viewBox="0 0 19 21"
+                fill="none"
+                className="block drop-shadow-[0_2px_6px_rgba(0,0,0,0.42)]"
               >
-                <svg
-                  width="19"
-                  height="21"
-                  viewBox="0 0 19 21"
-                  fill="none"
-                  className="block drop-shadow-[0_2px_6px_rgba(0,0,0,0.42)]"
-                >
-                  <path
-                    d="M1 1L14.5 9.2L8.4 10.7L5.6 17.2L1 1Z"
-                    fill="#101112"
-                    stroke="#FFFFFF"
-                    strokeWidth="1.5"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-                {pointer.label && (
-                  <span
-                    className={`absolute px-2 py-0.5 rounded bg-[#101112]/92 text-[#F4F3F0] border border-white/15 text-[10px] font-mono whitespace-nowrap shadow-md ${
-                      pointer.flipX ? 'right-4' : 'left-4'
-                    } ${pointer.flipY ? '-top-6' : 'top-4'}`}
-                  >
-                    {pointer.label}
-                  </span>
-                )}
-              </div>
+                <path
+                  d="M1 1L14.5 9.2L8.4 10.7L5.6 17.2L1 1Z"
+                  fill="#101112"
+                  stroke="#FFFFFF"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span
+                ref={cursorLabelRef}
+                style={{ display: 'none' }}
+                className="absolute px-2 py-0.5 rounded bg-[#101112]/92 text-[#F4F3F0] border border-white/15 text-[11px] font-mono whitespace-nowrap shadow-md"
+              />
             </div>
-          )}
+          </div>
         </motion.div>
       </div>
 
@@ -1027,7 +1133,7 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
             {currentScene.actionCaption}
           </div>
           <div className="text-[11px] text-[var(--stator-fg-muted)] truncate">
-            Hover to pause and test controls · Launch Studio to work on your files
+            Hover to pause · Click controls to test
           </div>
         </div>
         <button

@@ -27,22 +27,7 @@
       name="twitter:description"
       content="Privacy-first, open-source local media workspace. Edit, convert, compress, and compare video, audio, and images directly in browser memory."
     />
-    <script>
-      (function () {
-        try {
-          var saved = localStorage.getItem('stator_theme') || localStorage.getItem('omniconvert_theme') || 'system';
-          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var isDark = saved === 'dark' || (saved === 'system' && prefersDark);
-          if (isDark) {
-            document.documentElement.classList.add('dark');
-          } else {
-            document.documentElement.classList.remove('dark');
-          }
-          var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', isDark ? '#101112' : '#FAF9F7');
-        } catch (e) {}
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body class="bg-[#FAF9F7] dark:bg-[#101112] text-[#292A2D] dark:text-[#F4F3F0] antialiased">
     <div id="root"></div>

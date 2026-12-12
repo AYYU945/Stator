@@ -6,7 +6,7 @@ import {
   Grid2x2,
   Trash2,
   RotateCcw,
-  Sparkles,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   CensorRegion,
@@ -107,7 +107,7 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
         className="w-full px-3 py-2 bg-[var(--stator-surface-2)]/60 hover:bg-[var(--stator-surface-2)] flex items-center justify-between text-xs font-medium text-[var(--stator-fg)] transition-colors cursor-pointer"
       >
         <span className="inline-flex items-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
+          <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
           <span>
             Effects, Censor &amp; Style{active ? ' · Active' : ''}
           </span>
@@ -542,7 +542,7 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
                         aria-label="Target background color"
                         className="w-8 h-7 p-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] cursor-pointer shrink-0"
                       />
-                      <span className="font-mono text-[10px] text-[var(--stator-fg-muted)] uppercase">
+                      <span className="font-mono text-[11px] text-[var(--stator-fg-muted)]">
                         {bgRemoval.targetColor}
                       </span>
                       <button
@@ -551,13 +551,13 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
                           playUiSound('tick');
                           onToggleEyedropper();
                         }}
-                        className={`ml-auto h-7 px-2 rounded-md border text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                        className={`ml-auto h-8 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
                           eyedropperActive
                             ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
                             : 'bg-[var(--stator-surface-2)] text-[var(--stator-fg)] border-[var(--stator-border-control)] hover:bg-[var(--stator-border)]'
                         }`}
                       >
-                        <Pipette className="w-3 h-3" />
+                        <Pipette className="w-3.5 h-3.5" />
                         <span>{eyedropperActive ? 'Click Image…' : 'Pick Color'}</span>
                       </button>
                     </div>
@@ -687,7 +687,7 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
                       className="w-full"
                     />
                   </div>
-                  <p className="text-[10px] text-[var(--stator-fg-subtle)] leading-snug">
+                  <p className="text-[11px] text-[var(--stator-fg-subtle)] leading-snug">
                     Live preview updates on stage. For manual Erase/Restore brush refinement, open Design Lab → BG Remover. Export PNG, WebP, or AVIF to keep transparency.
                   </p>
                 </div>
@@ -728,7 +728,7 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
                       className="p-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border)] space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="font-mono text-[10px] text-[var(--stator-fg)]">
+                        <span className="font-mono text-[11px] text-[var(--stator-fg)]">
                           Box #{idx + 1} · {region.mode === 'blur' ? 'Blur' : 'Pixelate'}
                         </span>
                         <div className="flex items-center gap-1">
@@ -741,7 +741,7 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
                                 'Toggle censor mode'
                               )
                             }
-                            className="px-1.5 py-0.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-border)] text-[10px] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
+                            className="px-2 py-0.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-border)] text-[11px] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
                           >
                             Switch
                           </button>
@@ -749,14 +749,14 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
                             type="button"
                             aria-label={`Remove censor box ${idx + 1}`}
                             onClick={() => removeRegion(region.id)}
-                            className="p-0.5 text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] cursor-pointer"
+                            className="p-1 text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] cursor-pointer"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="w-16 font-mono tabular-nums text-[10px] text-[var(--stator-fg-subtle)]">
+                        <span className="w-16 font-mono tabular-nums text-[11px] text-[var(--stator-fg-subtle)]">
                           Level {region.strength}
                         </span>
                         <PrecisionSlider
@@ -793,8 +793,8 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
                       </div>
                     </div>
                   ))}
-                  <p className="text-[10px] text-[var(--stator-fg-subtle)]">
-                    Drag or resize censor boxes directly on the stage canvas.
+                  <p className="text-[11px] text-[var(--stator-fg-subtle)]">
+                    Drag, resize, or use arrow keys on censor boxes directly on the stage canvas.
                   </p>
                 </div>
               )}
@@ -808,9 +808,9 @@ export const EffectsInspectorSection: React.FC<EffectsInspectorSectionProps> = (
                 playUiSound('click');
                 onUpdateEffects({ ...DEFAULT_MEDIA_EFFECTS, censorRegions: [] }, 'Reset effects');
               }}
-              className="w-full h-7 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-[10px] font-mono text-[var(--stator-fg-muted)] inline-flex items-center justify-center gap-1 cursor-pointer"
+              className="w-full h-8 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-[11px] font-mono text-[var(--stator-fg-muted)] inline-flex items-center justify-center gap-1 cursor-pointer"
             >
-              <RotateCcw className="w-3 h-3" />
+              <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset All Effects</span>
             </button>
           )}

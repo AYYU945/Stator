@@ -26,7 +26,8 @@ import {
 } from '../../utils/audioMasteringEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
-import { Button, PrecisionSlider } from '../ui/Primitives.tsx';
+import { Button, PrecisionSlider, ToggleSwitch } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 export interface SpectrogramEqTabProps {
   onOpenFileInStudio?: (file: File) => void;
@@ -370,7 +371,15 @@ export const SpectrogramEqTab: React.FC<SpectrogramEqTabProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5">
+    <LabDropZone
+      acceptKinds={['audio']}
+      expectedLabel="WAV, MP3, FLAC, or OGG audio"
+      onFilesDrop={(files) => {
+        if (files[0]) void loadAudioFile(files[0]);
+      }}
+      onInvalidDrop={onToast}
+      className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5"
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -435,57 +444,58 @@ export const SpectrogramEqTab: React.FC<SpectrogramEqTabProps> = ({
               {/* Tabular Telemetry Readout (Zero-Pill discipline) */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 border-t border-[var(--stator-border)]">
                 <div>
-                  <div className="text-[10px] uppercase tracking-wider text-[var(--stator-fg-muted)]">
+                  <div className="text-[11px] font-medium text-[var(--stator-fg-muted)]">
                     Detected Tempo
                   </div>
                   <div className="text-sm font-mono font-semibold tabular-nums text-[var(--stator-fg)]">
                     {bpmResult && bpmResult.bpm > 0 ? `${bpmResult.bpm} BPM` : '—'}
                   </div>
-                  <div className="text-[10px] font-mono text-[var(--stator-fg-muted)]">
+                  <div className="text-[11px] font-mono text-[var(--stator-fg-muted)]">
                     {bpmResult && bpmResult.bpm > 0
                       ? `${Math.round(bpmResult.confidence * 100)}% rhythmic lock`
                       : 'Speech / ambient'}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] uppercase tracking-wider text-[var(--stator-fg-muted)]">
+                  <div className="text-[11px] font-medium text-[var(--stator-fg-muted)]">
                     Peak Level
                   </div>
                   <div className="text-sm font-mono font-semibold tabular-nums text-[var(--stator-fg)]">
                     {audioInfo.peakDbfs} dBFS
                   </div>
-                  <div className="text-[10px] font-mono text-[var(--stator-fg-muted)]">
+                  <div className="text-[11px] font-mono text-[var(--stator-fg-muted)]">
                     {audioInfo.channels === 1 ? 'Mono' : `${audioInfo.channels}ch Stereo`}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] uppercase tracking-wider text-[var(--stator-fg-muted)]">
+                  <div className="text-[11px] font-medium text-[var(--stator-fg-muted)]">
                     Sample Rate
                   </div>
                   <div className="text-sm font-mono font-semibold tabular-nums text-[var(--stator-fg)]">
                     {(audioInfo.sampleRate / 1000).toFixed(1)} kHz
                   </div>
-                  <div className="text-[10px] font-mono text-[var(--stator-fg-muted)]">
+                  <div className="text-[11px] font-mono text-[var(--stator-fg-muted)]">
                     {audioInfo.durationSec.toFixed(2)}s length
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] uppercase tracking-wider text-[var(--stator-fg-muted)]">
+                  <div className="text-[11px] font-medium text-[var(--stator-fg-muted)]">
                     Silence Chapters
                   </div>
                   <div className="text-sm font-mono font-semibold tabular-nums text-[var(--stator-fg)]">
                     {chapters.length} segment{chapters.length === 1 ? '' : 's'}
                   </div>
-                  <div className="text-[10px] font-mono text-[var(--stator-fg-muted)]">
+                  <div className="text-[11px] font-mono text-[var(--stator-fg-muted)]">
                     at {silenceDb} dB gate
                   </div>
                 </div>
               </div>
             </>
           ) : (
-            <div
+            <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="rounded-xl border border-dashed border-[var(--stator-border-control)] py-16 text-center space-y-2 cursor-pointer"
+              className="w-full rounded-xl border border-dashed border-[var(--stator-border-control)] hover:bg-[var(--stator-surface-2)]/50 py-16 px-4 text-center space-y-2 cursor-pointer transition-colors"
             >
               <Activity className="w-7 h-7 mx-auto text-[var(--stator-fg-muted)]" />
               <p className="text-sm font-medium text-[var(--stator-fg)]">
@@ -494,7 +504,7 @@ export const SpectrogramEqTab: React.FC<SpectrogramEqTabProps> = ({
               <p className="text-xs text-[var(--stator-fg-muted)]">
                 100% local Web Audio DSP mastering with real-time A/B audition and offline WAV export.
               </p>
-            </div>
+            </button>
           )}
         </div>
 
@@ -530,26 +540,28 @@ export const SpectrogramEqTab: React.FC<SpectrogramEqTabProps> = ({
                   key={freq}
                   className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)]"
                 >
-                  <span className="text-[10px] font-mono tabular-nums text-[var(--stator-fg)]">
+                  <span className="text-[11px] font-mono tabular-nums text-[var(--stator-fg)]">
                     {gain > 0 ? `+${gain}` : gain}dB
                   </span>
                   <div className="h-24 flex items-center justify-center">
-                    <input
-                      type="range"
-                      aria-label={`EQ ${formatFreqLabel(freq)} Hz`}
-                      min={-12}
-                      max={12}
-                      step={0.5}
-                      value={gain}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setActivePresetId('custom');
-                        setEqGains((prev) => prev.map((g, i) => (i === idx ? val : g)));
-                      }}
-                      className="w-20 -rotate-90 accent-[var(--stator-fg)] cursor-pointer"
-                    />
+                    <div className="w-20 -rotate-90">
+                      <PrecisionSlider
+                        aria-label={`EQ ${formatFreqLabel(freq)} Hz`}
+                        min={-12}
+                        max={12}
+                        step={0.5}
+                        unit="dB"
+                        value={gain}
+                        defaultValueForReset={0}
+                        onChange={(val) => {
+                          setActivePresetId('custom');
+                          setEqGains((prev) => prev.map((g, i) => (i === idx ? val : g)));
+                        }}
+                        className="w-full"
+                      />
+                    </div>
                   </div>
-                  <span className="text-[10px] font-mono text-[var(--stator-fg-muted)]">
+                  <span className="text-[11px] font-mono text-[var(--stator-fg-muted)]">
                     {formatFreqLabel(freq)}
                   </span>
                 </div>
@@ -575,15 +587,14 @@ export const SpectrogramEqTab: React.FC<SpectrogramEqTabProps> = ({
               unit="Hz"
               onChange={setHighPassHz}
             />
-            <label className="flex items-center justify-between text-xs text-[var(--stator-fg)] cursor-pointer">
+            <div className="flex items-center justify-between text-xs text-[var(--stator-fg)]">
               <span>Voice Dynamics Compressor</span>
-              <input
-                type="checkbox"
+              <ToggleSwitch
                 checked={compressorEnabled}
-                onChange={(e) => setCompressorEnabled(e.target.checked)}
-                className="accent-[var(--stator-fg)]"
+                onChange={setCompressorEnabled}
+                ariaLabel="Voice Dynamics Compressor"
               />
-            </label>
+            </div>
             {compressorEnabled && (
               <>
                 <PrecisionSlider
@@ -707,6 +718,6 @@ export const SpectrogramEqTab: React.FC<SpectrogramEqTabProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </LabDropZone>
   );
 };

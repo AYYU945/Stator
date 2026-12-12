@@ -7,6 +7,7 @@ import {
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useSharedMedia } from '../../lib/sharedMediaContext.tsx';
 import { Button, ToggleSwitch } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 export interface StreamAnalyzerTabProps {
   onToast: (msg: string) => void;
@@ -66,7 +67,15 @@ export const StreamAnalyzerTab: React.FC<StreamAnalyzerTabProps> = ({ onToast })
   };
 
   return (
-    <div className="space-y-4">
+    <LabDropZone
+      acceptKinds={['video', 'audio', 'image']}
+      expectedLabel="video, audio, or image file"
+      onFilesDrop={(files) => {
+        if (files[0]) void handleAnalyze(files[0]);
+      }}
+      onInvalidDrop={onToast}
+      className="space-y-4"
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -267,6 +276,6 @@ export const StreamAnalyzerTab: React.FC<StreamAnalyzerTabProps> = ({ onToast })
           </div>
         </div>
       )}
-    </div>
+    </LabDropZone>
   );
 };

@@ -11,6 +11,7 @@ import {
   Eye,
   SplitSquareHorizontal,
   Move,
+  Scan,
 } from 'lucide-react';
 import {
   CensorRegion,
@@ -24,6 +25,7 @@ import {
   applyCanvasDecorations,
   applyPixelEffectsBuffer,
   buildEffectsCssFilter,
+  detectAutoCropBounds,
   hasPixelOnlyEffects,
 } from '../../utils/pixelEffects.ts';
 import {
@@ -56,6 +58,7 @@ export interface CropOverlayCanvasProps {
   eyedropperActive?: boolean;
   onPickBgColor?: (hex: string) => void;
   onUpdateCensorRegions?: (regions: CensorRegion[], commit: boolean) => void;
+  onUpdateWatermark?: (next: WatermarkConfig, commit: boolean) => void;
   showCheckerboard: boolean;
   onToggleCheckerboard: () => void;
   hudFeedback?: CanvasHudFeedback | null;
@@ -80,6 +83,7 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
   eyedropperActive = false,
   onPickBgColor,
   onUpdateCensorRegions,
+  onUpdateWatermark,
   showCheckerboard,
   onToggleCheckerboard,
   hudFeedback,
@@ -95,6 +99,8 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
   const [liveSplitPct, setLiveSplitPct] = useState(50);
   const [naturalDims, setNaturalDims] = useState<{ w: number; h: number } | null>(null);
   const [liveEffectUrl, setLiveEffectUrl] = useState<string | null>(null);
+  const [wmSnapGuides, setWmSnapGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
+  const [wmDragging, setWmDragging] = useState(false);
 
   const stageViewportRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -428,6 +434,131 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
     center: 'inset-0 flex items-center justify-center text-center',
   };
 
+  const handleAutoTrimWhitespace = useCallback(() => {
+    const img = imgRef.current;
+    if (!img || !img.naturalWidth || !img.naturalHeight) return;
+    playUiSound('tick');
+
+    const maxEdge = 640;
+    const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
+    const sw = Math.max(8, Math.round(img.naturalWidth * scale));
+    const sh = Math.max(8, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = sw;
+    canvas.height = sh;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+
+    ctx.drawImage(img, 0, 0, sw, sh);
+    const data = ctx.getImageData(0, 0, sw, sh).data;
+    const bounds = detectAutoCropBounds(data, sw, sh, 20);
+    if (!bounds) {
+      onLocalHud?.('Auto-Trim', 'No uniform border detected');
+      return;
+    }
+
+    const padX = 2 / sw;
+    const padY = 2 / sh;
+    const nx = Math.max(0, bounds.x / sw - padX);
+    const ny = Math.max(0, bounds.y / sh - padY);
+    const nw = Math.min(1 - nx, bounds.w / sw + padX * 2);
+    const nh = Math.min(1 - ny, bounds.h / sh + padY * 2);
+    const areaRatio = nw * nh;
+    if (areaRatio > 0.985) {
+      onLocalHud?.('Auto-Trim', 'Already tightly framed');
+      return;
+    }
+
+    const nextRect: NormalizedCropRect = {
+      x: Number(nx.toFixed(4)),
+      y: Number(ny.toFixed(4)),
+      w: Number(nw.toFixed(4)),
+      h: Number(nh.toFixed(4)),
+    };
+    setLiveSplitActive(false);
+    setCropMode(true);
+    onChangeCropRect(nextRect);
+    const savedPct = Math.round((1 - areaRatio) * 100);
+    onLocalHud?.('Auto-Trim', `${Math.round(nw * 100)}% × ${Math.round(nh * 100)}% (-${savedPct}% margin)`);
+  }, [onChangeCropRect, onLocalHud]);
+
+  const getPresetAnchor = (pos: WatermarkConfig['position']): { x: number; y: number } => {
+    switch (pos) {
+      case 'top-left':
+        return { x: 0.14, y: 0.12 };
+      case 'top-right':
+        return { x: 0.86, y: 0.12 };
+      case 'bottom-left':
+        return { x: 0.14, y: 0.88 };
+      case 'center':
+        return { x: 0.5, y: 0.5 };
+      default:
+        return { x: 0.86, y: 0.88 };
+    }
+  };
+
+  const startWatermarkGesture = (
+    mode: 'move' | 'scale',
+    e: React.PointerEvent
+  ) => {
+    if (!watermark || !onUpdateWatermark || !frameRef.current) return;
+    e.stopPropagation();
+    e.preventDefault();
+
+    const frameRect = frameRef.current.getBoundingClientRect();
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const baseAnchor =
+      typeof watermark.customX === 'number' && typeof watermark.customY === 'number'
+        ? { x: watermark.customX, y: watermark.customY }
+        : getPresetAnchor(watermark.position);
+    const startScale = watermark.scale ?? 1;
+
+    let latestWatermark = watermark;
+    setWmDragging(true);
+
+    const onMove = (ev: PointerEvent) => {
+      if (mode === 'move') {
+        const dx = (ev.clientX - startClientX) / Math.max(1, frameRect.width);
+        const dy = (ev.clientY - startClientY) / Math.max(1, frameRect.height);
+        let nx = Math.max(0.06, Math.min(0.94, baseAnchor.x + dx));
+        let ny = Math.max(0.06, Math.min(0.94, baseAnchor.y + dy));
+        const snapX = Math.abs(nx - 0.5) < 0.018;
+        const snapY = Math.abs(ny - 0.5) < 0.018;
+        if (snapX) nx = 0.5;
+        if (snapY) ny = 0.5;
+        setWmSnapGuides({ x: snapX, y: snapY });
+        latestWatermark = {
+          ...watermark,
+          customX: Number(nx.toFixed(4)),
+          customY: Number(ny.toFixed(4)),
+        };
+        onUpdateWatermark(latestWatermark, false);
+        onLocalHud?.('Watermark Position', `${Math.round(nx * 100)}%, ${Math.round(ny * 100)}%`);
+      } else {
+        const delta = (ev.clientX - startClientX + (ev.clientY - startClientY)) / 180;
+        const nextScale = Math.max(0.4, Math.min(2.5, Number((startScale + delta).toFixed(2))));
+        latestWatermark = {
+          ...watermark,
+          scale: nextScale,
+        };
+        onUpdateWatermark(latestWatermark, false);
+        onLocalHud?.('Watermark Scale', `${nextScale.toFixed(1)}×`);
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      setWmDragging(false);
+      setWmSnapGuides({ x: false, y: false });
+      onUpdateWatermark(latestWatermark, true);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
   const previewBorderWidth = Math.min(20, Math.round((effects?.borderWidthPx || 0) * 0.4));
   const previewBorderRadius = Math.min(64, Math.round((effects?.borderRadiusPx || 0) * 0.45));
 
@@ -456,6 +587,16 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
           >
             <Crop className="w-3.5 h-3.5" />
             <span>{cropMode ? 'Editing Crop' : cropRect ? 'Crop Active' : 'Crop Area'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleAutoTrimWhitespace}
+            title="Automatically detect and crop uniform whitespace or transparent margins"
+            className="h-7 px-2.5 rounded-md bg-[#1B1C1F] border border-[#313338] text-[11px] font-medium text-[#D4D5D9] hover:text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+          >
+            <Scan className="w-3.5 h-3.5" />
+            <span>Auto-Trim</span>
           </button>
 
           {cropRect && (
@@ -723,10 +864,36 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
                         )}px`
                       : undefined,
                 }}
+                tabIndex={0}
+                role="group"
+                aria-label={`Censor region ${idx + 1}. Use arrow keys to move, Shift plus arrows for larger steps, Backspace to remove.`}
+                onKeyDown={(e) => {
+                  if (!onUpdateCensorRegions) return;
+                  const step = e.shiftKey ? 0.05 : 0.01;
+                  if (e.key === 'Backspace' || e.key === 'Delete') {
+                    e.preventDefault();
+                    onUpdateCensorRegions(censorRegions.filter((r) => r.id !== region.id), true);
+                    return;
+                  }
+                  let dx = 0;
+                  let dy = 0;
+                  if (e.key === 'ArrowLeft') dx = -step;
+                  else if (e.key === 'ArrowRight') dx = step;
+                  else if (e.key === 'ArrowUp') dy = -step;
+                  else if (e.key === 'ArrowDown') dy = step;
+                  else return;
+                  e.preventDefault();
+                  const nx = Math.max(0, Math.min(1 - region.w, region.x + dx));
+                  const ny = Math.max(0, Math.min(1 - region.h, region.y + dy));
+                  onUpdateCensorRegions(
+                    censorRegions.map((r) => (r.id === region.id ? { ...r, x: nx, y: ny } : r)),
+                    true
+                  );
+                }}
                 className="absolute border border-dashed border-[#EEEDE9] shadow-[0_0_0_1px_rgba(0,0,0,0.7)] cursor-move touch-none"
               >
-                <span className="absolute top-0.5 left-1 px-1 py-0.5 rounded bg-black/75 text-white text-[9px] font-mono pointer-events-none">
-                  #{idx + 1} {region.mode === 'blur' ? 'BLUR' : 'PIXEL'}
+                <span className="absolute top-0.5 left-1 px-1 py-0.5 rounded bg-black/75 text-white text-[11px] font-mono pointer-events-none">
+                  #{idx + 1} {region.mode === 'blur' ? 'Blur' : 'Pixel'}
                 </span>
                 {onUpdateCensorRegions && (
                   <button
@@ -740,17 +907,31 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
                         true
                       );
                     }}
-                    className="absolute -top-2 -right-2 w-4 h-4 rounded-full bg-[#191A1D] border border-white/70 text-white flex items-center justify-center cursor-pointer"
+                    className="stator-handle-hit absolute -top-2.5 -right-2.5 w-6 h-6 rounded-full bg-[#191A1D] border border-white/70 text-white flex items-center justify-center cursor-pointer"
                   >
-                    <X className="w-2.5 h-2.5" />
+                    <X className="w-3 h-3" />
                   </button>
                 )}
                 <div
                   onPointerDown={(e) => startCensorDrag(region.id, 'se', e)}
-                  className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-sm bg-[#EEEDE9] border border-[#191A1D] cursor-nwse-resize"
+                  className="stator-handle-hit absolute -bottom-2 -right-2 w-4 h-4 rounded-sm bg-[#EEEDE9] border border-[#191A1D] cursor-nwse-resize"
                 />
               </div>
             ))}
+
+          {/* Center Snap Guides during Direct Watermark Drag */}
+          {wmDragging && wmSnapGuides.x && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-px bg-white/75 pointer-events-none z-20"
+            />
+          )}
+          {wmDragging && wmSnapGuides.y && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-px bg-white/75 pointer-events-none z-20"
+            />
+          )}
 
           {!holdingOriginal &&
             watermark?.enabled &&
@@ -761,6 +942,42 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
                   ? watermark.color
                   : '#FFFFFF';
               const scale = Math.min(2.5, Math.max(0.4, watermark.scale ?? 1));
+              const canDragWatermark =
+                Boolean(onUpdateWatermark) && !eyedropperActive && !liveSplitActive;
+              const hasCustomPos =
+                typeof watermark.customX === 'number' && typeof watermark.customY === 'number';
+              const customPosStyle: React.CSSProperties | undefined = hasCustomPos
+                ? {
+                    left: `${watermark.customX! * 100}%`,
+                    top: `${watermark.customY! * 100}%`,
+                    transform: 'translate(-50%, -50%)',
+                  }
+                : undefined;
+
+              const handleWatermarkKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+                if (!canDragWatermark || !onUpdateWatermark) return;
+                const step = e.shiftKey ? 0.05 : 0.015;
+                const curX = watermark.customX ?? 0.5;
+                const curY = watermark.customY ?? 0.5;
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  const nx = Math.max(0.04, Math.min(0.96, curX + (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0)));
+                  const ny = Math.max(0.04, Math.min(0.96, curY + (e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0)));
+                  onUpdateWatermark({ ...watermark, customX: nx, customY: ny }, true);
+                  onLocalHud?.('Watermark Position', `${Math.round(nx * 100)}%, ${Math.round(ny * 100)}%`);
+                } else if (e.key === '+' || e.key === '=' || e.key === '-') {
+                  e.preventDefault();
+                  const nextScale = Number(
+                    Math.min(2.5, Math.max(0.4, scale + (e.key === '-' ? -0.1 : 0.1))).toFixed(2)
+                  );
+                  onUpdateWatermark({ ...watermark, scale: nextScale }, true);
+                  onLocalHud?.('Watermark Scale', `${Math.round(nextScale * 100)}%`);
+                } else if (e.key === '0' && hasCustomPos) {
+                  e.preventDefault();
+                  onUpdateWatermark({ ...watermark, customX: undefined, customY: undefined }, true);
+                  onLocalHud?.('Watermark Position', 'Reset to anchor');
+                }
+              };
 
               if (mode === 'tiled' && (watermark.text.trim() || watermark.logoDataUrl)) {
                 const angle = watermark.angle ?? -30;
@@ -803,18 +1020,58 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
               if (mode === 'logo' && watermark.logoDataUrl) {
                 return (
                   <div
-                    style={{ opacity: watermark.opacity }}
-                    className={`absolute pointer-events-none ${watermarkStylePos[watermark.position]}`}
+                    data-canvas-watermark="logo"
+                    tabIndex={canDragWatermark ? 0 : undefined}
+                    role={canDragWatermark ? 'group' : undefined}
+                    aria-label={
+                      canDragWatermark
+                        ? 'Logo watermark. Use arrow keys to move, plus or minus to resize, 0 to reset.'
+                        : undefined
+                    }
+                    onKeyDown={handleWatermarkKeyDown}
+                    style={{ opacity: watermark.opacity, ...customPosStyle }}
+                    onPointerDown={
+                      canDragWatermark ? (e) => startWatermarkGesture('move', e) : undefined
+                    }
+                    onDoubleClick={
+                      canDragWatermark && hasCustomPos
+                        ? (e) => {
+                            e.stopPropagation();
+                            onUpdateWatermark?.(
+                              { ...watermark, customX: undefined, customY: undefined },
+                              true
+                            );
+                            onLocalHud?.('Watermark Position', 'Reset to anchor');
+                          }
+                        : undefined
+                    }
+                    title={canDragWatermark ? 'Drag or use arrow keys to reposition · Double-click to reset' : undefined}
+                    className={`group absolute z-20 select-none touch-none ${
+                      hasCustomPos ? '' : watermarkStylePos[watermark.position]
+                    } ${
+                      canDragWatermark
+                        ? 'cursor-move p-1 rounded border border-transparent hover:border-white/70 focus-visible:border-white/90 hover:bg-black/25 transition-colors'
+                        : 'pointer-events-none'
+                    }`}
                   >
                     <img
                       src={watermark.logoDataUrl}
                       alt="Watermark logo"
+                      draggable={false}
                       style={{
                         maxHeight: `${Math.round(44 * scale)}px`,
                         maxWidth: `${Math.round(120 * scale)}px`,
                       }}
-                      className="object-contain drop-shadow select-none"
+                      className="object-contain drop-shadow select-none pointer-events-none"
                     />
+                    {canDragWatermark && (
+                      <div
+                        data-watermark-resize="true"
+                        onPointerDown={(e) => startWatermarkGesture('scale', e)}
+                        title="Drag corner to resize watermark"
+                        className="stator-touch-visible stator-handle-hit opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 absolute -bottom-2 -right-2 w-4 h-4 rounded-sm bg-white border border-[#191A1D] cursor-nwse-resize transition-opacity"
+                      />
+                    )}
                   </div>
                 );
               }
@@ -822,14 +1079,54 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
               if (watermark.text.trim()) {
                 return (
                   <div
+                    data-canvas-watermark="text"
+                    tabIndex={canDragWatermark ? 0 : undefined}
+                    role={canDragWatermark ? 'group' : undefined}
+                    aria-label={
+                      canDragWatermark
+                        ? 'Text watermark. Use arrow keys to move, plus or minus to resize, 0 to reset.'
+                        : undefined
+                    }
+                    onKeyDown={handleWatermarkKeyDown}
                     style={{
                       opacity: watermark.opacity,
                       color: safeColor,
                       fontSize: `${Math.round(12 * scale)}px`,
+                      ...customPosStyle,
                     }}
-                    className={`absolute pointer-events-none px-2.5 py-1 rounded bg-black/45 font-semibold tracking-tight ${watermarkStylePos[watermark.position]}`}
+                    onPointerDown={
+                      canDragWatermark ? (e) => startWatermarkGesture('move', e) : undefined
+                    }
+                    onDoubleClick={
+                      canDragWatermark && hasCustomPos
+                        ? (e) => {
+                            e.stopPropagation();
+                            onUpdateWatermark?.(
+                              { ...watermark, customX: undefined, customY: undefined },
+                              true
+                            );
+                            onLocalHud?.('Watermark Position', 'Reset to anchor');
+                          }
+                        : undefined
+                    }
+                    title={canDragWatermark ? 'Drag or use arrow keys to reposition · Double-click to reset' : undefined}
+                    className={`group absolute z-20 px-2.5 py-1 rounded bg-black/45 font-semibold tracking-tight whitespace-nowrap select-none touch-none ${
+                      hasCustomPos ? '' : watermarkStylePos[watermark.position]
+                    } ${
+                      canDragWatermark
+                        ? 'cursor-move border border-transparent hover:border-white/75 focus-visible:border-white/95 transition-colors'
+                        : 'pointer-events-none'
+                    }`}
                   >
-                    {watermark.text}
+                    <span>{watermark.text}</span>
+                    {canDragWatermark && (
+                      <div
+                        data-watermark-resize="true"
+                        onPointerDown={(e) => startWatermarkGesture('scale', e)}
+                        title="Drag corner to resize watermark"
+                        className="stator-touch-visible stator-handle-hit opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 absolute -bottom-2 -right-2 w-4 h-4 rounded-sm bg-white border border-[#191A1D] cursor-nwse-resize transition-opacity"
+                      />
+                    )}
                   </div>
                 );
               }
@@ -838,6 +1135,26 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
 
           {!holdingOriginal && (cropMode || cropRect) && (
             <div
+              tabIndex={0}
+              role="group"
+              aria-label={`Crop selection ${Math.round(activeCrop.w * 100)}% by ${Math.round(activeCrop.h * 100)}%. Use arrow keys to move, Shift plus arrows for larger steps.`}
+              onKeyDown={(e) => {
+                const step = e.shiftKey ? 0.05 : 0.01;
+                let dx = 0;
+                let dy = 0;
+                if (e.key === 'ArrowLeft') dx = -step;
+                else if (e.key === 'ArrowRight') dx = step;
+                else if (e.key === 'ArrowUp') dy = -step;
+                else if (e.key === 'ArrowDown') dy = step;
+                else return;
+                e.preventDefault();
+                const next = {
+                  ...activeCrop,
+                  x: Math.max(0, Math.min(1 - activeCrop.w, activeCrop.x + dx)),
+                  y: Math.max(0, Math.min(1 - activeCrop.h, activeCrop.y + dy)),
+                };
+                onChangeCropRect(next);
+              }}
               onPointerDown={(e) => startHandleDrag('move', e)}
               style={{
                 left: `${activeCrop.x * 100}%`,
@@ -850,21 +1167,21 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
             >
               <div
                 onPointerDown={(e) => startHandleDrag('nw', e)}
-                className="absolute -top-1.5 -left-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-[#191A1D] cursor-nwse-resize"
+                className="stator-handle-hit absolute -top-2 -left-2 w-4 h-4 rounded-sm bg-white border border-[#191A1D] cursor-nwse-resize"
               />
               <div
                 onPointerDown={(e) => startHandleDrag('ne', e)}
-                className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-[#191A1D] cursor-nesw-resize"
+                className="stator-handle-hit absolute -top-2 -right-2 w-4 h-4 rounded-sm bg-white border border-[#191A1D] cursor-nesw-resize"
               />
               <div
                 onPointerDown={(e) => startHandleDrag('sw', e)}
-                className="absolute -bottom-1.5 -left-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-[#191A1D] cursor-nesw-resize"
+                className="stator-handle-hit absolute -bottom-2 -left-2 w-4 h-4 rounded-sm bg-white border border-[#191A1D] cursor-nesw-resize"
               />
               <div
                 onPointerDown={(e) => startHandleDrag('se', e)}
-                className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-white border border-[#191A1D] cursor-nwse-resize"
+                className="stator-handle-hit absolute -bottom-2 -right-2 w-4 h-4 rounded-sm bg-white border border-[#191A1D] cursor-nwse-resize"
               />
-              <span className="absolute top-1 left-1.5 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono tabular-nums pointer-events-none">
+              <span className="absolute top-1 left-1.5 px-1.5 py-0.5 rounded bg-black/75 text-white text-[11px] font-mono tabular-nums pointer-events-none">
                 {Math.round(activeCrop.w * 100)}% × {Math.round(activeCrop.h * 100)}%
               </span>
             </div>
@@ -892,7 +1209,7 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
         {/* Zoom / Pan Hint when Zoomed In */}
         {zoom > 1 && (
           <div className="absolute top-3 right-3 z-30 flex items-center gap-1.5">
-            <span className="px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[10px] font-mono text-white/85 inline-flex items-center gap-1 pointer-events-none">
+            <span className="px-2 py-0.5 rounded bg-black/75 border border-white/15 text-[11px] font-mono text-white/90 inline-flex items-center gap-1 pointer-events-none">
               <Move className="w-3 h-3" />
               <span>Drag to pan</span>
             </span>
@@ -902,7 +1219,7 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
                 setPan({ x: 0, y: 0 });
                 applyZoom(1);
               }}
-              className="px-2 py-0.5 rounded bg-white text-[#101112] text-[10px] font-mono font-medium cursor-pointer"
+              className="px-2.5 py-1 rounded bg-white text-[#101112] text-[11px] font-mono font-medium cursor-pointer"
             >
               Reset
             </button>
@@ -914,6 +1231,8 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
           {hudFeedback && (
             <motion.div
               key={hudFeedback.key}
+              role="status"
+              aria-live="polite"
               initial={{ opacity: 0, y: 8, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 4, scale: 0.98 }}

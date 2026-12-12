@@ -12,12 +12,14 @@ import {
   FolderPlus,
   AlertTriangle,
   History,
+  Check,
 } from 'lucide-react';
 import { ProjectRecord, ProjectType } from '../types/project.ts';
 import { formatRelativeTime } from '../types/history.ts';
 import { STATOR_TRANSITION, getRowStaggerDelay } from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
 import { SegmentedControl } from './ui/Primitives.tsx';
+import { ErrorShakeBox } from './ui/MotionPrimitives.tsx';
 
 export interface ProjectsViewProps {
   projects: ProjectRecord[];
@@ -48,8 +50,30 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [typeFilter, setTypeFilter] = useState<'all' | ProjectType>('all');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [renameShakeKey, setRenameShakeKey] = useState<number | null>(null);
+  const [justRenamedId, setJustRenamedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
+
+  const commitInlineRename = (projId: string, originalName: string) => {
+    const trimmed = draftName.trim();
+    if (!trimmed) {
+      playUiSound('subtleError');
+      setRenameError('Name cannot be empty');
+      setRenameShakeKey(Date.now());
+      return;
+    }
+    setRenameError(null);
+    setRenamingId(null);
+    if (trimmed !== originalName) {
+      onRenameProject(projId, trimmed);
+      setJustRenamedId(projId);
+      window.setTimeout(() => {
+        setJustRenamedId((cur) => (cur === projId ? null : cur));
+      }, 1400);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -80,9 +104,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <p className="text-xs font-medium text-[var(--stator-fg-muted)] mb-1">
             Local project library
           </p>
-          <h2 className="text-2xl font-semibold tracking-tight text-[var(--stator-fg)]">
+          <h1 className="text-2xl font-semibold tracking-tight text-[var(--stator-fg)]">
             Saved Projects ({projects.length})
-          </h2>
+          </h1>
           <p className="text-xs sm:text-sm text-[var(--stator-fg-muted)] mt-1">
             Projects store your non-destructive edits, presets, snapshots, and small source assets locally.
           </p>
@@ -161,7 +185,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-[var(--stator-surface-2)]/40 transition-colors"
                 >
                 <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                  <div className="w-16 h-11 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] overflow-hidden flex items-center justify-center text-[11px] font-mono uppercase text-[var(--stator-fg-muted)] shrink-0">
+                  <div className="w-16 h-11 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] overflow-hidden flex items-center justify-center text-[11px] font-mono text-[var(--stator-fg-muted)] shrink-0">
                     {proj.thumbnailDataUrl ? (
                       <img src={proj.thumbnailDataUrl} alt="" className="w-full h-full object-cover" />
                     ) : (
@@ -171,32 +195,72 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
                   <div className="min-w-0 flex-1">
                     {renamingId === proj.id ? (
-                      <input
-                        type="text"
-                        value={draftName}
-                        onChange={(e) => setDraftName(e.target.value)}
-                        onBlur={() => {
-                          if (draftName.trim()) onRenameProject(proj.id, draftName.trim());
-                          setRenamingId(null);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            if (draftName.trim()) onRenameProject(proj.id, draftName.trim());
-                            setRenamingId(null);
-                          }
-                          if (e.key === 'Escape') setRenamingId(null);
-                        }}
-                        autoFocus
-                        className="h-7 px-2 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-sm font-semibold text-[var(--stator-fg)]"
-                      />
+                      <div className="space-y-1">
+                        <ErrorShakeBox shakeKey={renameShakeKey} className="inline-block">
+                          <input
+                            type="text"
+                            value={draftName}
+                            aria-invalid={Boolean(renameError)}
+                            onChange={(e) => {
+                              setDraftName(e.target.value);
+                              if (renameError) setRenameError(null);
+                            }}
+                            onBlur={() => {
+                              if (!draftName.trim()) {
+                                setRenameError(null);
+                                setRenamingId(null);
+                                return;
+                              }
+                              commitInlineRename(proj.id, proj.name);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitInlineRename(proj.id, proj.name);
+                              }
+                              if (e.key === 'Escape') {
+                                setRenameError(null);
+                                setRenamingId(null);
+                              }
+                            }}
+                            autoFocus
+                            className={`h-7 px-2 rounded bg-[var(--stator-surface-2)] border text-sm font-semibold text-[var(--stator-fg)] ${
+                              renameError
+                                ? 'border-[var(--stator-danger)]'
+                                : 'border-[var(--stator-border-control)]'
+                            }`}
+                          />
+                        </ErrorShakeBox>
+                        {renameError && (
+                          <p role="alert" className="text-[11px] text-[var(--stator-danger)]">
+                            {renameError}
+                          </p>
+                        )}
+                      </div>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => onOpenProject(proj.id)}
-                        className="text-sm font-semibold text-[var(--stator-fg)] hover:opacity-80 truncate block cursor-pointer"
-                      >
-                        {proj.name}
-                      </button>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => onOpenProject(proj.id)}
+                          className="text-sm font-semibold text-[var(--stator-fg)] hover:opacity-80 truncate block cursor-pointer"
+                        >
+                          {proj.name}
+                        </button>
+                        <AnimatePresence>
+                          {justRenamedId === proj.id && (
+                            <motion.span
+                              initial={{ opacity: 0, scale: 0.85 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              exit={{ opacity: 0 }}
+                              transition={{ duration: 0.14 }}
+                              className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--stator-success)] shrink-0"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>Saved</span>
+                            </motion.span>
+                          )}
+                        </AnimatePresence>
+                      </div>
                     )}
 
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono text-[var(--stator-fg-subtle)] mt-0.5">
@@ -233,7 +297,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenProject(proj.id)}
-                    className="h-8 px-3 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium cursor-pointer transition-colors"
+                    className="h-8 px-3 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium cursor-pointer transition-all active:scale-[0.98]"
                   >
                     Open Studio
                   </button>
@@ -241,7 +305,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     type="button"
                     onClick={() => onTogglePinProject(proj.id)}
                     aria-label={proj.pinned ? 'Unpin' : 'Pin'}
-                    className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
+                    className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer transition-all active:scale-[0.95]"
                   >
                     {proj.pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
                   </button>
@@ -249,10 +313,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     type="button"
                     onClick={() => {
                       setDraftName(proj.name);
+                      setRenameError(null);
                       setRenamingId(proj.id);
                     }}
                     aria-label="Rename"
-                    className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
+                    className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer transition-all active:scale-[0.95]"
                   >
                     <Pencil className="w-3.5 h-3.5" />
                   </button>
@@ -260,7 +325,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     type="button"
                     onClick={() => onDuplicateProject(proj.id)}
                     aria-label="Duplicate"
-                    className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
+                    className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer transition-all active:scale-[0.95]"
                   >
                     <Copy className="w-3.5 h-3.5" />
                   </button>
@@ -268,7 +333,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     type="button"
                     onClick={() => onExportProjectJson(proj.id)}
                     aria-label="Export JSON"
-                    className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
+                    className="h-8 w-8 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer transition-all active:scale-[0.95]"
                   >
                     <Download className="w-3.5 h-3.5" />
                   </button>

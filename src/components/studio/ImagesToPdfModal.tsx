@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   FileText,
@@ -17,6 +17,7 @@ import {
   PdfOrientation,
   PdfPageSize,
 } from '../../utils/pdfExporter.ts';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.ts';
 
 interface ImagesToPdfModalProps {
   open: boolean;
@@ -46,6 +47,13 @@ export const ImagesToPdfModal: React.FC<ImagesToPdfModalProps> = ({
     pageCount: number;
     sizeBytes: number;
   } | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogFocusTrap({
+    isOpen: open,
+    containerRef: dialogRef,
+    onClose: isBuilding ? undefined : onClose,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -162,25 +170,27 @@ export const ImagesToPdfModal: React.FC<ImagesToPdfModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[3px] p-4"
       onClick={() => !isBuilding && onClose()}
       role="dialog"
       aria-modal="true"
       aria-label="Export Images to PDF"
     >
       <div
-        className="w-full max-w-2xl max-h-[88vh] flex flex-col bg-white dark:bg-[#18191B] border border-[#E6E5E1] dark:border-[#2A2C30] rounded-xl shadow-2xl overflow-hidden"
+        ref={dialogRef}
+        tabIndex={-1}
+        className="w-full max-w-2xl max-h-[88vh] flex flex-col bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] rounded-xl stator-modal-sheet overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-[#E6E5E1] dark:border-[#24262A] flex items-center justify-between bg-[#FAF9F7] dark:bg-[#141518]">
+        <div className="px-5 py-4 border-b border-[var(--stator-border)] flex items-center justify-between bg-[var(--stator-bg)]">
           <div className="flex items-center gap-2.5">
-            <FileText className="w-4 h-4 text-[#292A2D] dark:text-[#F4F3F0]" />
+            <FileText className="w-4 h-4 text-[var(--stator-fg)]" />
             <div>
-              <h2 className="text-[15px] font-semibold text-[#292A2D] dark:text-[#F4F3F0]">
+              <h2 className="text-[15px] font-semibold text-[var(--stator-fg)]">
                 Export Images to PDF
               </h2>
-              <p className="text-[12px] text-[#6B6D72] dark:text-[#8E9196]">
-                100% local multi-page PDF assembly in browser memory. Uses processed outputs when ready.
+              <p className="text-xs text-[var(--stator-fg-muted)]">
+                100% local multi-page PDF assembly in browser memory. Uses converted outputs when ready.
               </p>
             </div>
           </div>
@@ -189,7 +199,7 @@ export const ImagesToPdfModal: React.FC<ImagesToPdfModalProps> = ({
             onClick={onClose}
             disabled={isBuilding}
             aria-label="Close PDF exporter"
-            className="p-1.5 rounded-md text-[#6B6D72] hover:text-[#292A2D] dark:hover:text-white hover:bg-[#F3F2EE] dark:hover:bg-[#222428] disabled:opacity-40"
+            className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] disabled:opacity-40 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

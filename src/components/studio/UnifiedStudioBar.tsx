@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import {
   SlidersHorizontal,
   Film,
-  Sparkles,
+  Palette,
   Clapperboard,
   Mic,
   FileText,
@@ -39,7 +39,7 @@ export const UNIFIED_STUDIO_MODES: UnifiedModeItem[] = [
     id: 'design-lab',
     label: 'Design Lab',
     shortLabel: 'Design',
-    icon: Sparkles,
+    icon: Palette,
     hint: 'BG remover, mockups, collage, SVG & palettes',
   },
   {
@@ -89,17 +89,38 @@ export interface UnifiedStudioBarProps {
 export const UnifiedStudioBar: React.FC<UnifiedStudioBarProps> = ({
   activeMode,
   onSelectMode,
-  sharedCount,
 }) => {
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') {
+      return;
+    }
+    e.preventDefault();
+    const len = UNIFIED_STUDIO_MODES.length;
+    const nextIdx =
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+        ? len - 1
+        : e.key === 'ArrowRight'
+        ? (index + 1) % len
+        : (index - 1 + len) % len;
+    const nextMode = UNIFIED_STUDIO_MODES[nextIdx];
+    playUiSound('tick');
+    onSelectMode(nextMode.id);
+    const parent = e.currentTarget.parentElement;
+    const buttons = parent?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    buttons?.[nextIdx]?.focus();
+  };
+
   return (
-    <div className="w-full border-b border-[var(--stator-border)] bg-[var(--stator-surface)]/85 backdrop-blur-md shrink-0">
+    <div className="lg:hidden w-full border-b border-[var(--stator-border)] bg-[var(--stator-surface)] shrink-0">
       <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-11 flex items-center justify-between gap-3">
         <div
           role="tablist"
           aria-label="Unified Studio workspaces"
           className="flex items-center gap-1 overflow-x-auto no-scrollbar py-1"
         >
-          {UNIFIED_STUDIO_MODES.map((mode) => {
+          {UNIFIED_STUDIO_MODES.map((mode, idx) => {
             const Icon = mode.icon;
             const isActive = activeMode === mode.id;
             return (
@@ -108,14 +129,16 @@ export const UnifiedStudioBar: React.FC<UnifiedStudioBarProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={isActive}
+                tabIndex={isActive ? 0 : -1}
                 title={mode.hint}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
                 onClick={() => {
                   if (!isActive) {
                     playUiSound('tick');
                     onSelectMode(mode.id);
                   }
                 }}
-                className={`relative h-8 px-2.5 sm:px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer active:scale-[0.98] ${
+                className={`relative h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer active:scale-[0.98] ${
                   isActive
                     ? 'text-[var(--stator-cta-fg)]'
                     : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)]/70'
@@ -135,14 +158,6 @@ export const UnifiedStudioBar: React.FC<UnifiedStudioBarProps> = ({
               </button>
             );
           })}
-        </div>
-
-        <div className="hidden lg:flex items-center gap-2 text-[11px] text-[var(--stator-fg-muted)] shrink-0 whitespace-nowrap">
-          <span>Unified Session</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono tabular-nums text-[var(--stator-fg)]">
-            {sharedCount} {sharedCount === 1 ? 'file' : 'files'}
-          </span>
         </div>
       </div>
     </div>

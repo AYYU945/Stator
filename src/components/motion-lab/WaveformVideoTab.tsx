@@ -11,6 +11,7 @@ import {
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 const THEME_PRESETS = [
   { id: 'darkroom', label: 'Darkroom', bg: '#101112', fg: '#464952', accent: '#EEEDE9' },
@@ -114,7 +115,21 @@ export const WaveformVideoTab: React.FC<WaveformVideoTabProps> = ({ onToast }) =
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5">
+    <LabDropZone
+      acceptKinds={['audio']}
+      expectedLabel="MP3, WAV, FLAC, or OGG audio"
+      onFilesDrop={(files) => {
+        const f = files[0];
+        if (f) {
+          registerLocalFile(f);
+          setAudioFile(f);
+          setTitle(f.name.replace(/\.[^/.]+$/, ''));
+          setResult(null);
+        }
+      }}
+      onInvalidDrop={onToast}
+      className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5"
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -337,6 +352,6 @@ export const WaveformVideoTab: React.FC<WaveformVideoTabProps> = ({ onToast }) =
           )}
         </div>
       </div>
-    </div>
+    </LabDropZone>
   );
 };

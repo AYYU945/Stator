@@ -1,6 +1,7 @@
 import { PresetSettings, StreamMetadataSummary } from '../types/queue.ts';
 import { hasActiveWatermark } from './watermarkRenderer.ts';
 import { computeAdaptiveVideoBudget } from './compressionEngine.ts';
+import { sanitizeFfmpegColor } from './mediaSecurity.ts';
 
 export interface BuildFFmpegArgsInput {
   inputName: string;
@@ -57,12 +58,10 @@ function getRotationFilters(
   else if (rotation === 270) filters.push('transpose=2');
   if (flipH) filters.push('hflip');
   if (flipV) filters.push('vflip');
-  if (typeof customAngle === 'number' && Math.abs(customAngle) >= 0.5) {
-    const rad = ((customAngle * Math.PI) / 180).toFixed(4);
-    const fill =
-      rotateFillColor && rotateFillColor !== 'transparent'
-        ? rotateFillColor.replace('#', '0x')
-        : 'black@0';
+  if (typeof customAngle === 'number' && Number.isFinite(customAngle) && Math.abs(customAngle) >= 0.5) {
+    const clampedAngle = Math.max(-360, Math.min(360, customAngle));
+    const rad = ((clampedAngle * Math.PI) / 180).toFixed(4);
+    const fill = sanitizeFfmpegColor(rotateFillColor, 'black@0');
     filters.push(`rotate=${rad}:fillcolor=${fill}`);
   }
   return filters;
@@ -147,8 +146,8 @@ export function getVideoToneFilters(preset?: PresetSettings): string[] {
     }
 
     if ((fx.borderWidthPx || 0) > 0) {
-      const bw = Math.min(80, Math.round(fx.borderWidthPx));
-      const color = (fx.borderColor || '#FFFFFF').replace('#', '0x');
+      const bw = Math.max(1, Math.min(80, Math.round(fx.borderWidthPx)));
+      const color = sanitizeFfmpegColor(fx.borderColor, '0xFFFFFF');
       filters.push(`pad=iw+${bw * 2}:ih+${bw * 2}:${bw}:${bw}:${color}`);
     }
   }

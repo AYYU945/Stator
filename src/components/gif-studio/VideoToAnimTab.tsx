@@ -7,7 +7,7 @@ import {
   Sliders,
   ArrowRight,
   Scissors,
-  Sparkles,
+  Film,
 } from 'lucide-react';
 import { ffmpegManager } from '../../utils/ffmpegManager.ts';
 import { DEFAULT_PRESET_SETTINGS, formatFileSize } from '../../types/queue.ts';
@@ -128,7 +128,7 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
   };
 
   return (
-    <section className="rounded-xl overflow-hidden border border-[#313338] bg-[#101112] text-[#F4F3F0] stator-surface-elevated">
+    <section className="rounded-xl overflow-hidden border border-[var(--stator-border)] bg-[var(--stator-surface)] text-[var(--stator-fg)] stator-surface-elevated">
       <input
         ref={inputRef}
         type="file"
@@ -141,10 +141,10 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
         }}
       />
 
-      <div className="px-4 sm:px-5 py-3 border-b border-[#313338] bg-[#1B1C1F] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[#B4B5B8]">
-          <Video className="w-3.5 h-3.5 text-[#F4F3F0]" />
-          <span className="text-[#F4F3F0] font-medium">
+      <div className="px-4 sm:px-5 py-3 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--stator-fg-muted)]">
+          <Video className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
+          <span className="text-[var(--stator-fg)] font-medium">
             {sourceFile ? sourceFile.name : 'Video to GIF / WebP / APNG / AVIF'}
           </span>
           {sourceFile && (
@@ -162,7 +162,7 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs font-medium text-[#F4F3F0] inline-flex items-center gap-1.5 cursor-pointer"
+          className="h-7 px-2.5 rounded bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
         >
           <Upload className="w-3 h-3" />
           <span>{sourceFile ? 'Change Video' : 'Select Video'}</span>
@@ -187,20 +187,20 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
                 inputRef.current?.click();
               }
             }}
-            className="border border-dashed border-[#46484F] hover:border-[#EEEDE9] rounded-xl py-14 px-4 text-center cursor-pointer transition-colors bg-[#1B1C1F]/60"
+            className="border border-dashed border-[var(--stator-border-control)] hover:border-[var(--stator-fg-muted)] rounded-xl py-14 px-4 text-center cursor-pointer transition-colors bg-[var(--stator-surface-2)]/60"
           >
-            <Video className="w-6 h-6 mx-auto text-[#B4B5B8] mb-2" />
-            <p className="text-base font-semibold text-[#F4F3F0]">
+            <Video className="w-6 h-6 mx-auto text-[var(--stator-fg-muted)] mb-2" />
+            <p className="text-base font-semibold text-[var(--stator-fg)]">
               Drop or select a video clip to convert into an animation
             </p>
-            <p className="text-xs text-[#B4B5B8] mt-1.5 max-w-md mx-auto">
+            <p className="text-xs text-[var(--stator-fg-muted)] mt-1.5 max-w-md mx-auto">
               MP4, WebM, MOV, MKV, or AVI converted locally to adaptive-palette GIF, Animated WebP, APNG, or Animated AVIF.
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="rounded-lg bg-[#1B1C1F] border border-[#313338] p-3 space-y-3">
-              <div className="flex items-center justify-between text-[11px] font-mono text-[#B4B5B8]">
+            <div className="rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] p-3 space-y-3">
+              <div className="flex items-center justify-between text-[11px] font-mono text-[var(--stator-fg-muted)]">
                 <span>SOURCE VIDEO</span>
                 <span>{durationSec.toFixed(1)}s total</span>
               </div>
@@ -219,9 +219,9 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
               )}
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div>
-                  <div className="flex justify-between text-[10px] font-mono text-[#B4B5B8] mb-1">
+                  <div className="flex justify-between text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
                     <span>START (s)</span>
-                    <span className="tabular-nums text-[#F4F3F0]">{trimStart.toFixed(1)}s</span>
+                    <span className="tabular-nums text-[var(--stator-fg)]">{trimStart.toFixed(1)}s</span>
                   </div>
                   <PrecisionSlider
                     min={0}
@@ -236,9 +236,9 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
                   />
                 </div>
                 <div>
-                  <div className="flex justify-between text-[10px] font-mono text-[#B4B5B8] mb-1">
+                  <div className="flex justify-between text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
                     <span>END (s)</span>
-                    <span className="tabular-nums text-[#F4F3F0]">{trimEnd.toFixed(1)}s</span>
+                    <span className="tabular-nums text-[var(--stator-fg)]">{trimEnd.toFixed(1)}s</span>
                   </div>
                   <PrecisionSlider
                     min={Math.min(durationSec, Number((trimStart + 0.2).toFixed(1)))}
@@ -252,29 +252,29 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
               </div>
             </div>
 
-            <div className="rounded-lg bg-[#1B1C1F] border border-[#313338] p-3 flex flex-col justify-between gap-3">
-              <div className="flex items-center justify-between text-[11px] font-mono text-[#B4B5B8]">
+            <div className="rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] p-3 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between text-[11px] font-mono text-[var(--stator-fg-muted)]">
                 <span>ANIMATION OUTPUT</span>
-                {result && <span className="text-emerald-400">{formatFileSize(result.sizeBytes)}</span>}
+                {result && <span className="text-[var(--stator-success)]">{formatFileSize(result.sizeBytes)}</span>}
               </div>
 
               {isRunning ? (
                 <div className="flex-1 flex flex-col items-center justify-center py-10 space-y-3">
-                  <Loader2 className="w-6 h-6 animate-spin text-[#EEEDE9]" />
-                  <p className="text-xs font-mono tabular-nums text-[#B4B5B8]">
+                  <Loader2 className="w-6 h-6 animate-spin text-[var(--stator-fg)]" />
+                  <p className="text-xs font-mono tabular-nums text-[var(--stator-fg-muted)]">
                     Encoding {targetFormat}… {progress}%
                   </p>
                   <div className="w-full max-w-xs">
-                    <ProgressBar percent={progress} active heightClass="h-1.5" className="!bg-[#101112] !border-[#313338]" />
+                    <ProgressBar percent={progress} active heightClass="h-1.5" className="!bg-[var(--stator-surface-2)] !border-[var(--stator-border)]" />
                   </div>
                 </div>
               ) : result ? (
                 <div className="flex-1 flex flex-col items-center justify-center space-y-3">
-                  <div className="w-full max-h-[220px] rounded stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden p-2">
+                  <div className="w-full max-h-[220px] rounded stator-checkerboard border border-[var(--stator-border)] flex items-center justify-center overflow-hidden p-2">
                     <img src={result.url} alt="Converted animation" className="max-h-[200px] max-w-full object-contain" />
                   </div>
                   <div className="w-full flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono text-emerald-400 inline-flex items-center gap-1.5">
+                    <span className="text-[11px] font-mono text-[var(--stator-success)] inline-flex items-center gap-1.5">
                       <AnimatedCheckmark className="w-3.5 h-3.5" />
                       {result.outputName}
                     </span>
@@ -284,7 +284,7 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
                         onClick={() =>
                           handoff.sendFileToOptimizer(new File([result.blob], result.outputName, { type: result.blob.type }))
                         }
-                        className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-[11px] text-[#F4F3F0] inline-flex items-center gap-1 cursor-pointer"
+                        className="h-7 px-2.5 rounded bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Sliders className="w-3 h-3" />
                         <span>Optimize</span>
@@ -294,7 +294,7 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
                         onClick={() =>
                           handoff.sendFileToSplitter(new File([result.blob], result.outputName, { type: result.blob.type }))
                         }
-                        className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-[11px] text-[#F4F3F0] inline-flex items-center gap-1 cursor-pointer"
+                        className="h-7 px-2.5 rounded bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Scissors className="w-3 h-3" />
                         <span>Split</span>
@@ -302,7 +302,7 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
                       <a
                         href={result.url}
                         download={result.outputName}
-                        className="h-7 px-3 rounded bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-[11px] font-medium inline-flex items-center gap-1"
+                        className="h-7 px-3 rounded bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[11px] font-medium inline-flex items-center gap-1"
                       >
                         <Download className="w-3 h-3" />
                         <span>Download</span>
@@ -311,8 +311,8 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="flex-1 flex flex-col items-center justify-center py-10 text-center text-xs text-[#B4B5B8] space-y-1">
-                  <Sparkles className="w-5 h-5 text-[#7A7D85] mb-1" />
+                <div className="flex-1 flex flex-col items-center justify-center py-10 text-center text-xs text-[var(--stator-fg-muted)] space-y-1">
+                  <Film className="w-5 h-5 text-[var(--stator-fg-muted)] mb-1" />
                   <p>Adjust trim range, FPS, and color count below, then convert.</p>
                 </div>
               )}
@@ -322,10 +322,10 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
       </div>
 
       {/* Bottom Control HUD */}
-      <div className="px-4 sm:px-5 py-3.5 border-t border-[#313338] bg-[#1B1C1F] space-y-3">
+      <div className="px-4 sm:px-5 py-3.5 border-t border-[var(--stator-border)] bg-[var(--stator-surface-2)] space-y-3">
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           <div>
-            <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+            <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
               Output Format
             </label>
             <SegmentedControl<'GIF' | 'WEBP' | 'APNG' | 'AVIF'>
@@ -346,13 +346,13 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+            <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
               FPS
             </label>
             <select
               value={fps}
               onChange={(e) => setFps(e.target.value as any)}
-              className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
+              className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] cursor-pointer"
             >
               {['5', '10', '12', '15', '20', '24', '30'].map((v) => (
                 <option key={v} value={v}>
@@ -363,13 +363,13 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+            <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
               Resolution
             </label>
             <select
               value={resolution}
               onChange={(e) => setResolution(e.target.value as any)}
-              className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
+              className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] cursor-pointer"
             >
               <option value="480p">480p (Compact)</option>
               <option value="720p">720p HD</option>
@@ -379,13 +379,13 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+            <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
               Playback
             </label>
             <select
               value={loopMode}
               onChange={(e) => setLoopMode(e.target.value as any)}
-              className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs text-[#F4F3F0] cursor-pointer"
+              className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
             >
               <option value="loop">Loop Forward</option>
               <option value="boomerang">Boomerang</option>
@@ -394,13 +394,13 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+            <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
               Speed ({speed}×)
             </label>
             <select
               value={speed}
               onChange={(e) => setSpeed(Number(e.target.value))}
-              className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
+              className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] cursor-pointer"
             >
               {[0.5, 0.75, 1, 1.5, 2, 3, 4].map((s) => (
                 <option key={s} value={s}>
@@ -411,7 +411,7 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+            <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
               Loops (0 = ∞)
             </label>
             <input
@@ -420,7 +420,7 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
               max={99}
               value={loopCount}
               onChange={(e) => setLoopCount(Math.max(0, Math.min(99, Number(e.target.value) || 0)))}
-              className="w-full h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0]"
+              className="w-full h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
             />
           </div>
         </div>
@@ -429,9 +429,9 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
           {targetFormat === 'GIF' ? (
             <div className="flex flex-wrap items-center gap-4 flex-1">
               <div className="w-44">
-                <div className="flex justify-between text-[10px] font-mono text-[#B4B5B8] mb-1">
+                <div className="flex justify-between text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
                   <span>PALETTE COLORS</span>
-                  <span className="tabular-nums text-[#F4F3F0]">{maxColors}</span>
+                  <span className="tabular-nums text-[var(--stator-fg)]">{maxColors}</span>
                 </div>
                 <PrecisionSlider
                   min={2}
@@ -443,11 +443,11 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
                 />
               </div>
               <div className="w-40">
-                <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">Dither</label>
+                <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">Dither</label>
                 <select
                   value={dither}
                   onChange={(e) => setDither(e.target.value as any)}
-                  className="w-full h-7 px-2 rounded bg-[#292A2D] border border-[#46484F] text-xs text-[#F4F3F0]"
+                  className="w-full h-7 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
                 >
                   <option value="sierra2_4a">Sierra2 (Smooth)</option>
                   <option value="floyd_steinberg">Floyd-Steinberg</option>
@@ -457,7 +457,7 @@ export const VideoToAnimTab: React.FC<VideoToAnimTabProps> = ({
               </div>
             </div>
           ) : (
-            <p className="text-[11px] text-[#B4B5B8]">
+            <p className="text-[11px] text-[var(--stator-fg-muted)]">
               {targetFormat === 'AVIF'
                 ? 'Animated AVIF encodes multi-frame AV1 in software WASM (slower than WebP/APNG; best for short clips).'
                 : targetFormat === 'APNG'

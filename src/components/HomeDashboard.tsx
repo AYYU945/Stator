@@ -245,14 +245,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       {/* Main Split: Central Studio Dashboard + Condensed Right Creation Rail */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
         <div className="lg:col-span-8 xl:col-span-9 space-y-8 min-w-0">
-          {/* Calm Editorial Hero Header with WordByWordReveal + Subtle Architectural Grid */}
           <header className="relative space-y-2 pt-1">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -inset-x-6 -top-6 -bottom-4 stator-grid-backdrop opacity-80 -z-10"
-            />
             <HeroWordReveal
               as="h2"
+              oncePerSessionKey="stator-home-hero"
               text={isReturningUser ? 'Welcome back.' : 'Create something.'}
               className="text-[30px] sm:text-[36px] font-semibold tracking-[-0.025em] leading-[1.14] text-[var(--stator-fg)] text-balance"
             />
@@ -472,7 +468,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         playUiSound('click');
                         onOpenProject(latestProject.id);
                       }}
-                      className="relative z-10 stator-light-sweep h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-all active:scale-[0.985]"
+                      className="relative z-10 h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-all active:scale-[0.985]"
                     >
                       <span>Continue Editing</span>
                       <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />

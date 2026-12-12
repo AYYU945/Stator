@@ -18,6 +18,7 @@ import {
   isEphemeralPrivacyMode,
   setEphemeralPrivacyMode,
   wipeAllLocalData,
+  revokeHistoryUrls,
 } from '../utils/historyStorage.ts';
 import {
   convertClientImage,
@@ -56,6 +57,11 @@ import {
 } from '../utils/folderDrop.ts';
 import { decodeHeicToBitmap, isHeicFile } from '../utils/wasmImageCodecs.ts';
 import { buildPresetSignature } from '../lib/studioFeedback.ts';
+import {
+  BatchRenameRule,
+  DEFAULT_BATCH_RENAME_RULE,
+  resolveBatchOutputFilename,
+} from '../utils/batchRename.ts';
 
 export type IncomingMediaInput = File | DroppedMediaFile;
 
@@ -103,6 +109,8 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
   const queueRef = useRef<QueueItem[]>([]);
   queueRef.current = queue;
   const gestureBaselineRef = useRef<{ itemId: string; preset: PresetSettings } | null>(null);
+  const [batchRenameRule, setBatchRenameRule] = useState<BatchRenameRule>(DEFAULT_BATCH_RENAME_RULE);
+  const activeRenameRuleRef = useRef<BatchRenameRule | null>(null);
 
   const editStack = useHistoryStack<PresetEditAction>(40);
   const [exportedSignatures, setExportedSignatures] = useState<Record<string, string>>({});
@@ -227,9 +235,20 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
   }, []);
 
   useEffect(() => {
+    let active = true;
     loadHistoryRecords().then((records) => {
-      setHistory(records);
+      if (!active) {
+        revokeHistoryUrls(records);
+        return;
+      }
+      setHistory((prev) => {
+        if (prev.length > 0) revokeHistoryUrls(prev);
+        return records;
+      });
     });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -278,7 +297,8 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
         savingsPercent,
         typeCategory: item.typeCategory,
         timestamp: Date.now(),
-        outputBlobUrl: updates.outputUrl,
+        // Own an independent Blob URL for history so revoking a queue item's outputUrl never breaks History downloads
+        outputBlobUrl: updates.outputBlob ? URL.createObjectURL(updates.outputBlob) : undefined,
         blob: updates.outputBlob,
       };
 
@@ -294,7 +314,10 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       setEphemeralModeState(enabled);
       if (enabled) {
         await clearAllHistoryRecords();
-        setHistory([]);
+        setHistory((prev) => {
+          revokeHistoryUrls(prev);
+          return [];
+        });
         showToast('Ephemeral Privacy Mode enabled — history will not persist');
       } else {
         showToast('Persistent IndexedDB history enabled');
@@ -305,17 +328,27 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
 
   const handleDeleteHistoryEntry = useCallback(async (id: string) => {
     await deleteHistoryRecord(id);
-    setHistory((prev) => prev.filter((r) => r.id !== id));
+    setHistory((prev) => {
+      const removed = prev.filter((r) => r.id === id);
+      if (removed.length > 0) revokeHistoryUrls(removed);
+      return prev.filter((r) => r.id !== id);
+    });
   }, []);
 
   const handleClearAllHistory = useCallback(async () => {
     await clearAllHistoryRecords();
-    setHistory([]);
+    setHistory((prev) => {
+      revokeHistoryUrls(prev);
+      return [];
+    });
   }, []);
 
   const handleWipeAllData = useCallback(async () => {
     await wipeAllLocalData();
-    setHistory([]);
+    setHistory((prev) => {
+      revokeHistoryUrls(prev);
+      return [];
+    });
     setEphemeralModeState(false);
     const resetGlobal = globalPresetToSettings(getStoredGlobalPreset());
     setGlobalPreset(resetGlobal);
@@ -376,7 +409,8 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
 
         const isHeic = isHeicFile(file, file.name);
 
-        acceptedItems.push({
+        const newItemIndex = queueRef.current.length + acceptedItems.length;
+        const draftItem: QueueItem = {
           id,
           file,
           name: file.name,
@@ -400,7 +434,16 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
           previewUrl:
             !isHeic && file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
           needsReconnect: false,
-        });
+        };
+        if (activeRenameRuleRef.current) {
+          draftItem.outputName = resolveBatchOutputFilename(
+            draftItem,
+            newItemIndex,
+            activeRenameRuleRef.current,
+            newItemIndex + 1
+          );
+        }
+        acceptedItems.push(draftItem);
       }
 
       if (rejectedReasons.length > 0) {
@@ -428,9 +471,17 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
                 );
                 if (!pngBlob) return;
                 const previewUrl = URL.createObjectURL(pngBlob);
-                setQueue((prev) =>
-                  prev.map((i) => (i.id === item.id ? { ...i, previewUrl } : i))
-                );
+                setQueue((prev) => {
+                  const found = prev.find((i) => i.id === item.id);
+                  if (!found) {
+                    URL.revokeObjectURL(previewUrl);
+                    return prev;
+                  }
+                  if (found.previewUrl && found.previewUrl.startsWith('blob:')) {
+                    URL.revokeObjectURL(found.previewUrl);
+                  }
+                  return prev.map((i) => (i.id === item.id ? { ...i, previewUrl } : i));
+                });
               } finally {
                 bmp.close();
               }
@@ -475,16 +526,23 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       setQueue((prev) =>
         prev.map((item) => {
           if (item.id !== itemId) return item;
-          const previewUrl = file.type.startsWith('image/')
+          const nextPreviewUrl = file.type.startsWith('image/')
             ? URL.createObjectURL(file)
             : item.previewUrl;
+          if (
+            nextPreviewUrl !== item.previewUrl &&
+            item.previewUrl &&
+            item.previewUrl.startsWith('blob:')
+          ) {
+            URL.revokeObjectURL(item.previewUrl);
+          }
           return {
             ...item,
             file,
             name: file.name,
             sizeBytes: file.size,
             sizeFormatted: formatFileSize(file.size),
-            previewUrl,
+            previewUrl: nextPreviewUrl,
             needsReconnect: false,
             errorMessage: undefined,
             status: 'ready',
@@ -577,12 +635,14 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
   const handleUpdateTargetFormat = useCallback(
     (id: string, targetFormat: string) => {
       setQueue((prev) =>
-        prev.map((item) => {
+        prev.map((item, idx) => {
           if (item.id !== id) return item;
+          const nextItem = { ...item, targetFormat };
           return {
-            ...item,
-            targetFormat,
-            outputName: computeFormattedOutputName(item.name, targetFormat, item.resolution),
+            ...nextItem,
+            outputName: activeRenameRuleRef.current
+              ? resolveBatchOutputFilename(nextItem, idx, activeRenameRuleRef.current, prev.length)
+              : computeFormattedOutputName(item.name, targetFormat, item.resolution),
           };
         })
       );
@@ -594,13 +654,15 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     (category: FileTypeCategory, targetFormat: string) => {
       let count = 0;
       setQueue((prev) =>
-        prev.map((item) => {
+        prev.map((item, idx) => {
           if (item.typeCategory !== category || item.status !== 'ready') return item;
           count += 1;
+          const nextItem = { ...item, targetFormat };
           return {
-            ...item,
-            targetFormat,
-            outputName: computeFormattedOutputName(item.name, targetFormat, item.resolution),
+            ...nextItem,
+            outputName: activeRenameRuleRef.current
+              ? resolveBatchOutputFilename(nextItem, idx, activeRenameRuleRef.current, prev.length)
+              : computeFormattedOutputName(item.name, targetFormat, item.resolution),
           };
         })
       );
@@ -609,6 +671,125 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       }
     },
     [showToast, computeFormattedOutputName]
+  );
+
+  const handleApplyBatchRename = useCallback(
+    (rule: BatchRenameRule) => {
+      setBatchRenameRule(rule);
+      activeRenameRuleRef.current = rule;
+      const count = queueRef.current.length;
+      setQueue((prev) =>
+        prev.map((item, idx) => ({
+          ...item,
+          outputName: resolveBatchOutputFilename(item, idx, rule, prev.length),
+        }))
+      );
+      if (count > 0) {
+        emitHudEvent('Batch Rename', `${count} ${count === 1 ? 'file' : 'files'}`);
+        showToast(`Applied rename rules to ${count} ${count === 1 ? 'file' : 'files'}`);
+      }
+    },
+    [emitHudEvent, showToast]
+  );
+
+  const handleBulkSetFormatForItems = useCallback(
+    (ids: string[], targetFormat: string) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      let updated = 0;
+      setQueue((prev) =>
+        prev.map((item, idx) => {
+          if (!idSet.has(item.id)) return item;
+          updated += 1;
+          const nextItem = { ...item, targetFormat };
+          return {
+            ...nextItem,
+            outputName: activeRenameRuleRef.current
+              ? resolveBatchOutputFilename(nextItem, idx, activeRenameRuleRef.current, prev.length)
+              : computeFormattedOutputName(item.name, targetFormat, item.resolution),
+          };
+        })
+      );
+      if (updated > 0) {
+        showToast(`Set format to ${targetFormat} for ${updated} selected ${updated === 1 ? 'file' : 'files'}`);
+      }
+    },
+    [computeFormattedOutputName, showToast]
+  );
+
+  const handleApplyPresetToSelectedItems = useCallback(
+    (sourceItemId: string, targetIds: string[]) => {
+      const source = queueRef.current.find((i) => i.id === sourceItemId);
+      if (!source || targetIds.length === 0) return;
+      const sourcePreset = itemPresets[source.id] || source.presetSettings || globalPreset;
+      const targetSet = new Set(targetIds);
+      let count = 0;
+
+      setQueue((prev) =>
+        prev.map((item, idx) => {
+          if (
+            !targetSet.has(item.id) ||
+            item.id === source.id ||
+            item.typeCategory !== source.typeCategory
+          ) {
+            return item;
+          }
+          count += 1;
+          const copied: PresetSettings = {
+            ...sourcePreset,
+            trimStart: item.presetSettings?.trimStart ?? 0,
+            trimEnd: item.presetSettings?.trimEnd,
+          };
+          const nextItem: QueueItem = {
+            ...item,
+            targetFormat: source.targetFormat,
+            presetSettings: copied,
+            preset: getPresetLabel(copied, item.typeCategory),
+            quality: copied.imageQuality,
+            resolution: resizeKeyToResolution(
+              item.typeCategory === 'video' ? copied.videoResolution : copied.imageResize
+            ),
+            stripExif: copied.stripMetadata,
+          };
+          return {
+            ...nextItem,
+            outputName: activeRenameRuleRef.current
+              ? resolveBatchOutputFilename(nextItem, idx, activeRenameRuleRef.current, prev.length)
+              : computeFormattedOutputName(item.name, source.targetFormat, source.resolution),
+          };
+        })
+      );
+
+      if (count > 0) {
+        showToast(
+          `Applied active preset to ${count} selected ${source.typeCategory} ${count === 1 ? 'file' : 'files'}`
+        );
+      } else {
+        showToast(`No other matching ${source.typeCategory} files in current selection.`);
+      }
+    },
+    [computeFormattedOutputName, globalPreset, itemPresets, showToast]
+  );
+
+  const handleRemoveSelected = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      ids.forEach((id) => {
+        const controller = abortControllersRef.current.get(id);
+        if (controller) {
+          controller.abort();
+          abortControllersRef.current.delete(id);
+        }
+      });
+      setQueue((prev) => {
+        const removed = prev.filter((item) => idSet.has(item.id));
+        if (removed.length > 0) revokeQueueUrls(removed);
+        return prev.filter((item) => !idSet.has(item.id));
+      });
+      showToast(`Removed ${ids.length} selected ${ids.length === 1 ? 'file' : 'files'}`);
+    },
+    [showToast]
   );
 
   const writeItemPresetState = useCallback((id: string, settings: PresetSettings) => {
@@ -640,7 +821,19 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
             ? gestureBaselineRef.current.preset
             : itemPresets[id] || existingItem.presetSettings || globalPreset;
         gestureBaselineRef.current = null;
-        if (JSON.stringify(beforePreset) !== JSON.stringify(settings)) {
+        // Fast preset diff that avoids JSON.stringify on multi-MB watermark logoDataUrl blobs
+        const hasChanged = (() => {
+          if (beforePreset === settings) return false;
+          const beforeLogo = beforePreset.watermark?.logoDataUrl;
+          const afterLogo = settings.watermark?.logoDataUrl;
+          if (beforeLogo !== afterLogo) return true;
+          const stripLogo = (p: PresetSettings) =>
+            p.watermark?.logoDataUrl
+              ? { ...p, watermark: { ...p.watermark, logoDataUrl: `len:${p.watermark.logoDataUrl.length}` } }
+              : p;
+          return JSON.stringify(stripLogo(beforePreset)) !== JSON.stringify(stripLogo(settings));
+        })();
+        if (hasChanged) {
           editStack.pushSnapshot(
             label,
             { itemId: id, preset: beforePreset },
@@ -906,21 +1099,23 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       const out = await ffmpegManager.replaceVideoAudio(target.file, audioFile, 'MP4');
       const { badge } = calculateReductionBadge(target.file.size, out.sizeBytes);
       setQueue((prev) =>
-        prev.map((i) =>
-          i.id === itemId
-            ? {
-                ...i,
-                status: 'completed',
-                progress: 100,
-                outputBlob: out.blob,
-                outputUrl: out.url,
-                outputName: out.outputName,
-                outputSizeBytes: out.sizeBytes,
-                outputSizeFormatted: formatFileSize(out.sizeBytes),
-                reductionBadge: badge,
-              }
-            : i
-        )
+        prev.map((i) => {
+          if (i.id !== itemId) return i;
+          if (i.outputUrl && i.outputUrl.startsWith('blob:') && i.outputUrl !== out.url) {
+            URL.revokeObjectURL(i.outputUrl);
+          }
+          return {
+            ...i,
+            status: 'completed',
+            progress: 100,
+            outputBlob: out.blob,
+            outputUrl: out.url,
+            outputName: out.outputName,
+            outputSizeBytes: out.sizeBytes,
+            outputSizeFormatted: formatFileSize(out.sizeBytes),
+            reductionBadge: badge,
+          };
+        })
       );
       showToast(`Replaced audio track on ${target.name}`);
     },
@@ -939,7 +1134,15 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       }
 
       const effectivePreset = item.presetSettings || itemPresets[item.id] || globalPreset;
-      const outName = computeFormattedOutputName(item.name, item.targetFormat, item.resolution);
+      const itemIdx = Math.max(0, queueRef.current.findIndex((q) => q.id === item.id));
+      const outName = activeRenameRuleRef.current
+        ? resolveBatchOutputFilename(
+            item,
+            itemIdx,
+            activeRenameRuleRef.current,
+            queueRef.current.length
+          )
+        : computeFormattedOutputName(item.name, item.targetFormat, item.resolution);
 
       if (item.typeCategory === 'image') {
         const cleanFmt = item.targetFormat.toUpperCase().split(' ')[0];
@@ -1185,12 +1388,21 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
 
       const targetFormat = overrideFormat || existing.targetFormat;
       const presetSettings = overrideSettings || existing.presetSettings || globalPreset;
+      const existingIdx = Math.max(0, queueRef.current.findIndex((q) => q.id === id));
+      const previewNextItem: QueueItem = { ...existing, targetFormat, presetSettings };
       const updatedItem: QueueItem = {
         ...existing,
         targetFormat,
         presetSettings,
         preset: getPresetLabel(presetSettings, existing.typeCategory),
-        outputName: computeFormattedOutputName(existing.name, targetFormat, existing.resolution),
+        outputName: activeRenameRuleRef.current
+          ? resolveBatchOutputFilename(
+              previewNextItem,
+              existingIdx,
+              activeRenameRuleRef.current,
+              queueRef.current.length
+            )
+          : computeFormattedOutputName(existing.name, targetFormat, existing.resolution),
         status: 'converting',
         errorMessage: undefined,
         progress: existing.typeCategory === 'image' ? 25 : 5,
@@ -1210,7 +1422,27 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       const updates = await processItemConversion(updatedItem, controller.signal);
       abortControllersRef.current.delete(id);
 
-      setQueue((prev) => prev.map((i) => (i.id === id ? { ...i, ...updates } : i)));
+      setQueue((prev) => {
+        const exists = prev.some((i) => i.id === id);
+        if (!exists) {
+          if (updates.outputUrl && updates.outputUrl.startsWith('blob:')) {
+            URL.revokeObjectURL(updates.outputUrl);
+          }
+          return prev;
+        }
+        return prev.map((i) => {
+          if (i.id !== id) return i;
+          if (
+            updates.outputUrl &&
+            i.outputUrl &&
+            i.outputUrl.startsWith('blob:') &&
+            i.outputUrl !== updates.outputUrl
+          ) {
+            URL.revokeObjectURL(i.outputUrl);
+          }
+          return { ...i, ...updates };
+        });
+      });
 
       if (updates.status === 'completed') {
         recordHistory(updatedItem, updates);
@@ -1273,6 +1505,47 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       await runSingleItem(item.id);
     }
   }, [runSingleItem]);
+
+  const handleConvertSelected = useCallback(
+    async (ids: string[]) => {
+      if (ids.length === 0) return;
+      isPausedRef.current = false;
+      setIsPaused(false);
+      const idSet = new Set(ids);
+      const pending = queueRef.current.filter(
+        (item) =>
+          idSet.has(item.id) &&
+          (item.status === 'ready' || item.status === 'error') &&
+          !item.needsReconnect
+      );
+      if (pending.length === 0) return;
+
+      const imageItems = pending.filter((i) => i.typeCategory === 'image');
+      const avItems = pending.filter((i) => i.typeCategory !== 'image');
+
+      const concurrency = imageWorkerPool.getPoolSize();
+      let imageIdx = 0;
+      const runNextImage = async (): Promise<void> => {
+        while (imageIdx < imageItems.length) {
+          if (isPausedRef.current) return;
+          const item = imageItems[imageIdx++];
+          await runSingleItem(item.id);
+        }
+      };
+
+      if (imageItems.length > 0) {
+        await Promise.all(
+          Array.from({ length: Math.min(concurrency, imageItems.length) }, () => runNextImage())
+        );
+      }
+
+      for (const item of avItems) {
+        if (isPausedRef.current) break;
+        await runSingleItem(item.id);
+      }
+    },
+    [runSingleItem]
+  );
 
   const exportOutputsZip = useCallback(
     async (itemIds?: string[], preserveFolderStructure = true) => {
@@ -1396,6 +1669,13 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     handleUndoClearQueue,
     handleUpdateTargetFormat,
     handleBatchUpdateFormat,
+    batchRenameRule,
+    setBatchRenameRule,
+    handleApplyBatchRename,
+    handleBulkSetFormatForItems,
+    handleApplyPresetToSelectedItems,
+    handleConvertSelected,
+    handleRemoveSelected,
     handleUpdatePresetSettings,
     handlePreviewPresetSettings,
     handleCommitPresetGesture,

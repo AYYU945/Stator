@@ -491,7 +491,7 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
                   <span className="text-[#71717A] tabular-nums shrink-0">
                     {formatLogTime(entry.ts)}
                   </span>
-                  <span className="text-[#A1A1AA] uppercase shrink-0 w-16">
+                  <span className="text-[#A1A1AA] shrink-0 w-16">
                     [{entry.source}]
                   </span>
                   <span

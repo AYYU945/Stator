@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { SegmentedControl } from './ui/Primitives.tsx';
+import { TabPanelTransition } from './ui/MotionPrimitives.tsx';
 import { BgRemoverTab } from './design-lab/BgRemoverTab.tsx';
 import { MockupStudioTab } from './design-lab/MockupStudioTab.tsx';
 import { CollageStitcherTab } from './design-lab/CollageStitcherTab.tsx';
@@ -19,6 +20,17 @@ export type DesignLabTabId =
   | 'svg'
   | 'palette';
 
+const DESIGN_TAB_ORDER: readonly DesignLabTabId[] = [
+  'bg-remover',
+  'markup',
+  'color-grade',
+  'trace-qr',
+  'mockup',
+  'collage',
+  'svg',
+  'palette',
+];
+
 export interface DesignLabPanelProps {
   initialTab?: DesignLabTabId;
   onOpenFileInStudio?: (file: File) => void;
@@ -31,6 +43,16 @@ export const DesignLabPanel: React.FC<DesignLabPanelProps> = ({
   onToast,
 }) => {
   const [activeTab, setActiveTab] = useState<DesignLabTabId>(initialTab);
+  const [tabDirection, setTabDirection] = useState(1);
+
+  const handleSelectTab = (next: DesignLabTabId) => {
+    const prevIdx = DESIGN_TAB_ORDER.indexOf(activeTab);
+    const nextIdx = DESIGN_TAB_ORDER.indexOf(next);
+    if (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx) {
+      setTabDirection(nextIdx > prevIdx ? 1 : -1);
+    }
+    setActiveTab(next);
+  };
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -53,7 +75,7 @@ export const DesignLabPanel: React.FC<DesignLabPanelProps> = ({
             ariaLabel="Design Lab tool tabs"
             size="sm"
             value={activeTab}
-            onChange={setActiveTab}
+            onChange={handleSelectTab}
             options={[
               { value: 'bg-remover', label: 'BG Remover' },
               { value: 'markup', label: 'Markup' },
@@ -68,22 +90,24 @@ export const DesignLabPanel: React.FC<DesignLabPanelProps> = ({
         </div>
       </div>
 
-      {activeTab === 'bg-remover' && (
-        <BgRemoverTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
-      )}
-      {activeTab === 'markup' && (
-        <MarkupStudioTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
-      )}
-      {activeTab === 'color-grade' && (
-        <ColorGradeTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
-      )}
-      {activeTab === 'trace-qr' && <VectorQrTab onToast={onToast} />}
-      {activeTab === 'mockup' && (
-        <MockupStudioTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
-      )}
-      {activeTab === 'collage' && <CollageStitcherTab onToast={onToast} />}
-      {activeTab === 'svg' && <SvgStudioTab onToast={onToast} />}
-      {activeTab === 'palette' && <ColorPaletteTab onToast={onToast} />}
+      <TabPanelTransition activeKey={activeTab} direction={tabDirection}>
+        {activeTab === 'bg-remover' && (
+          <BgRemoverTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+        )}
+        {activeTab === 'markup' && (
+          <MarkupStudioTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+        )}
+        {activeTab === 'color-grade' && (
+          <ColorGradeTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+        )}
+        {activeTab === 'trace-qr' && <VectorQrTab onToast={onToast} />}
+        {activeTab === 'mockup' && (
+          <MockupStudioTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+        )}
+        {activeTab === 'collage' && <CollageStitcherTab onToast={onToast} />}
+        {activeTab === 'svg' && <SvgStudioTab onToast={onToast} />}
+        {activeTab === 'palette' && <ColorPaletteTab onToast={onToast} />}
+      </TabPanelTransition>
     </div>
   );
 };

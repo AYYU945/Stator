@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Video,
@@ -14,6 +14,7 @@ import {
 import { ProjectType } from '../types/project.ts';
 import { STATOR_SPRING, STATOR_TRANSITION, getRowStaggerDelay } from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.ts';
 
 export interface NewProjectModalProps {
   isOpen: boolean;
@@ -74,14 +75,13 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   onImportProjectJsonClick,
   onImportMediaClick,
 }) => {
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogFocusTrap({
+    isOpen,
+    containerRef: dialogRef,
+    onClose,
+  });
 
   return (
     <AnimatePresence>
@@ -100,6 +100,8 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-[3px]"
         >
           <motion.div
+            ref={dialogRef}
+            tabIndex={-1}
             initial={{ opacity: 0, y: 12, scale: 0.975 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.98 }}

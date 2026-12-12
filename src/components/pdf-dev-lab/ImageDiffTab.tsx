@@ -6,7 +6,8 @@ import {
 } from '../../utils/qaPrivacyPdfEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useSharedMedia } from '../../lib/sharedMediaContext.tsx';
-import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 export interface ImageDiffTabProps {
   onToast: (msg: string) => void;
@@ -179,7 +180,26 @@ export const ImageDiffTab: React.FC<ImageDiffTabProps> = ({ onToast }) => {
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5">
+    <LabDropZone
+      acceptKinds={['image']}
+      expectedLabel="PNG, JPEG, WebP, or AVIF image"
+      onFilesDrop={(files) => {
+        if (files.length >= 2) {
+          setFileA(files[0]);
+          setFileB(files[1]);
+          sharedMedia?.registerFiles([files[0], files[1]], false);
+        } else if (files[0]) {
+          if (!fileA) {
+            setFileA(files[0]);
+          } else {
+            setFileB(files[0]);
+          }
+          sharedMedia?.registerFiles([files[0]], false);
+        }
+      }}
+      onInvalidDrop={onToast}
+      className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5"
+    >
       <input
         ref={inputARef}
         type="file"
@@ -263,7 +283,7 @@ export const ImageDiffTab: React.FC<ImageDiffTabProps> = ({ onToast }) => {
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 border-t border-[var(--stator-border)]">
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-[var(--stator-fg-muted)]">
+                <div className="text-[10px] text-[var(--stator-fg-muted)]">
                   Changed Area
                 </div>
                 <div className="text-sm font-mono font-semibold tabular-nums text-[var(--stator-fg)]">
@@ -271,7 +291,7 @@ export const ImageDiffTab: React.FC<ImageDiffTabProps> = ({ onToast }) => {
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-[var(--stator-fg-muted)]">
+                <div className="text-[10px] text-[var(--stator-fg-muted)]">
                   PSNR Quality
                 </div>
                 <div className="text-sm font-mono font-semibold tabular-nums text-[var(--stator-fg)]">
@@ -279,7 +299,7 @@ export const ImageDiffTab: React.FC<ImageDiffTabProps> = ({ onToast }) => {
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-[var(--stator-fg-muted)]">
+                <div className="text-[10px] text-[var(--stator-fg-muted)]">
                   Changed Pixels
                 </div>
                 <div className="text-sm font-mono font-semibold tabular-nums text-[var(--stator-fg)]">
@@ -287,7 +307,7 @@ export const ImageDiffTab: React.FC<ImageDiffTabProps> = ({ onToast }) => {
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-[var(--stator-fg-muted)]">
+                <div className="text-[10px] text-[var(--stator-fg-muted)]">
                   Max Delta
                 </div>
                 <div className="text-sm font-mono font-semibold tabular-nums text-[var(--stator-fg)]">
@@ -332,15 +352,14 @@ export const ImageDiffTab: React.FC<ImageDiffTabProps> = ({ onToast }) => {
                   className="w-7 h-6 cursor-pointer bg-transparent border-0"
                 />
               </div>
-              <label className="flex items-center justify-between text-xs text-[var(--stator-fg)] cursor-pointer">
+              <div className="flex items-center justify-between text-xs text-[var(--stator-fg)]">
                 <span>Dim unchanged monochrome pixels</span>
-                <input
-                  type="checkbox"
+                <ToggleSwitch
                   checked={dimUnchanged}
-                  onChange={(e) => setDimUnchanged(e.target.checked)}
-                  className="accent-[var(--stator-fg)]"
+                  onChange={setDimUnchanged}
+                  ariaLabel="Dim unchanged monochrome pixels"
                 />
-              </label>
+              </div>
             </>
           )}
 
@@ -379,6 +398,6 @@ export const ImageDiffTab: React.FC<ImageDiffTabProps> = ({ onToast }) => {
           <span>Download Diff Snapshot PNG</span>
         </Button>
       </div>
-    </div>
+    </LabDropZone>
   );
 };

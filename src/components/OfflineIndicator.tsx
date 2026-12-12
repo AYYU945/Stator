@@ -15,7 +15,7 @@ export const OfflineIndicator: React.FC = () => {
     >
       <div className="flex items-center gap-2">
         <WifiOff className="w-3.5 h-3.5 text-[var(--stator-warning)] shrink-0" />
-        <span>Offline Mode Active — Self-hosted WASM and Worker pipelines remain available.</span>
+        <span>Offline ready — All media tools keep working locally without internet.</span>
       </div>
       <span className="font-mono text-[11px] text-[var(--stator-fg-muted)] shrink-0">
         On-device

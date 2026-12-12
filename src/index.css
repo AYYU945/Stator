@@ -19,10 +19,10 @@
   --stator-stage-border: #292A2D;
   --stator-border: #E6E4E0;
   --stator-border-strong: #C9C7C1;
-  --stator-border-control: #A6A49E;
+  --stator-border-control: #8A8882;
   --stator-fg: #292A2D;
-  --stator-fg-muted: #66686D;
-  --stator-fg-subtle: #66686D;
+  --stator-fg-muted: #595B60;
+  --stator-fg-subtle: #686A70;
 
   /* Refined Hairline Depth & Specular Elevation (Light) */
   --stator-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
@@ -63,10 +63,10 @@ html.dark {
   --stator-stage-border: #313338;
   --stator-border: #313338;
   --stator-border-strong: #46484F;
-  --stator-border-control: #686A73;
+  --stator-border-control: #787B85;
   --stator-fg: #F4F3F0;
-  --stator-fg-muted: #B4B5B8;
-  --stator-fg-subtle: #B4B5B8;
+  --stator-fg-muted: #C2C3C7;
+  --stator-fg-subtle: #9E9FA5;
 
   /* Refined Hairline Depth & Specular Elevation (Dark) */
   --stator-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.065);
@@ -107,10 +107,6 @@ html {
 html[data-density="compact"] {
   --stator-control-py: 0.35rem;
   --stator-section-gap: 1rem;
-}
-
-html[data-density="compact"] main {
-  font-size: 0.96em;
 }
 
 html[data-density="compact"] .p-6 {
@@ -346,143 +342,10 @@ html.dark .stator-progress-shimmer::after {
 }
 
 /* ============================================================================
-   Stator Editorial Pro Motion & Surface Craft Utilities (Compositor-First)
+   Stator Surface & Interaction Utilities (Compositor-First, Zero Visual Clutter)
    ============================================================================ */
 
-/* 1. Global subtle SVG film-grain NoiseTexture (Monochrome Luxe atmosphere) */
-.stator-noise-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  pointer-events: none;
-  opacity: 0.026;
-  mix-blend-mode: multiply;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-  background-size: 180px 180px;
-}
-
-html.dark .stator-noise-overlay {
-  opacity: 0.038;
-  mix-blend-mode: soft-light;
-}
-
-/* 2. Architectural Hairline Grid Backdrop (Home Hero) */
-.stator-grid-backdrop {
-  background-image:
-    linear-gradient(to right, rgba(41, 42, 45, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(41, 42, 45, 0.045) 1px, transparent 1px);
-  background-size: 32px 32px;
-  mask-image: radial-gradient(ellipse 85% 75% at 50% 25%, black 35%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 25%, black 35%, transparent 100%);
-}
-
-html.dark .stator-grid-backdrop {
-  background-image:
-    linear-gradient(to right, rgba(244, 243, 240, 0.055) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(244, 243, 240, 0.055) 1px, transparent 1px);
-}
-
-/* 3. Interactive CursorGlow + Hairline CardBorderReveal */
-.stator-cursor-card {
-  position: relative;
-  isolation: isolate;
-}
-
-.stator-cursor-card::before,
-.stator-cursor-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* Soft radial interior spotlight */
-.stator-cursor-card::before {
-  z-index: 0;
-  background: radial-gradient(
-    280px circle at var(--glow-x, 50%) var(--glow-y, 50%),
-    rgba(41, 42, 45, 0.045),
-    transparent 70%
-  );
-}
-
-html.dark .stator-cursor-card::before {
-  background: radial-gradient(
-    300px circle at var(--glow-x, 50%) var(--glow-y, 50%),
-    rgba(244, 243, 240, 0.065),
-    transparent 70%
-  );
-}
-
-/* Crisp hairline border spotlight */
-.stator-cursor-card::after {
-  z-index: 2;
-  padding: 1px;
-  background: radial-gradient(
-    220px circle at var(--glow-x, 50%) var(--glow-y, 50%),
-    rgba(41, 42, 45, 0.38),
-    transparent 65%
-  );
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-}
-
-html.dark .stator-cursor-card::after {
-  background: radial-gradient(
-    220px circle at var(--glow-x, 50%) var(--glow-y, 50%),
-    rgba(244, 243, 240, 0.42),
-    transparent 65%
-  );
-}
-
-.stator-cursor-card:hover::before,
-.stator-cursor-card:hover::after {
-  opacity: 1;
-}
-
-/* 4. Specular LightSweep sheen on primary CTAs */
-.stator-light-sweep {
-  position: relative;
-  overflow: hidden;
-}
-
-.stator-light-sweep::after {
-  content: '';
-  position: absolute;
-  inset: -40% auto -40% -60%;
-  width: 48%;
-  transform: skewX(-22deg) translateX(0);
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.22) 50%,
-    transparent 100%
-  );
-  pointer-events: none;
-  opacity: 0;
-  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
-}
-
-html.dark .stator-light-sweep::after {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(16, 17, 18, 0.16) 50%,
-    transparent 100%
-  );
-}
-
-.stator-light-sweep:hover::after {
-  opacity: 1;
-  transform: skewX(-22deg) translateX(420%);
-}
-
-/* 5. Sliding Hairline Link Underline (NavItemUnderline & FooterLinkHover) */
+/* 1. Sliding Hairline Link Underline */
 .stator-link-underline {
   position: relative;
 }
@@ -497,7 +360,7 @@ html.dark .stator-light-sweep::after {
   background-color: currentColor;
   transform: scaleX(0);
   transform-origin: right center;
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
   opacity: 0.72;
 }
 
@@ -507,22 +370,22 @@ html.dark .stator-light-sweep::after {
   transform-origin: left center;
 }
 
-/* 6. Frosted NavbarBlurOnScroll elevation */
+/* 2. Frosted Sticky Navbar Elevation */
 .stator-navbar-scrolled {
-  background-color: color-mix(in srgb, var(--stator-surface) 84%, transparent);
-  backdrop-filter: blur(12px) saturate(1.1);
-  -webkit-backdrop-filter: blur(12px) saturate(1.1);
+  background-color: color-mix(in srgb, var(--stator-surface) 90%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   box-shadow: var(--stator-shadow-xs);
 }
 
-/* 7. Monochrome ButtonRipple wave */
+/* 3. Subtle Button Press Ripple */
 @keyframes stator-ripple-expand {
   0% {
     transform: translate(-50%, -50%) scale(0);
-    opacity: 0.34;
+    opacity: 0.24;
   }
   100% {
-    transform: translate(-50%, -50%) scale(2.6);
+    transform: translate(-50%, -50%) scale(2.4);
     opacity: 0;
   }
 }
@@ -532,10 +395,10 @@ html.dark .stator-light-sweep::after {
   border-radius: 999px;
   pointer-events: none;
   background: currentColor;
-  animation: stator-ripple-expand 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: stator-ripple-expand 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* 8. SkeletonPulse luminance sweep */
+/* 4. Skeleton Loading Sweep */
 @keyframes stator-skeleton-sweep {
   0% {
     transform: translateX(-100%);
@@ -573,7 +436,7 @@ html.dark .stator-skeleton::after {
   );
 }
 
-/* 9. Subtle BorderFlow on active file drop zones */
+/* 5. Active File Drop Zone Ring */
 @keyframes stator-border-breathe {
   0%, 100% {
     box-shadow: 0 0 0 0 rgba(41, 42, 45, 0.14);
@@ -600,21 +463,78 @@ html.dark .stator-border-flow-active {
   animation: stator-border-breathe 1.8s ease-in-out infinite;
 }
 
-/* Reduced-Motion Guards */
+/* Accessible Skip-to-Main Link */
+.stator-skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 100;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.5rem;
+  background-color: var(--stator-cta-bg);
+  color: var(--stator-cta-fg);
+  font-size: 0.75rem;
+  font-weight: 600;
+  box-shadow: var(--stator-shadow-md);
+  transform: translateY(-200%);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stator-skip-link:focus,
+.stator-skip-link:focus-visible {
+  transform: translateY(0);
+}
+
+/* Keyboard focus ring for labels wrapping sr-only file inputs */
+[data-stator-file-label]:focus-within {
+  outline: 2px solid var(--stator-focus);
+  outline-offset: 2px;
+}
+
+html[data-focus-ring="high"] [data-stator-file-label]:focus-within {
+  outline-width: 3px;
+  outline-offset: 3px;
+}
+
+/* Coarse pointer (touch) usability helpers */
+@media (hover: none), (pointer: coarse) {
+  .stator-touch-visible {
+    opacity: 1 !important;
+  }
+
+  .stator-handle-hit::after {
+    content: '';
+    position: absolute;
+    inset: -14px;
+  }
+}
+
+/* Reduced-Motion Guards (in-app Settings toggle + OS preference) */
+html[data-motion="reduced"] {
+  scroll-behavior: auto !important;
+}
+
 html[data-motion="reduced"] .stator-progress-shimmer::after,
-html[data-motion="reduced"] .stator-light-sweep::after,
 html[data-motion="reduced"] .stator-skeleton::after,
-html[data-motion="reduced"] .stator-noise-overlay {
-  display: none;
+html[data-motion="reduced"] .stator-ripple-dot {
+  display: none !important;
 }
 
-html[data-motion="reduced"] .stator-card-interactive:hover {
-  transform: none;
+html[data-motion="reduced"] .stator-border-flow-active {
+  animation: none !important;
 }
 
-html[data-motion="reduced"] .stator-cursor-card::before,
-html[data-motion="reduced"] .stator-cursor-card::after {
-  display: none;
+html[data-motion="reduced"] .stator-card-interactive:hover,
+html[data-motion="reduced"] .stator-card-interactive:active {
+  transform: none !important;
+}
+
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -622,11 +542,12 @@ html[data-motion="reduced"] .stator-cursor-card::after {
     scroll-behavior: auto !important;
   }
   .stator-progress-shimmer::after,
-  .stator-light-sweep::after,
   .stator-skeleton::after,
-  .stator-cursor-card::before,
-  .stator-cursor-card::after {
+  .stator-ripple-dot {
     display: none !important;
+  }
+  .stator-border-flow-active {
+    animation: none !important;
   }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

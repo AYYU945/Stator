@@ -1,14 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowUpRight,
+  AudioLines,
   Check,
   ChevronDown,
   Cpu,
+  FileCheck2,
+  Film,
+  Gauge,
   HardDrive,
   Lock,
+  Palette,
   ShieldCheck,
+  Sliders,
   WifiOff,
-  AlertCircle,
 } from 'lucide-react';
 import {
   FORMAT_MATRIX_ROWS,
@@ -17,6 +23,7 @@ import {
   LANDING_WORKSPACES,
   LandingLaunchTarget,
 } from './landingData.ts';
+import type { UnifiedStudioMode } from '../../lib/sharedMediaContext.tsx';
 import {
   probeBrowserCapabilities,
   BrowserCapabilitiesReport,
@@ -27,7 +34,7 @@ import {
   STATOR_RELEASES_URL,
   STATOR_REPO_URL,
 } from '../../lib/links.ts';
-import { AccordionPanel, Button, SegmentedControl } from '../ui/Primitives.tsx';
+import { AccordionPanel, SegmentedControl } from '../ui/Primitives.tsx';
 import { InteractiveCard, ScrollReveal } from '../ui/MotionPrimitives.tsx';
 import { playUiSound } from '../../lib/uiSound.ts';
 
@@ -36,16 +43,46 @@ export interface LandingSectionsProps {
 }
 
 const FORMAT_FILTER_OPTIONS: ReadonlyArray<{ value: FormatCategoryFilter; label: string }> = [
-  { value: 'all', label: 'All Formats' },
+  { value: 'all', label: 'All' },
   { value: 'images', label: 'Images' },
   { value: 'video', label: 'Video' },
   { value: 'audio', label: 'Audio' },
   { value: 'documents', label: 'PDF & LUTs' },
 ];
 
+const WORKSPACE_ICONS: Record<UnifiedStudioMode, React.ComponentType<{ className?: string }>> = {
+  core: Sliders,
+  'design-lab': Palette,
+  'motion-lab': Film,
+  'audio-lab': AudioLines,
+  'pdf-dev-lab': FileCheck2,
+  'gif-studio': Gauge,
+};
+
+const PRIVACY_PILLARS = [
+  { icon: Lock, title: 'Zero Network', sublabel: 'Strict local CSP' },
+  { icon: WifiOff, title: 'Offline PWA', sublabel: 'Cached WASM codecs' },
+  { icon: HardDrive, title: 'RAM-Only Mode', sublabel: 'Zero disk history' },
+  { icon: Cpu, title: 'Native Engines', sublabel: 'WebCodecs + FFmpeg' },
+] as const;
+
+const OPEN_SOURCE_LINKS = [
+  { label: 'GitHub', href: STATOR_REPO_URL },
+  { label: 'MIT License', href: STATOR_LICENSE_URL },
+  { label: 'Releases', href: STATOR_RELEASES_URL },
+  { label: 'Issues', href: STATOR_ISSUES_URL },
+] as const;
+
+function splitFormatTags(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) => {
   const [formatFilter, setFormatFilter] = useState<FormatCategoryFilter>('all');
-  const [openFaqId, setOpenFaqId] = useState<string | null>(LANDING_FAQ_ITEMS[0].id);
+  const [openFaqId, setOpenFaqId] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<BrowserCapabilitiesReport | null>(null);
 
   useEffect(() => {
@@ -69,98 +106,93 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
 
   const engineChecks: Array<{
     label: string;
-    detail: string;
     available: boolean;
     statusText: string;
   }> = [
     {
-      label: 'Network Egress Policy',
-      detail: "Strict CSP connect-src 'self' blob:",
+      label: 'Zero Uploads',
       available: true,
-      statusText: '0 bytes uploaded',
+      statusText: '0 B outbound',
     },
     {
-      label: 'Hardware WebCodecs',
-      detail: 'Native browser VideoEncoder & AudioEncoder',
+      label: 'WebCodecs Video',
       available: capabilities?.webCodecsVideo ?? false,
       statusText: capabilities
         ? capabilities.webCodecsVideo
-          ? 'Active'
-          : 'FFmpeg WASM fallback'
+          ? 'Hardware active'
+          : 'FFmpeg fallback'
         : 'Checking…',
     },
     {
-      label: 'Multi-Thread WASM',
-      detail: 'Cross-Origin Isolation & SharedArrayBuffer',
+      label: 'Multi-Core WASM',
       available: Boolean(capabilities?.crossOriginIsolated && capabilities?.sharedArrayBuffer),
       statusText: capabilities
         ? capabilities.crossOriginIsolated && capabilities.sharedArrayBuffer
-          ? `${capabilities.hardwareConcurrency} CPU threads`
-          : 'Single-thread WASM'
+          ? `${capabilities.hardwareConcurrency} threads`
+          : 'Single-thread'
         : 'Checking…',
     },
     {
-      label: 'OffscreenCanvas Workers',
-      detail: 'Background image processing off the UI thread',
+      label: 'OffscreenCanvas',
       available: capabilities?.offscreenCanvas ?? false,
       statusText: capabilities
         ? capabilities.offscreenCanvas
-          ? 'Supported'
-          : 'Main-thread fallback'
+          ? 'Worker ready'
+          : 'Main thread'
         : 'Checking…',
     },
     {
-      label: 'Next-Gen Image Codecs',
-      detail: 'Native WebP / AVIF + lazy local WASM cache',
+      label: 'AVIF & WebP',
       available: Boolean(capabilities?.webpEncode),
       statusText: capabilities
         ? capabilities.avifEncode
           ? 'Native AVIF + WebP'
-          : 'Native WebP + WASM AVIF'
+          : 'WebP + WASM AVIF'
         : 'Checking…',
     },
   ];
 
   return (
-    <div className="space-y-24 sm:space-y-28">
+    <div className="space-y-20 sm:space-y-24">
       {/* =====================================================================
-          ACT II: ASYMMETRIC 6-WORKSPACE CAPABILITY BENTO
+          ACT II: COMPACT 6-WORKSPACE BENTO
          ===================================================================== */}
       <section id="workspaces" className="scroll-mt-24">
         <ScrollReveal>
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-8 border-b border-[var(--stator-border)]">
-            <div className="max-w-2xl space-y-2">
-              <div className="text-xs font-mono text-[var(--stator-fg-muted)]">
-                Unified Studio · 6 Specialized Workspaces
-              </div>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-6 border-b border-[var(--stator-border)]">
+            <div className="space-y-1.5">
+              <div className="text-xs font-mono text-[var(--stator-fg-muted)]">6 Workspaces</div>
               <h2
-                className="text-2xl sm:text-3xl lg:text-[34px] font-semibold tracking-tight text-[var(--stator-fg)] leading-[1.15]"
+                className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--stator-fg)] leading-[1.15]"
                 style={{ textWrap: 'balance' }}
               >
-                One shared media tray across every creative discipline.
+                One shared local media session.
               </h2>
             </div>
-            <p className="text-[14px] text-[var(--stator-fg-muted)] max-w-md leading-relaxed">
-              Drop files once and move smoothly between transcoding, color grading, markup, video merging, audio mastering, and PDF signing without re-importing.
-            </p>
           </div>
         </ScrollReveal>
 
-        <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="mt-7 grid grid-cols-1 lg:grid-cols-12 gap-4">
           {LANDING_WORKSPACES.map((ws, idx) => {
             const colSpanClass = ws.bentoSpan === 'wide' ? 'lg:col-span-7' : 'lg:col-span-5';
+            const WsIcon = WORKSPACE_ICONS[ws.id];
             return (
               <ScrollReveal key={ws.id} delay={Math.min(idx * 0.04, 0.2)} className={colSpanClass}>
-                <InteractiveCard className="h-full rounded-2xl border border-[var(--stator-border)] bg-[var(--stator-surface)] p-6 flex flex-col justify-between gap-6">
-                  <div className="space-y-4">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="space-y-1">
-                        <div className="text-xs font-mono tabular-nums text-[var(--stator-fg-muted)]">
-                          {ws.index} {ws.shortTitle}
+                <InteractiveCard className="h-full rounded-2xl border border-[var(--stator-border)] bg-[var(--stator-surface)] p-5 sm:p-6 flex flex-col justify-between gap-5">
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-lg border border-[var(--stator-border)] bg-[var(--stator-surface-2)] flex items-center justify-center text-[var(--stator-fg)] shrink-0">
+                          <WsIcon className="w-4 h-4" />
                         </div>
-                        <h3 className="text-xl font-semibold tracking-tight text-[var(--stator-fg)]">
-                          {ws.title}
-                        </h3>
+                        <div className="min-w-0">
+                          <h3 className="text-base sm:text-lg font-semibold tracking-tight text-[var(--stator-fg)] truncate">
+                            {ws.title}
+                          </h3>
+                          <div className="text-[11px] font-mono text-[var(--stator-fg-muted)] truncate">
+                            {ws.metaLine}
+                          </div>
+                        </div>
                       </div>
                       <button
                         type="button"
@@ -176,17 +208,13 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
                       </button>
                     </div>
 
-                    <p className="text-[14px] leading-relaxed text-[var(--stator-fg-muted)] max-w-[62ch]">
+                    <p className="text-[14px] leading-snug text-[var(--stator-fg-muted)]">
                       {ws.summary}
                     </p>
-
-                    <div className="text-xs font-mono text-[var(--stator-fg-muted)]">
-                      {ws.metaLine}
-                    </div>
                   </div>
 
-                  {/* Direct Lab Sub-Tool Jump Links */}
-                  <div className="pt-4 border-t border-[var(--stator-border)] flex flex-wrap items-center gap-x-4 gap-y-2">
+                  {/* Direct Lab Sub-Tool Jump Links (max 4) */}
+                  <div className="pt-3.5 border-t border-[var(--stator-border)] flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
                     {ws.subTools.map((sub, subIdx) => (
                       <React.Fragment key={sub.label}>
                         <button
@@ -218,83 +246,59 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
       </section>
 
       {/* =====================================================================
-          ACT IIIa: ZERO-NETWORK PRIVACY & LOCAL WASM PROOF
+          ACT IIIa: ZERO-NETWORK PRIVACY & LIVE BROWSER PROBE
          ===================================================================== */}
       <section id="privacy" className="scroll-mt-24">
         <ScrollReveal>
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-            {/* Left Column: Architectural Guarantees */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+            {/* Left Column: Compact 2x2 Architectural Guarantees */}
             <div className="lg:col-span-6 space-y-6">
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <div className="text-xs font-mono text-[var(--stator-fg-muted)]">
-                  Zero-Network Architecture · Verified in Browser
+                  Zero-Network Proof
                 </div>
                 <h2
-                  className="text-2xl sm:text-3xl lg:text-[34px] font-semibold tracking-tight text-[var(--stator-fg)] leading-[1.15]"
+                  className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--stator-fg)] leading-[1.15]"
                   style={{ textWrap: 'balance' }}
                 >
-                  Private by physics, not just by privacy policy.
+                  Files never leave your device.
                 </h2>
               </div>
 
-              <p className="text-[15px] leading-relaxed text-[var(--stator-fg-muted)] max-w-[60ch]">
-                Upload-based media tools ask you to trust remote servers with client contracts, unreleased footage, and GPS-tagged photos. Stator removes the server entirely—running WebCodecs, self-hosted FFmpeg WebAssembly, Web Audio, and PDF libraries locally inside your tab.
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2">
-                <div className="space-y-1.5 border-t border-[var(--stator-border)] pt-4">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-[var(--stator-fg)]">
-                    <Lock className="w-4 h-4 text-[var(--stator-fg-muted)]" />
-                    <span>Zero Remote Calls</span>
-                  </div>
-                  <p className="text-[13px] leading-relaxed text-[var(--stator-fg-muted)]">
-                    Fonts, icons, and WebAssembly cores are self-hosted inside the bundle. Open DevTools Network to confirm 0 bytes leave your device.
-                  </p>
-                </div>
-
-                <div className="space-y-1.5 border-t border-[var(--stator-border)] pt-4">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-[var(--stator-fg)]">
-                    <WifiOff className="w-4 h-4 text-[var(--stator-fg-muted)]" />
-                    <span>Offline PWA Ready</span>
-                  </div>
-                  <p className="text-[13px] leading-relaxed text-[var(--stator-fg-muted)]">
-                    Workbox service worker and local codec storage keep Stator running on flights, secure networks, and air-gapped workstations.
-                  </p>
-                </div>
-
-                <div className="space-y-1.5 border-t border-[var(--stator-border)] pt-4">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-[var(--stator-fg)]">
-                    <HardDrive className="w-4 h-4 text-[var(--stator-fg-muted)]" />
-                    <span>Ephemeral RAM Mode</span>
-                  </div>
-                  <p className="text-[13px] leading-relaxed text-[var(--stator-fg-muted)]">
-                    Toggle Ephemeral Mode in Settings to keep sessions strictly in volatile memory with zero IndexedDB history written to disk.
-                  </p>
-                </div>
-
-                <div className="space-y-1.5 border-t border-[var(--stator-border)] pt-4">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-[var(--stator-fg)]">
-                    <Cpu className="w-4 h-4 text-[var(--stator-fg-muted)]" />
-                    <span>Honest Engine Probing</span>
-                  </div>
-                  <p className="text-[13px] leading-relaxed text-[var(--stator-fg-muted)]">
-                    Automatically pairs hardware WebCodecs with multi-threaded or single-threaded FFmpeg WASM based on your browser&apos;s real capabilities.
-                  </p>
-                </div>
+              <div className="grid grid-cols-2 gap-3.5">
+                {PRIVACY_PILLARS.map((pillar) => {
+                  const Icon = pillar.icon;
+                  return (
+                    <div
+                      key={pillar.title}
+                      className="rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] p-4 space-y-2"
+                    >
+                      <Icon className="w-4 h-4 text-[var(--stator-fg)]" />
+                      <div>
+                        <div className="text-sm font-semibold text-[var(--stator-fg)]">
+                          {pillar.title}
+                        </div>
+                        <div className="text-xs text-[var(--stator-fg-muted)] mt-0.5">
+                          {pillar.sublabel}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Right Column: Live Browser Engine Verification Panel */}
+            {/* Right Column: Live Browser Engine Probe */}
             <div className="lg:col-span-6 rounded-2xl border border-[var(--stator-border)] bg-[var(--stator-surface)] overflow-hidden stator-surface-elevated">
-              <div className="px-6 py-4 border-b border-[var(--stator-border)] flex items-center justify-between gap-3">
+              <div className="px-5 py-3.5 border-b border-[var(--stator-border)] flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-[var(--stator-fg)]" />
                   <span className="text-sm font-semibold text-[var(--stator-fg)]">
-                    Your Browser Runtime Verification
+                    Browser Runtime Probe
                   </span>
                 </div>
                 <span className="text-[11px] font-mono tabular-nums text-[var(--stator-fg-muted)]">
-                  Live local probe
+                  Live
                 </span>
               </div>
 
@@ -302,16 +306,11 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
                 {engineChecks.map((check) => (
                   <div
                     key={check.label}
-                    className="px-6 py-4 flex items-center justify-between gap-4"
+                    className="px-5 py-3 flex items-center justify-between gap-4"
                   >
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-medium text-[var(--stator-fg)]">
-                        {check.label}
-                      </div>
-                      <div className="text-xs text-[var(--stator-fg-muted)] mt-0.5">
-                        {check.detail}
-                      </div>
-                    </div>
+                    <span className="text-[13px] font-medium text-[var(--stator-fg)]">
+                      {check.label}
+                    </span>
 
                     <div
                       className={`inline-flex items-center gap-1.5 text-xs font-mono tabular-nums whitespace-nowrap shrink-0 ${
@@ -331,9 +330,9 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
                 ))}
               </div>
 
-              <div className="px-6 py-4 border-t border-[var(--stator-border)] bg-[var(--stator-surface-2)]/50 flex flex-wrap items-center justify-between gap-3">
+              <div className="px-5 py-3 border-t border-[var(--stator-border)] bg-[var(--stator-surface-2)]/50 flex items-center justify-between gap-3">
                 <span className="text-xs text-[var(--stator-fg-muted)]">
-                  Inspect detailed codec diagnostics and live FFmpeg logs inside Studio.
+                  Full codec matrix in Studio
                 </span>
                 <button
                   type="button"
@@ -343,7 +342,7 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
                   }}
                   className="inline-flex items-center gap-1 text-xs font-medium text-[var(--stator-fg)] stator-link-underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <span>Open Engine Diagnostics</span>
+                  <span>Engine Diagnostics</span>
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -353,20 +352,20 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
       </section>
 
       {/* =====================================================================
-          ACT IIIb: FILTERABLE SUPPORTED FORMATS & CODEC MATRIX
+          ACT IIIb: SCANNABLE SUPPORTED FORMATS MATRIX
          ===================================================================== */}
       <section id="formats" className="scroll-mt-24">
         <ScrollReveal>
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-6 border-b border-[var(--stator-border)]">
-            <div className="space-y-2">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-[var(--stator-border)]">
+            <div className="space-y-1.5">
               <div className="text-xs font-mono tabular-nums text-[var(--stator-fg-muted)]">
-                Supported Formats · {filteredFormats.length} Codec Groups
+                Formats · {filteredFormats.length} Groups
               </div>
               <h2
-                className="text-2xl sm:text-3xl lg:text-[34px] font-semibold tracking-tight text-[var(--stator-fg)] leading-[1.15]"
+                className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--stator-fg)] leading-[1.15]"
                 style={{ textWrap: 'balance' }}
               >
-                Broad format coverage without cloud queues.
+                Supported codecs.
               </h2>
             </div>
 
@@ -382,15 +381,15 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
           </div>
         </ScrollReveal>
 
-        <div className="mt-6 rounded-2xl border border-[var(--stator-border)] bg-[var(--stator-surface)] overflow-hidden stator-surface-elevated">
+        <div className="mt-5 rounded-2xl border border-[var(--stator-border)] bg-[var(--stator-surface)] overflow-hidden stator-surface-elevated">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[760px]">
+            <table className="w-full text-left border-collapse min-w-[720px]">
               <thead>
                 <tr className="border-b border-[var(--stator-border)] text-[11px] font-mono text-[var(--stator-fg-muted)] bg-[var(--stator-surface-2)]/55">
-                  <th className="py-3.5 px-5 font-medium">Media Class</th>
-                  <th className="py-3.5 px-5 font-medium">Supported Inputs</th>
-                  <th className="py-3.5 px-5 font-medium">Export Targets</th>
-                  <th className="py-3.5 px-5 font-medium">Local Execution Engine</th>
+                  <th className="py-3 px-5 font-medium">Class</th>
+                  <th className="py-3 px-5 font-medium">Inputs</th>
+                  <th className="py-3 px-5 font-medium">Exports</th>
+                  <th className="py-3 px-5 font-medium">Engine</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--stator-border)] text-[13px]">
@@ -399,20 +398,37 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
                     key={row.label}
                     className="hover:bg-[var(--stator-surface-2)]/35 transition-colors"
                   >
-                    <td className="py-4 px-5 align-top">
-                      <div className="font-medium text-[var(--stator-fg)]">{row.label}</div>
-                      <div className="text-xs text-[var(--stator-fg-muted)] mt-1 max-w-[26ch] leading-relaxed">
-                        {row.notes}
+                    <td className="py-3.5 px-5 align-middle font-medium text-[var(--stator-fg)] whitespace-nowrap">
+                      {row.label}
+                    </td>
+                    <td className="py-3.5 px-5 align-middle">
+                      <div className="flex flex-wrap gap-1">
+                        {splitFormatTags(row.inputs).map((tag) => (
+                          <span
+                            key={tag}
+                            className="inline-block px-1.5 py-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] font-mono text-[11px] text-[var(--stator-fg)]"
+                          >
+                            {tag}
+                          </span>
+                        ))}
                       </div>
                     </td>
-                    <td className="py-4 px-5 align-top font-mono text-xs text-[var(--stator-fg)] leading-relaxed">
-                      {row.inputs}
+                    <td className="py-3.5 px-5 align-middle">
+                      <div className="flex flex-wrap gap-1">
+                        {splitFormatTags(row.exports).map((tag) => (
+                          <span
+                            key={tag}
+                            className="inline-block px-1.5 py-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] font-mono text-[11px] text-[var(--stator-fg)]"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
                     </td>
-                    <td className="py-4 px-5 align-top font-mono text-xs text-[var(--stator-fg)] leading-relaxed">
-                      {row.exports}
-                    </td>
-                    <td className="py-4 px-5 align-top text-xs text-[var(--stator-fg-muted)] leading-relaxed">
-                      {row.engine}
+                    <td className="py-3.5 px-5 align-middle whitespace-nowrap">
+                      <span className="inline-block px-2 py-0.5 rounded-md border border-[var(--stator-border-control)] font-mono text-[11px] text-[var(--stator-fg-muted)]">
+                        {row.engine}
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -423,94 +439,42 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
       </section>
 
       {/* =====================================================================
-          ACT IV: FAQ & OPEN-SOURCE COMMUNITY
+          ACT IV: COMPACT FAQ & OPEN-SOURCE STRIP
          ===================================================================== */}
       <section id="faq" className="scroll-mt-24">
         <ScrollReveal>
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-            {/* Left Column: Open-Source Community Info */}
-            <div className="lg:col-span-5 space-y-6">
-              <div className="space-y-2">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+            {/* Left Column: Compact Open-Source Strip */}
+            <div className="lg:col-span-5 space-y-5">
+              <div className="space-y-1.5">
                 <div className="text-xs font-mono text-[var(--stator-fg-muted)]">
-                  Questions & Open Source · MIT License
+                  FAQ · MIT Open Source
                 </div>
                 <h2
                   className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--stator-fg)] leading-[1.15]"
                   style={{ textWrap: 'balance' }}
                 >
-                  Transparent code you can inspect and self-host.
+                  Inspect &amp; self-host.
                 </h2>
               </div>
 
-              <p className="text-[14px] leading-relaxed text-[var(--stator-fg-muted)] max-w-[46ch]">
-                Stator is open source under the MIT License. Audit every encoder, run it locally with Node, or deploy the static bundle to your own edge host with the included COOP/COEP headers.
-              </p>
-
-              <div className="space-y-3 pt-2 border-t border-[var(--stator-border)] text-sm">
-                <div className="flex items-center justify-between py-1">
-                  <span className="text-[var(--stator-fg-muted)]">Source Repository</span>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {OPEN_SOURCE_LINKS.map((link) => (
                   <a
-                    href={STATOR_REPO_URL}
+                    key={link.label}
+                    href={link.href}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-[var(--stator-fg)] stator-link-underline"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--stator-border-control)] bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] text-xs font-medium text-[var(--stator-fg)] transition-colors"
                   >
-                    <span>GitHub</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
+                    <span>{link.label}</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />
                   </a>
-                </div>
-                <div className="flex items-center justify-between py-1">
-                  <span className="text-[var(--stator-fg-muted)]">Release History</span>
-                  <a
-                    href={STATOR_RELEASES_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-[var(--stator-fg)] stator-link-underline"
-                  >
-                    <span>Changelog & Releases</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </a>
-                </div>
-                <div className="flex items-center justify-between py-1">
-                  <span className="text-[var(--stator-fg-muted)]">Bug Reports & Ideas</span>
-                  <a
-                    href={STATOR_ISSUES_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-[var(--stator-fg)] stator-link-underline"
-                  >
-                    <span>Issue Tracker</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </a>
-                </div>
-                <div className="flex items-center justify-between py-1">
-                  <span className="text-[var(--stator-fg-muted)]">License</span>
-                  <a
-                    href={STATOR_LICENSE_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-[var(--stator-fg)] stator-link-underline"
-                  >
-                    <span>MIT License</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </a>
-                </div>
-              </div>
-
-              <div className="pt-2">
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    playUiSound('click');
-                    onLaunch({ kind: 'nav', nav: 'home' });
-                  }}
-                >
-                  Open Studio Dashboard
-                </Button>
+                ))}
               </div>
             </div>
 
-            {/* Right Column: Accessible Spring FAQ Accordion */}
+            {/* Right Column: Collapsed-by-Default FAQ Accordion */}
             <div className="lg:col-span-7 divide-y divide-[var(--stator-border)] border-y border-[var(--stator-border)]">
               {LANDING_FAQ_ITEMS.map((item) => {
                 const isOpen = openFaqId === item.id;
@@ -523,7 +487,7 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
                         playUiSound('tick');
                         setOpenFaqId(isOpen ? null : item.id);
                       }}
-                      className="w-full py-5 flex items-center justify-between gap-4 text-left cursor-pointer group"
+                      className="w-full py-4 flex items-center justify-between gap-4 text-left cursor-pointer group"
                     >
                       <span className="text-[15px] font-medium text-[var(--stator-fg)] group-hover:text-[var(--stator-fg-muted)] transition-colors">
                         {item.question}
@@ -535,7 +499,7 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({ onLaunch }) =>
                       />
                     </button>
                     <AccordionPanel open={isOpen}>
-                      <p className="pb-5 pr-8 text-[14px] leading-relaxed text-[var(--stator-fg-muted)]">
+                      <p className="pb-4 pr-8 text-[14px] leading-relaxed text-[var(--stator-fg-muted)]">
                         {item.answer}
                       </p>
                     </AccordionPanel>

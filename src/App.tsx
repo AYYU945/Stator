@@ -16,6 +16,7 @@ import { ToolsDirectoryModal } from './components/ToolsDirectoryModal.tsx';
 import { StudioShortcutsModal } from './components/studio/StudioShortcutsModal.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { StatusFooter } from './components/StatusFooter.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { LegalRoute, legalRouteToPath, parseLegalRoute } from './lib/links.ts';
 import {
   SharedMediaProvider,
@@ -27,9 +28,7 @@ import {
 import { UnifiedStudioBar, getUnifiedModeDirection } from './components/studio/UnifiedStudioBar.tsx';
 import { SharedMediaTray } from './components/studio/SharedMediaTray.tsx';
 import {
-  BootLoadingScreen,
   ErrorShakeBox,
-  FilmNoiseOverlay,
   RouteTransition,
   SectionProgressBar,
   WorkspaceSkeleton,
@@ -246,6 +245,13 @@ export default function App() {
     handleUndoClearQueue,
     handleUpdateTargetFormat,
     handleBatchUpdateFormat,
+    batchRenameRule,
+    setBatchRenameRule,
+    handleApplyBatchRename,
+    handleBulkSetFormatForItems,
+    handleApplyPresetToSelectedItems,
+    handleConvertSelected,
+    handleRemoveSelected,
     handleUpdatePresetSettings,
     handlePreviewPresetSettings,
     handleCommitPresetGesture,
@@ -671,8 +677,6 @@ export default function App() {
         onSwitchStudioMode={handleSwitchUnifiedMode}
         onToast={showToast}
       >
-      <BootLoadingScreen disabled={settings.motionPreference === 'reduced'} />
-      <FilmNoiseOverlay />
       <div className="min-h-screen bg-[var(--stator-bg)] text-[var(--stator-fg)] flex font-sans selection:bg-[var(--stator-cta-bg)] selection:text-[var(--stator-cta-fg)]">
         <input
           ref={globalFileInputRef}
@@ -698,14 +702,12 @@ export default function App() {
           }}
         />
 
-        <AnimatePresence mode="wait" initial={false}>
         {viewMode === 'landing' && legalRoute === 'none' ? (
           <motion.div
             key="stator-landing-shell"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             className="flex-1 min-w-0"
           >
             <LandingPage
@@ -732,10 +734,12 @@ export default function App() {
           key="stator-studio-shell"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
           className="flex-1 flex min-w-0 min-h-screen"
         >
+        <a href="#main-content" className="stator-skip-link">
+          Skip to main content
+        </a>
         {/* Persistent Left Navigation Sidebar */}
         <Sidebar
           activeNav={activeNav}
@@ -791,6 +795,7 @@ export default function App() {
             redoLabel={redoEditLabel}
             editHistoryPast={editHistoryPast}
             editHistoryFuture={editHistoryFuture}
+            snapshots={projectWorkspace.activeProject?.snapshots}
             onUndo={handleUndoEdit}
             onRedo={handleRedoEdit}
             onJumpToPastEdit={handleJumpToPastEdit}
@@ -798,6 +803,11 @@ export default function App() {
             onSaveSnapshot={
               projectWorkspace.activeProject
                 ? () => void projectWorkspace.createProjectSnapshot()
+                : undefined
+            }
+            onRestoreSnapshot={
+              projectWorkspace.activeProject
+                ? (snapId) => void projectWorkspace.restoreProjectSnapshot(snapId)
                 : undefined
             }
             onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
@@ -825,11 +835,15 @@ export default function App() {
             />
           )}
 
-          <main className="flex-1 flex flex-col min-w-0">
+          <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col min-w-0 focus:outline-none">
             <RouteTransition
               routeKey={legalRoute !== 'none' ? legalRoute : isStudioView ? 'studio' : activeNav}
               direction={routeDirection}
               className="flex-1 flex flex-col min-w-0"
+            >
+            <ErrorBoundary
+              scopeLabel={NAV_ITEMS.find((n) => n.id === activeNav)?.label || 'Workspace'}
+              resetKey={`${activeNav}:${legalRoute}`}
             >
             <Suspense fallback={<WorkspaceSkeleton />}>
             {legalRoute === 'privacy' ? (
@@ -927,6 +941,19 @@ export default function App() {
                   showToast(`Opened active media in ${label}`);
                 }}
                 onOpenShortcuts={() => setIsShortcutsOpen(true)}
+                batchRenameRule={batchRenameRule}
+                onChangeBatchRenameRule={setBatchRenameRule}
+                onApplyBatchRename={handleApplyBatchRename}
+                onBulkSetFormatForItems={handleBulkSetFormatForItems}
+                onApplyPresetToSelectedItems={handleApplyPresetToSelectedItems}
+                onConvertSelected={(ids) => void handleConvertSelected(ids)}
+                onRemoveSelected={handleRemoveSelected}
+                canUndo={canUndoEdit}
+                canRedo={canRedoEdit}
+                undoLabel={undoEditLabel}
+                redoLabel={redoEditLabel}
+                onUndo={handleUndoEdit}
+                onRedo={handleRedoEdit}
                 onToast={showToast}
               />
             ) : activeNav === 'gif-studio' ? (
@@ -1070,6 +1097,7 @@ export default function App() {
               />
             )}
             </Suspense>
+            </ErrorBoundary>
             </RouteTransition>
             {activeUnifiedMode && <SharedMediaTray defaultCollapsed={isStudioView} />}
           </main>
@@ -1078,7 +1106,6 @@ export default function App() {
         </div>
         </motion.div>
         )}
-        </AnimatePresence>
 
         <ExportCenterModal
           isOpen={isExportCenterOpen}
@@ -1086,6 +1113,9 @@ export default function App() {
           queue={queue}
           filenameTemplate={settings.filenameTemplate}
           onUpdateFilenameTemplate={(filenameTemplate) => updateSettings({ filenameTemplate })}
+          batchRenameRule={batchRenameRule}
+          onChangeBatchRenameRule={setBatchRenameRule}
+          onApplyBatchRename={handleApplyBatchRename}
           onConvertAll={() => void handleConvertAll()}
           onRetryItem={(id) => void handleStartConversion(id)}
           onExportZip={(preserveFolders) => void exportOutputsZip(undefined, preserveFolders)}

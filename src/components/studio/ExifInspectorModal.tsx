@@ -113,7 +113,7 @@ export const ExifInspectorModal: React.FC<ExifInspectorModalProps> = ({
               : 'bg-[#FAF9F7] dark:bg-[#141518]'
           }`}
         >
-          <span className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#292A2D] dark:text-[#F4F3F0]">
+          <span className="flex items-center gap-2 text-[11px] font-semibold text-[#292A2D] dark:text-[#F4F3F0]">
             {icon}
             {title}
           </span>

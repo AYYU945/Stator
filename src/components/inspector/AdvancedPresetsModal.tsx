@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Sliders,
@@ -13,6 +13,7 @@ import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { CustomSelect } from '../CustomSelect.tsx';
 import { PrecisionSlider, ToggleSwitch } from '../ui/Primitives.tsx';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.ts';
 
 export interface AdvancedPresetsModalProps {
   isOpen: boolean;
@@ -41,6 +42,8 @@ export const AdvancedPresetsModal: React.FC<AdvancedPresetsModalProps> = ({
     activeCategory === 'video' || activeCategory === 'audio' ? 'video' : 'image'
   );
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (isOpen) {
       setSettings(initialSettings);
@@ -52,14 +55,11 @@ export const AdvancedPresetsModal: React.FC<AdvancedPresetsModalProps> = ({
     }
   }, [isOpen, initialSettings, activeCategory]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  useDialogFocusTrap({
+    isOpen,
+    containerRef: dialogRef,
+    onClose,
+  });
 
   const handleSave = () => {
     playUiSound('click');
@@ -117,6 +117,8 @@ export const AdvancedPresetsModal: React.FC<AdvancedPresetsModalProps> = ({
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[3px]"
         >
           <motion.div
+            ref={dialogRef}
+            tabIndex={-1}
             initial={{ opacity: 0, y: 12, scale: 0.975 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.98 }}

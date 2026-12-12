@@ -12,6 +12,7 @@ import { STATOR_SPRING, STATOR_TRANSITION } from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
 import { SegmentedControl } from './ui/Primitives.tsx';
 import type { NavItemConfig } from './layout/Sidebar.tsx';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.ts';
 
 export interface ToolsDirectoryModalProps {
   isOpen: boolean;
@@ -35,21 +36,20 @@ export const ToolsDirectoryModal: React.FC<ToolsDirectoryModalProps> = ({
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'all' | 'video' | 'images' | 'audio' | 'workflows'>('all');
   const searchRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setQuery('');
     setCategory('all');
-    const t = window.setTimeout(() => searchRef.current?.focus(), 30);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.clearTimeout(t);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
+
+  useDialogFocusTrap({
+    isOpen,
+    containerRef: dialogRef,
+    initialFocusRef: searchRef,
+    onClose,
+  });
 
   const directoryTools = useMemo(() => {
     return tools.filter((t) => t.group === 'Media Tools' || t.group === 'Advanced');
@@ -60,11 +60,10 @@ export const ToolsDirectoryModal: React.FC<ToolsDirectoryModalProps> = ({
     return directoryTools.filter((item) => {
       const catOk =
         category === 'all' ||
-        (category === 'video' && (item.id === 'video' || item.id === 'gif-studio')) ||
-        (category === 'images' && item.id === 'images') ||
-        (category === 'audio' && item.id === 'audio') ||
-        (category === 'workflows' &&
-          ['converter', 'compressor', 'batch', 'quality-lab', 'pipelines', 'presets'].includes(item.id));
+        (category === 'video' && item.category === 'Video & Motion') ||
+        (category === 'images' && item.category === 'Images') ||
+        (category === 'audio' && item.category === 'Audio') ||
+        (category === 'workflows' && item.category === 'Workflows & Lab');
       const queryOk =
         !q ||
         item.label.toLowerCase().includes(q) ||
@@ -91,6 +90,8 @@ export const ToolsDirectoryModal: React.FC<ToolsDirectoryModalProps> = ({
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-[3px]"
         >
           <motion.div
+            ref={dialogRef}
+            tabIndex={-1}
             initial={{ opacity: 0, y: 12, scale: 0.975 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.98 }}

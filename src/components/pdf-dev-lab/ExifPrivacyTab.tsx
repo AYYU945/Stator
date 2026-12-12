@@ -18,6 +18,7 @@ import { scrubImageMetadataLocal } from '../../utils/qaPrivacyPdfEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 export interface ExifPrivacyTabProps {
   onOpenFileInStudio?: (file: File) => void;
@@ -118,7 +119,7 @@ export const ExifPrivacyTab: React.FC<ExifPrivacyTabProps> = ({
     return (
       <div className="space-y-1.5">
         <h4
-          className={`text-[11px] font-semibold uppercase tracking-wider ${
+          className={`text-[11px] font-semibold ${
             danger ? 'text-amber-500' : 'text-[var(--stator-fg-muted)]'
           }`}
         >
@@ -142,7 +143,15 @@ export const ExifPrivacyTab: React.FC<ExifPrivacyTabProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_330px] gap-5">
+    <LabDropZone
+      acceptKinds={['image']}
+      expectedLabel="JPEG, PNG, WebP, HEIC, or TIFF image"
+      onFilesDrop={(files) => {
+        if (files[0]) void loadAndInspect(files[0]);
+      }}
+      onInvalidDrop={onToast}
+      className="grid grid-cols-1 lg:grid-cols-[1fr_330px] gap-5"
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -363,6 +372,6 @@ export const ExifPrivacyTab: React.FC<ExifPrivacyTabProps> = ({
           )}
         </Button>
       </div>
-    </div>
+    </LabDropZone>
   );
 };

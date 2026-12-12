@@ -1,8 +1,9 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Keyboard, X } from 'lucide-react';
 import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.ts';
 
 export interface StudioShortcutsModalProps {
   isOpen: boolean;
@@ -61,17 +62,13 @@ export const StudioShortcutsModal: React.FC<StudioShortcutsModalProps> = ({
   isOpen,
   onClose,
 }) => {
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogFocusTrap({
+    isOpen,
+    containerRef: dialogRef,
+    onClose,
+  });
 
   return (
     <AnimatePresence>
@@ -93,6 +90,8 @@ export const StudioShortcutsModal: React.FC<StudioShortcutsModalProps> = ({
           />
 
           <motion.div
+            ref={dialogRef}
+            tabIndex={-1}
             initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
@@ -148,7 +147,7 @@ export const StudioShortcutsModal: React.FC<StudioShortcutsModalProps> = ({
                           {item.keys.map((k) => (
                             <kbd
                               key={k}
-                              className="px-1.5 py-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] font-mono text-[10px] text-[var(--stator-fg)] whitespace-nowrap"
+                              className="px-1.5 py-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] font-mono text-[11px] text-[var(--stator-fg)] whitespace-nowrap"
                             >
                               {k}
                             </kbd>

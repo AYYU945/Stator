@@ -15,6 +15,7 @@ import {
   Search,
   Send,
 } from 'lucide-react';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 import {
   clamp01,
   getNextStepNumber,
@@ -334,7 +335,15 @@ export const MarkupStudioTab: React.FC<MarkupStudioTabProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5">
+    <LabDropZone
+      acceptKinds={['image']}
+      expectedLabel="PNG, JPEG, WebP, or AVIF image"
+      onFilesDrop={(files) => {
+        if (files[0]) void loadImage(files[0]);
+      }}
+      onInvalidDrop={onToast}
+      className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5"
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -637,6 +646,6 @@ export const MarkupStudioTab: React.FC<MarkupStudioTabProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </LabDropZone>
   );
 };

@@ -89,6 +89,12 @@ export function drawWatermarkLayer(
     return;
   }
 
+  const hasCustomCoords =
+    typeof watermark.customX === 'number' &&
+    typeof watermark.customY === 'number' &&
+    Number.isFinite(watermark.customX) &&
+    Number.isFinite(watermark.customY);
+
   // LOGO IMAGE MODE
   if (mode === 'logo' && logoSource) {
     const targetMax = Math.max(32, Math.round(minSide * 0.18 * scale));
@@ -96,27 +102,34 @@ export function drawWatermarkLayer(
     let x = width - margin - dw;
     let y = height - margin - dh;
 
-    switch (watermark.position) {
-      case 'top-left':
-        x = margin;
-        y = margin;
-        break;
-      case 'top-right':
-        x = width - margin - dw;
-        y = margin;
-        break;
-      case 'bottom-left':
-        x = margin;
-        y = height - margin - dh;
-        break;
-      case 'center':
-        x = (width - dw) / 2;
-        y = (height - dh) / 2;
-        break;
-      default:
-        x = width - margin - dw;
-        y = height - margin - dh;
-        break;
+    if (hasCustomCoords) {
+      const cx = Math.max(0.05, Math.min(0.95, watermark.customX!)) * width;
+      const cy = Math.max(0.05, Math.min(0.95, watermark.customY!)) * height;
+      x = Math.max(4, Math.min(width - dw - 4, cx - dw / 2));
+      y = Math.max(4, Math.min(height - dh - 4, cy - dh / 2));
+    } else {
+      switch (watermark.position) {
+        case 'top-left':
+          x = margin;
+          y = margin;
+          break;
+        case 'top-right':
+          x = width - margin - dw;
+          y = margin;
+          break;
+        case 'bottom-left':
+          x = margin;
+          y = height - margin - dh;
+          break;
+        case 'center':
+          x = (width - dw) / 2;
+          y = (height - dh) / 2;
+          break;
+        default:
+          x = width - margin - dw;
+          y = height - margin - dh;
+          break;
+      }
     }
 
     ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
@@ -135,32 +148,38 @@ export function drawWatermarkLayer(
     let y = height - margin - baseFontSize / 2;
     let align: CanvasTextAlign = 'right';
 
-    switch (watermark.position) {
-      case 'top-left':
-        x = margin;
-        y = margin + baseFontSize / 2;
-        align = 'left';
-        break;
-      case 'top-right':
-        x = width - margin;
-        y = margin + baseFontSize / 2;
-        align = 'right';
-        break;
-      case 'bottom-left':
-        x = margin;
-        y = height - margin - baseFontSize / 2;
-        align = 'left';
-        break;
-      case 'center':
-        x = width / 2;
-        y = height / 2;
-        align = 'center';
-        break;
-      default:
-        x = width - margin;
-        y = height - margin - baseFontSize / 2;
-        align = 'right';
-        break;
+    if (hasCustomCoords) {
+      x = Math.max(0.05, Math.min(0.95, watermark.customX!)) * width;
+      y = Math.max(0.05, Math.min(0.95, watermark.customY!)) * height;
+      align = 'center';
+    } else {
+      switch (watermark.position) {
+        case 'top-left':
+          x = margin;
+          y = margin + baseFontSize / 2;
+          align = 'left';
+          break;
+        case 'top-right':
+          x = width - margin;
+          y = margin + baseFontSize / 2;
+          align = 'right';
+          break;
+        case 'bottom-left':
+          x = margin;
+          y = height - margin - baseFontSize / 2;
+          align = 'left';
+          break;
+        case 'center':
+          x = width / 2;
+          y = height / 2;
+          align = 'center';
+          break;
+        default:
+          x = width - margin;
+          y = height - margin - baseFontSize / 2;
+          align = 'right';
+          break;
+      }
     }
 
     ctx.textAlign = align;

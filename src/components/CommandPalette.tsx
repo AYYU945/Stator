@@ -18,7 +18,9 @@ import {
   Settings,
   HelpCircle,
   FolderOpen,
-  Sparkles,
+  Palette,
+  Eraser,
+  Globe,
   Zap,
   Sun,
   Moon,
@@ -39,7 +41,6 @@ import {
   Gauge,
   Clapperboard,
   Mic,
-  Palette,
   LayoutGrid,
   PictureInPicture2,
   AudioWaveform,
@@ -58,6 +59,7 @@ import { AudioLabTabId } from './AudioLabPanel.tsx';
 import { PdfDevLabTabId } from './PdfDevLabPanel.tsx';
 import { STATOR_SPRING, STATOR_TRANSITION } from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.ts';
 import {
   LegalRoute,
   STATOR_ISSUES_URL,
@@ -151,7 +153,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: 'images', label: 'Open Image Studio', icon: <ImageIcon className="w-4 h-4" />, kw: 'image crop resize watermark icon' },
       { id: 'audio', label: 'Open Audio Studio', icon: <Music className="w-4 h-4" />, kw: 'audio waveform lufs silence eq' },
       { id: 'gif-studio', label: 'Open GIF & Animation Studio', icon: <Film className="w-4 h-4" />, kw: 'gif webp sprite animation' },
-      { id: 'design-lab', label: 'Open Design Lab (BG Remover, Markup, Color Grade, Trace & QR)', icon: <Sparkles className="w-4 h-4" />, kw: 'design lab background remover markup annotate color grade curves lut histogram vector svg trace qr mockup collage palette' },
+      { id: 'design-lab', label: 'Open Design Lab (BG Remover, Markup, Color Grade, Trace & QR)', icon: <Palette className="w-4 h-4" />, kw: 'design lab background remover markup annotate color grade curves lut histogram vector svg trace qr mockup collage palette' },
       { id: 'motion-lab', label: 'Open Motion Lab (Clip Merger, SRT Editor, Captions, Storyboard, PiP)', icon: <Clapperboard className="w-4 h-4" />, kw: 'motion lab clip merger video merge srt vtt subtitle timed text storyboard pip split screen waveform' },
       { id: 'audio-lab', label: 'Open Audio Workshop (Voice Recorder, Spectrogram & 10-Band EQ, Pitch)', icon: <Mic className="w-4 h-4" />, kw: 'audio workshop mic voice recorder spectrogram eq equalizer bpm silence splitter pitch tempo loop ringtone' },
       { id: 'pdf-dev-lab', label: 'Open PDF & Dev Lab (PDF Sign/Compose, EXIF Privacy, Image Diff, Assets)', icon: <FileText className="w-4 h-4" />, kw: 'pdf merge split sign watermark images to pdf exif gps scrub privacy image diff qa base64 lqip srcset probe lufs analyzer' },
@@ -171,7 +173,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               label: 'View Landing Page & Product Overview',
               section: 'Navigation' as const,
               keywords: 'landing page overview intro marketing welcome showcase',
-              icon: <Sparkles className="w-4 h-4" />,
+              icon: <Globe className="w-4 h-4" />,
               onSelect: () => onOpenLandingPage(),
             },
           ]
@@ -252,7 +254,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               label: 'Image Background Remover (Smart Cutout & Brush)',
               section: 'Navigation' as const,
               keywords: 'remove background transparent cutout png alpha erase restore brush despill',
-              icon: <Sparkles className="w-4 h-4" />,
+              icon: <Eraser className="w-4 h-4" />,
               onSelect: () => onOpenDesignLabTab('bg-remover'),
             },
             {
@@ -462,7 +464,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         label: 'Load Sample Test Media',
         section: 'Studio & Files',
         keywords: 'demo test synthetic sample wav png',
-        icon: <Sparkles className="w-4 h-4" />,
+        icon: <FolderOpen className="w-4 h-4" />,
         onSelect: onLoadSamples,
       },
       {
@@ -625,6 +627,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     );
   }, [actions, query]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogFocusTrap({
+    isOpen,
+    containerRef: dialogRef,
+    initialFocusRef: inputRef,
+    onClose,
+  });
+
   useEffect(() => {
     setSelectedIndex(0);
   }, [query, filtered.length]);
@@ -632,10 +643,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      } else if (e.key === 'ArrowDown') {
+      if (e.key === 'ArrowDown') {
         e.preventDefault();
         setSelectedIndex((prev) => (filtered.length ? (prev + 1) % filtered.length : 0));
       } else if (e.key === 'ArrowUp') {
@@ -660,6 +668,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, filtered, selectedIndex, onClose]);
 
+  const activeOptionId = filtered[selectedIndex]
+    ? `stator-cmd-opt-${filtered[selectedIndex].id}`
+    : undefined;
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -677,29 +689,41 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/55 backdrop-blur-[3px]"
         >
           <motion.div
+            ref={dialogRef}
+            tabIndex={-1}
             initial={{ opacity: 0, y: -12, scale: 0.975 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.98 }}
             transition={STATOR_SPRING.sheet}
             className="w-full max-w-lg rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] stator-modal-sheet overflow-hidden"
           >
-            <div className="px-4 py-3 border-b border-[var(--stator-border)] flex items-center gap-3">
-              <Search className="w-4 h-4 text-[var(--stator-fg-subtle)] shrink-0" />
+            <div className="px-4 py-3 border-b border-[var(--stator-border)] flex items-center gap-3 focus-within:bg-[var(--stator-surface-2)]/40 transition-colors">
+              <Search className="w-4 h-4 text-[var(--stator-fg-subtle)] shrink-0" aria-hidden="true" />
               <input
                 ref={inputRef}
                 type="text"
+                role="combobox"
+                aria-expanded={true}
+                aria-autocomplete="list"
+                aria-controls="stator-cmd-listbox"
+                aria-activedescendant={activeOptionId}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Jump to project, tool, pipeline, or export…"
                 aria-label="Search commands"
-                className="w-full bg-transparent text-sm text-[var(--stator-fg)] placeholder:text-[var(--stator-fg-subtle)] focus:outline-none"
+                className="w-full px-1.5 py-0.5 rounded bg-transparent text-sm text-[var(--stator-fg)] placeholder:text-[var(--stator-fg-subtle)]"
               />
-              <kbd className="text-[10px] font-mono text-[var(--stator-fg-subtle)] px-1.5 py-0.5 rounded border border-[var(--stator-border)] bg-[var(--stator-surface-2)] shrink-0">
+              <kbd className="text-[11px] font-mono text-[var(--stator-fg-subtle)] px-1.5 py-0.5 rounded border border-[var(--stator-border)] bg-[var(--stator-surface-2)] shrink-0">
                 ESC
               </kbd>
             </div>
 
-            <div className="max-h-[360px] overflow-y-auto p-1.5 space-y-0.5">
+            <div
+              id="stator-cmd-listbox"
+              role="listbox"
+              aria-label="Workspace commands"
+              className="max-h-[360px] overflow-y-auto p-1.5 space-y-0.5"
+            >
               {filtered.length === 0 ? (
                 <p className="py-8 text-center text-xs text-[var(--stator-fg-muted)]">
                   No matching workspace commands
@@ -707,6 +731,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               ) : (
                 filtered.map((action, idx) => {
                   const isHighlighted = idx === selectedIndex;
+                  const optionId = `stator-cmd-opt-${action.id}`;
                   const inner = (
                     <>
                       {isHighlighted && (
@@ -732,14 +757,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         </span>
                       </div>
                       <div className="relative z-10 flex items-center gap-2 shrink-0">
-                        <span className="text-[10px] text-[var(--stator-fg-subtle)]">
+                        <span className="text-[11px] text-[var(--stator-fg-subtle)]">
                           {action.section}
                         </span>
                         {action.href ? (
                           <ExternalLink className="w-3 h-3 text-[var(--stator-fg-muted)]" />
                         ) : (
                           action.shortcut && (
-                            <span className="font-mono text-[10px] text-[var(--stator-fg-muted)] px-1.5 py-0.5 rounded border border-[var(--stator-border)] bg-[var(--stator-surface)]">
+                            <span className="font-mono text-[11px] text-[var(--stator-fg-muted)] px-1.5 py-0.5 rounded border border-[var(--stator-border)] bg-[var(--stator-surface)]">
                               {action.shortcut}
                             </span>
                           )
@@ -752,6 +777,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     return (
                       <a
                         key={action.id}
+                        id={optionId}
+                        role="option"
+                        aria-selected={isHighlighted}
                         data-cmd-id={action.id}
                         href={action.href}
                         target="_blank"
@@ -768,6 +796,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   return (
                     <button
                       key={action.id}
+                      id={optionId}
+                      role="option"
+                      aria-selected={isHighlighted}
                       type="button"
                       onMouseEnter={() => setSelectedIndex(idx)}
                       onClick={() => {

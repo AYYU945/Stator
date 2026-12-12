@@ -79,7 +79,7 @@ export const RepairToolTab: React.FC<RepairToolTabProps> = ({ handoff, onToast }
   };
 
   return (
-    <section className="rounded-xl overflow-hidden border border-[#313338] bg-[#101112] text-[#F4F3F0] stator-surface-elevated">
+    <section className="rounded-xl overflow-hidden border border-[var(--stator-border)] bg-[var(--stator-surface)] text-[var(--stator-fg)] stator-surface-elevated">
       <input
         ref={inputRef}
         type="file"
@@ -92,10 +92,10 @@ export const RepairToolTab: React.FC<RepairToolTabProps> = ({ handoff, onToast }
         }}
       />
 
-      <div className="px-4 sm:px-5 py-3 border-b border-[#313338] bg-[#1B1C1F] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs font-mono text-[#B4B5B8]">
-          <Wrench className="w-3.5 h-3.5 text-[#F4F3F0]" />
-          <span className="text-[#F4F3F0] font-medium">
+      <div className="px-4 sm:px-5 py-3 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs font-mono text-[var(--stator-fg-muted)]">
+          <Wrench className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
+          <span className="text-[var(--stator-fg)] font-medium">
             {sourceFile ? sourceFile.name : 'Corrupted GIF & Video Repair'}
           </span>
           {sourceFile && (
@@ -109,7 +109,7 @@ export const RepairToolTab: React.FC<RepairToolTabProps> = ({ handoff, onToast }
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs font-medium text-[#F4F3F0] inline-flex items-center gap-1.5 cursor-pointer"
+          className="h-7 px-2.5 rounded bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
         >
           <Upload className="w-3 h-3" />
           <span>{sourceFile ? 'Choose Another File' : 'Select Damaged File'}</span>
@@ -128,13 +128,13 @@ export const RepairToolTab: React.FC<RepairToolTabProps> = ({ handoff, onToast }
             }}
             role="button"
             tabIndex={0}
-            className="border border-dashed border-[#46484F] hover:border-[#EEEDE9] rounded-xl py-14 px-4 text-center cursor-pointer bg-[#1B1C1F]/60"
+            className="border border-dashed border-[var(--stator-border-control)] hover:border-[var(--stator-fg-muted)] rounded-xl py-14 px-4 text-center cursor-pointer bg-[var(--stator-surface-2)]/60"
           >
-            <Wrench className="w-6 h-6 mx-auto text-[#B4B5B8] mb-2" />
-            <p className="text-base font-semibold text-[#F4F3F0]">
+            <Wrench className="w-6 h-6 mx-auto text-[var(--stator-fg-muted)] mb-2" />
+            <p className="text-base font-semibold text-[var(--stator-fg)]">
               Drop a broken, truncated, or glitching GIF, WebP, APNG, or video
             </p>
-            <p className="text-xs text-[#B4B5B8] mt-1.5 max-w-lg mx-auto">
+            <p className="text-xs text-[var(--stator-fg-muted)] mt-1.5 max-w-lg mx-auto">
               Re-decodes salvageable frames using error-tolerant FFmpeg flags, discards corrupt packets, regenerates clean timestamps/palettes, and writes a fresh compliant container locally.
             </p>
           </div>
@@ -148,22 +148,22 @@ export const RepairToolTab: React.FC<RepairToolTabProps> = ({ handoff, onToast }
             )}
 
             {isRepairing && (
-              <div className="p-4 rounded-xl bg-[#1B1C1F] border border-[#313338] space-y-2">
+              <div className="p-4 rounded-xl bg-[var(--stator-surface-2)] border border-[var(--stator-border)] space-y-2">
                 <div className="flex items-center justify-between text-xs font-mono tabular-nums">
                   <span className="inline-flex items-center gap-2">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#B4B5B8]" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--stator-fg-muted)]" />
                     <span>Scanning &amp; rebuilding stream…</span>
                   </span>
                   <span>{progress}%</span>
                 </div>
-                <ProgressBar percent={progress} active heightClass="h-1.5" className="!bg-[#101112] !border-[#313338]" />
+                <ProgressBar percent={progress} active heightClass="h-1.5" className="!bg-[var(--stator-surface-2)] !border-[var(--stator-border)]" />
               </div>
             )}
 
             {result && !isRepairing && (
-              <div className="p-4 rounded-xl bg-[#1B1C1F] border border-[#313338] flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="p-4 rounded-xl bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div className="flex items-center gap-4 min-w-0">
-                  <div className="w-28 h-24 rounded-lg stator-checkerboard border border-[#313338] flex items-center justify-center overflow-hidden shrink-0">
+                  <div className="w-28 h-24 rounded-lg stator-checkerboard border border-[var(--stator-border)] flex items-center justify-center overflow-hidden shrink-0">
                     {targetFormat === 'MP4' ? (
                       <video src={result.url} controls className="w-full h-full object-contain bg-black" />
                     ) : (
@@ -171,14 +171,14 @@ export const RepairToolTab: React.FC<RepairToolTabProps> = ({ handoff, onToast }
                     )}
                   </div>
                   <div className="min-w-0">
-                    <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-emerald-400 inline-flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono text-[var(--stator-success)] inline-flex items-center gap-1.5">
                       <AnimatedCheckmark className="w-3.5 h-3.5" />
                       <span>Salvage Complete</span>
                     </span>
-                    <p className="text-sm font-medium text-[#F4F3F0] truncate mt-0.5">
+                    <p className="text-sm font-medium text-[var(--stator-fg)] truncate mt-0.5">
                       {result.outputName}
                     </p>
-                    <p className="text-xs font-mono tabular-nums text-[#B4B5B8] mt-0.5">
+                    <p className="text-xs font-mono tabular-nums text-[var(--stator-fg-muted)] mt-0.5">
                       {result.diagnostics} · {formatFileSize(result.sizeBytes)}
                     </p>
                   </div>
@@ -193,7 +193,7 @@ export const RepairToolTab: React.FC<RepairToolTabProps> = ({ handoff, onToast }
                           new File([result.blob], result.outputName, { type: result.blob.type })
                         )
                       }
-                      className="h-8 px-3 rounded-lg bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs text-[#F4F3F0] inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 px-3 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Sliders className="w-3.5 h-3.5" />
                       <span>Optimize</span>
@@ -202,7 +202,7 @@ export const RepairToolTab: React.FC<RepairToolTabProps> = ({ handoff, onToast }
                   <a
                     href={result.url}
                     download={result.outputName}
-                    className="h-8 px-3.5 rounded-lg bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-xs font-medium inline-flex items-center gap-1.5"
+                    className="h-8 px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Download Repaired</span>
@@ -214,9 +214,9 @@ export const RepairToolTab: React.FC<RepairToolTabProps> = ({ handoff, onToast }
         )}
       </div>
 
-      <div className="px-4 sm:px-5 py-3.5 border-t border-[#313338] bg-[#1B1C1F] flex flex-wrap items-center justify-between gap-4">
+      <div className="px-4 sm:px-5 py-3.5 border-t border-[var(--stator-border)] bg-[var(--stator-surface-2)] flex flex-wrap items-center justify-between gap-4">
         <div className="w-72">
-          <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">
+          <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
             Rebuild Clean Container As
           </label>
           <SegmentedControl<'GIF' | 'WEBP' | 'APNG' | 'MP4'>

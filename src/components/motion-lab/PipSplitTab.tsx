@@ -8,6 +8,7 @@ import {
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useSharedMedia } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 export interface PipSplitTabProps {
   onOpenFileInStudio?: (file: File) => void;
@@ -80,7 +81,29 @@ export const PipSplitTab: React.FC<PipSplitTabProps> = ({
   const isPip = layout.startsWith('pip-');
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5">
+    <LabDropZone
+      acceptKinds={['video']}
+      expectedLabel="MP4, MOV, or WebM video"
+      onFilesDrop={(files) => {
+        if (files.length >= 2) {
+          sharedMedia?.registerFiles([files[0], files[1]], true);
+          setMainFile(files[0]);
+          setSecondaryFile(files[1]);
+          setResult(null);
+        } else if (files[0]) {
+          if (!mainFile) {
+            sharedMedia?.registerFiles([files[0]], true);
+            setMainFile(files[0]);
+          } else {
+            sharedMedia?.registerFiles([files[0]], false);
+            setSecondaryFile(files[0]);
+          }
+          setResult(null);
+        }
+      }}
+      onInvalidDrop={onToast}
+      className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5"
+    >
       <input
         ref={mainInputRef}
         type="file"
@@ -120,16 +143,16 @@ export const PipSplitTab: React.FC<PipSplitTabProps> = ({
           <button
             type="button"
             onClick={() => mainInputRef.current?.click()}
-            className="rounded-xl bg-[#101112] border border-[#313338] hover:border-[#EEEDE9] p-4 text-left transition-colors cursor-pointer space-y-1.5"
+            className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] hover:border-[var(--stator-fg-muted)] p-4 text-left transition-colors cursor-pointer space-y-1.5"
           >
-            <div className="flex items-center justify-between text-[11px] font-mono text-[#9A9DA6]">
+            <div className="flex items-center justify-between text-[11px] font-mono text-[var(--stator-fg-muted)]">
               <span>TRACK A · BASE</span>
-              <Upload className="w-3.5 h-3.5 text-[#EEEDE9]" />
+              <Upload className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
             </div>
-            <p className="text-xs font-medium text-white truncate">
+            <p className="text-xs font-medium text-[var(--stator-fg)] truncate">
               {mainFile ? mainFile.name : 'Select Primary Video'}
             </p>
-            <p className="text-[11px] text-[#9A9DA6]">
+            <p className="text-[11px] text-[var(--stator-fg-muted)]">
               {mainFile
                 ? `${(mainFile.size / (1024 * 1024)).toFixed(2)} MB`
                 : 'Background canvas or Left / Top pane'}
@@ -139,16 +162,16 @@ export const PipSplitTab: React.FC<PipSplitTabProps> = ({
           <button
             type="button"
             onClick={() => secInputRef.current?.click()}
-            className="rounded-xl bg-[#101112] border border-[#313338] hover:border-[#EEEDE9] p-4 text-left transition-colors cursor-pointer space-y-1.5"
+            className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] hover:border-[var(--stator-fg-muted)] p-4 text-left transition-colors cursor-pointer space-y-1.5"
           >
-            <div className="flex items-center justify-between text-[11px] font-mono text-[#9A9DA6]">
+            <div className="flex items-center justify-between text-[11px] font-mono text-[var(--stator-fg-muted)]">
               <span>TRACK B · OVERLAY</span>
-              <Upload className="w-3.5 h-3.5 text-[#EEEDE9]" />
+              <Upload className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
             </div>
-            <p className="text-xs font-medium text-white truncate">
+            <p className="text-xs font-medium text-[var(--stator-fg)] truncate">
               {secondaryFile ? secondaryFile.name : 'Select Secondary Video'}
             </p>
-            <p className="text-[11px] text-[#9A9DA6]">
+            <p className="text-[11px] text-[var(--stator-fg-muted)]">
               {secondaryFile
                 ? `${(secondaryFile.size / (1024 * 1024)).toFixed(2)} MB`
                 : 'PiP webcam inset or Right / Bottom pane'}
@@ -157,19 +180,19 @@ export const PipSplitTab: React.FC<PipSplitTabProps> = ({
         </div>
 
         {/* Layout Diagram / Output Player */}
-        <div className="rounded-xl bg-[#101112] border border-[#313338] p-4 flex-1 flex flex-col items-center justify-center min-h-[290px]">
+        <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 flex-1 flex flex-col items-center justify-center min-h-[290px]">
           {result ? (
             <video
               src={result.url}
               controls
-              className="max-w-full max-h-[340px] rounded-lg border border-[#313338]"
+              className="max-w-full max-h-[340px] rounded-lg border border-[var(--stator-border)]"
             />
           ) : (
             <div className="w-full max-w-[380px] space-y-3 text-center">
-              <div className="aspect-video rounded-lg bg-[#1B1C1F] border border-[#313338] relative overflow-hidden">
+              <div className="aspect-video rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] relative overflow-hidden">
                 {layout === 'split-h' ? (
                   <div className="grid grid-cols-2 h-full">
-                    <div className="border-r border-[#313338] flex items-center justify-center text-[11px] font-mono text-[#9A9DA6]">
+                    <div className="border-r border-[var(--stator-border)] flex items-center justify-center text-[11px] font-mono text-[var(--stator-fg-muted)]">
                       VIDEO A
                     </div>
                     <div className="flex items-center justify-center text-[11px] font-mono text-white bg-[#23252A]">
@@ -178,7 +201,7 @@ export const PipSplitTab: React.FC<PipSplitTabProps> = ({
                   </div>
                 ) : layout === 'split-v' ? (
                   <div className="grid grid-rows-2 h-full">
-                    <div className="border-b border-[#313338] flex items-center justify-center text-[11px] font-mono text-[#9A9DA6]">
+                    <div className="border-b border-[var(--stator-border)] flex items-center justify-center text-[11px] font-mono text-[var(--stator-fg-muted)]">
                       VIDEO A
                     </div>
                     <div className="flex items-center justify-center text-[11px] font-mono text-white bg-[#23252A]">
@@ -187,12 +210,12 @@ export const PipSplitTab: React.FC<PipSplitTabProps> = ({
                   </div>
                 ) : (
                   <>
-                    <div className="absolute inset-0 flex items-center justify-center text-[11px] font-mono text-[#9A9DA6]">
+                    <div className="absolute inset-0 flex items-center justify-center text-[11px] font-mono text-[var(--stator-fg-muted)]">
                       VIDEO A (BASE)
                     </div>
                     <div
                       style={{ width: `${pipScalePct}%` }}
-                      className={`absolute aspect-video rounded border border-[#EEEDE9]/70 bg-[#2A2C32] flex items-center justify-center text-[10px] font-mono text-white ${
+                      className={`absolute aspect-video rounded border border-[var(--stator-cta-bg)]/70 bg-[#2A2C32] flex items-center justify-center text-[10px] font-mono text-white ${
                         layout === 'pip-tl'
                           ? 'top-2.5 left-2.5'
                           : layout === 'pip-tr'
@@ -207,7 +230,7 @@ export const PipSplitTab: React.FC<PipSplitTabProps> = ({
                   </>
                 )}
               </div>
-              <p className="text-xs text-[#9A9DA6]">
+              <p className="text-xs text-[var(--stator-fg-muted)]">
                 Load both videos and click Compose to render locally with FFmpeg filter graphs.
               </p>
             </div>
@@ -395,6 +418,6 @@ export const PipSplitTab: React.FC<PipSplitTabProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </LabDropZone>
   );
 };

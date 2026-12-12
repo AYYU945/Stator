@@ -13,6 +13,7 @@ import {
   Code2,
   ExternalLink,
   Volume2,
+  Check,
 } from 'lucide-react';
 import { StatorSettings } from '../types/settings.ts';
 import { ThemeMode } from '../lib/theme.ts';
@@ -64,11 +65,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     cachedAssetCount: number;
   } | null>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const saveTimerRef = React.useRef<number | null>(null);
 
   useEffect(() => {
     probeBrowserCapabilities().then(setCaps);
     getProjectStorageFootprint().then(setFootprint);
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
   }, []);
+
+  const updateSettingsWithFeedback = (patch: Partial<StatorSettings>) => {
+    onUpdateSettings(patch);
+    setJustSaved(true);
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => setJustSaved(false), 2000);
+  };
 
   const requestPersistentStorage = async () => {
     if (!navigator.storage?.persist) {
@@ -91,24 +104,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <p className="text-xs font-medium text-[var(--stator-fg-muted)] mb-1">
             Local workspace preferences
           </p>
-          <h2 className="text-2xl font-semibold tracking-tight text-[var(--stator-fg)]">Settings</h2>
+          <h1 className="text-2xl font-semibold tracking-tight text-[var(--stator-fg)]">Settings</h1>
           <p className="text-xs sm:text-sm text-[var(--stator-fg-muted)] mt-1">
             Configure themes, studio layout defaults, naming templates, worker concurrency, and local IndexedDB privacy.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            onResetSettings();
-            onThemeChange('system');
-            onToast('Restored default Stator settings');
-          }}
-          className="h-9 px-3.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Reset Defaults</span>
-        </button>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <AnimatePresence>
+            {justSaved && (
+              <motion.span
+                initial={{ opacity: 0, y: 2 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -2 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--stator-success-soft)] text-[var(--stator-success)] text-xs font-medium"
+              >
+                <Check className="w-3.5 h-3.5 shrink-0" />
+                <span>Saved locally</span>
+              </motion.span>
+            )}
+          </AnimatePresence>
+          <button
+            type="button"
+            onClick={() => {
+              onResetSettings();
+              onThemeChange('system');
+              onToast('Restored default Stator settings');
+            }}
+            className="h-9 px-3.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-all active:scale-[0.98]"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Defaults</span>
+          </button>
+        </div>
       </div>
 
       {/* 1. Appearance */}
@@ -131,7 +162,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               value={theme}
               onChange={(next) => {
                 onThemeChange(next);
-                onUpdateSettings({ theme: next });
+                updateSettingsWithFeedback({ theme: next });
               }}
               options={[
                 { value: 'system', label: 'System' },
@@ -151,7 +182,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               fullWidth
               ariaLabel="Interface Density"
               value={settings.density}
-              onChange={(next) => onUpdateSettings({ density: next })}
+              onChange={(next) => updateSettingsWithFeedback({ density: next })}
               options={[
                 { value: 'comfortable', label: 'Comfortable' },
                 { value: 'compact', label: 'Compact' },
@@ -166,7 +197,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <select
               id="stator-fontscale-select"
               value={settings.fontScale}
-              onChange={(e) => onUpdateSettings({ fontScale: Number(e.target.value) as any })}
+              onChange={(e) => updateSettingsWithFeedback({ fontScale: Number(e.target.value) as any })}
               className="w-full h-10 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] cursor-pointer"
             >
               <option value={95}>95%</option>
@@ -194,7 +225,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               id="stator-filename-template"
               type="text"
               value={settings.filenameTemplate}
-              onChange={(e) => onUpdateSettings({ filenameTemplate: e.target.value })}
+              onChange={(e) => updateSettingsWithFeedback({ filenameTemplate: e.target.value })}
               placeholder="{name}"
               className="w-full h-9 px-3 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
             />
@@ -210,7 +241,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <select
               id="stator-compression-goal"
               value={settings.defaultCompressionGoal}
-              onChange={(e) => onUpdateSettings({ defaultCompressionGoal: e.target.value as any })}
+              onChange={(e) => updateSettingsWithFeedback({ defaultCompressionGoal: e.target.value as any })}
               className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
             >
               <option value="smaller">Smaller File</option>
@@ -230,7 +261,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <ToggleSwitch
               checked={settings.autosaveProjects}
-              onChange={(v) => onUpdateSettings({ autosaveProjects: v })}
+              onChange={(v) => updateSettingsWithFeedback({ autosaveProjects: v })}
               ariaLabel="Autosave local projects"
             />
           </div>
@@ -244,7 +275,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <ToggleSwitch
               checked={settings.showCheckerboardDefault}
-              onChange={(v) => onUpdateSettings({ showCheckerboardDefault: v })}
+              onChange={(v) => updateSettingsWithFeedback({ showCheckerboardDefault: v })}
               ariaLabel="Show alpha checkerboard grid"
             />
           </div>
@@ -259,7 +290,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <ToggleSwitch
               checked={settings.defaultStripMetadata}
               onChange={(v) => {
-                onUpdateSettings({ defaultStripMetadata: v });
+                updateSettingsWithFeedback({ defaultStripMetadata: v });
                 saveGlobalPreset({ ...getStoredGlobalPreset(), stripExif: v });
               }}
               ariaLabel="Strip EXIF and container metadata by default"
@@ -275,7 +306,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <ToggleSwitch
               checked={settings.defaultNormalizeAudio}
-              onChange={(v) => onUpdateSettings({ defaultNormalizeAudio: v })}
+              onChange={(v) => updateSettingsWithFeedback({ defaultNormalizeAudio: v })}
               ariaLabel="Normalize audio to -16 LUFS by default"
             />
           </div>
@@ -298,7 +329,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               id="stator-video-engine"
               value={settings.preferredVideoEngine || 'auto'}
               onChange={(e) =>
-                onUpdateSettings({
+                updateSettingsWithFeedback({
                   preferredVideoEngine: e.target.value as 'auto' | 'webcodecs' | 'ffmpeg',
                 })
               }
@@ -319,7 +350,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               max={4}
               value={settings.maxImageWorkers}
               defaultValueForReset={3}
-              onChange={(nextVal) => onUpdateSettings({ maxImageWorkers: nextVal })}
+              onChange={(nextVal) => updateSettingsWithFeedback({ maxImageWorkers: nextVal })}
               className="w-full"
             />
           </div>
@@ -334,14 +365,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               step={5}
               value={settings.cacheSmallMediaThresholdMb}
               defaultValueForReset={20}
-              onChange={(nextVal) => onUpdateSettings({ cacheSmallMediaThresholdMb: nextVal })}
+              onChange={(nextVal) => updateSettingsWithFeedback({ cacheSmallMediaThresholdMb: nextVal })}
               className="w-full"
             />
           </div>
         </div>
 
-        {caps && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-[var(--stator-border)] text-[11px] font-mono">
+        {caps ? (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.16 }}
+            className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-[var(--stator-border)] text-[11px] font-mono"
+          >
             {[
               { label: 'COOP/COEP MT', ok: caps.crossOriginIsolated && caps.sharedArrayBuffer },
               { label: 'OffscreenCanvas', ok: caps.offscreenCanvas },
@@ -363,6 +399,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
                 <span className="truncate text-[var(--stator-fg)]">{diag.label}</span>
               </div>
+            ))}
+          </motion.div>
+        ) : (
+          <div
+            aria-label="Probing browser capabilities"
+            className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-[var(--stator-border)]"
+          >
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="h-8 rounded-lg stator-skeleton border border-[var(--stator-border)]"
+              />
             ))}
           </div>
         )}
@@ -394,11 +442,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--stator-border)]">
           <div className="text-xs font-mono tabular-nums text-[var(--stator-fg-muted)]">
-            {footprint
-              ? `${footprint.projectCount} saved projects · ${footprint.cachedAssetCount} cached blobs (${formatFileSize(
-                  footprint.cachedAssetBytes
-                )})`
-              : 'Calculating IndexedDB footprint…'}
+            {footprint ? (
+              `${footprint.projectCount} saved projects · ${footprint.cachedAssetCount} cached blobs (${formatFileSize(
+                footprint.cachedAssetBytes
+              )})`
+            ) : (
+              <span
+                aria-label="Calculating IndexedDB footprint"
+                className="inline-block h-4 w-56 rounded stator-skeleton align-middle"
+              />
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -486,7 +539,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               fullWidth
               ariaLabel="Motion Preference"
               value={settings.motionPreference}
-              onChange={(next) => onUpdateSettings({ motionPreference: next })}
+              onChange={(next) => updateSettingsWithFeedback({ motionPreference: next })}
               options={[
                 { value: 'system', label: 'System' },
                 { value: 'full', label: 'Full Motion' },
@@ -504,7 +557,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <ToggleSwitch
               checked={settings.highContrastFocus}
-              onChange={(v) => onUpdateSettings({ highContrastFocus: v })}
+              onChange={(v) => updateSettingsWithFeedback({ highContrastFocus: v })}
               ariaLabel="High-contrast keyboard focus outlines"
             />
           </div>
@@ -537,7 +590,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               checked={settings.uiSoundsEnabled}
               silent
               onChange={(next) => {
-                onUpdateSettings({ uiSoundsEnabled: next });
+                updateSettingsWithFeedback({ uiSoundsEnabled: next });
                 if (next) {
                   playUiSound('click', true);
                 }

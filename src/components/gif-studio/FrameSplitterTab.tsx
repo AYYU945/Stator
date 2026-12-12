@@ -116,7 +116,7 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
   };
 
   return (
-    <section className="rounded-xl overflow-hidden border border-[#313338] bg-[#101112] text-[#F4F3F0] stator-surface-elevated">
+    <section className="rounded-xl overflow-hidden border border-[var(--stator-border)] bg-[var(--stator-surface)] text-[var(--stator-fg)] stator-surface-elevated">
       <input
         ref={inputRef}
         type="file"
@@ -129,10 +129,10 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
         }}
       />
 
-      <div className="px-4 sm:px-5 py-3 border-b border-[#313338] bg-[#1B1C1F] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[#B4B5B8]">
-          <Scissors className="w-3.5 h-3.5 text-[#F4F3F0]" />
-          <span className="text-[#F4F3F0] font-medium">
+      <div className="px-4 sm:px-5 py-3 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--stator-fg-muted)]">
+          <Scissors className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
+          <span className="text-[var(--stator-fg)] font-medium">
             {sourceFile ? sourceFile.name : 'Frame Splitter & Inspector'}
           </span>
           {frames.length > 0 && (
@@ -156,14 +156,14 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
                     return prev.map((f) => ({ ...f, selected: !allSelected }));
                   })
                 }
-                className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-[11px] text-[#F4F3F0] cursor-pointer"
+                className="h-7 px-2.5 rounded bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg)] cursor-pointer"
               >
                 {selectedFrames.length === frames.length ? 'Deselect All' : 'Select All'}
               </button>
               <button
                 type="button"
                 onClick={handleSendToMaker}
-                className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-[11px] text-[#F4F3F0] inline-flex items-center gap-1 cursor-pointer"
+                className="h-7 px-2.5 rounded bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
               >
                 <Film className="w-3 h-3" />
                 <span>Edit in Maker</span>
@@ -171,7 +171,7 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
               <button
                 type="button"
                 onClick={handleDownloadZip}
-                className="h-7 px-3 rounded bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                className="h-7 px-3 rounded bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
               >
                 <Archive className="w-3 h-3" />
                 <span>Download ZIP ({selectedFrames.length})</span>
@@ -182,7 +182,7 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
                   clearExtracted();
                   setSourceFile(null);
                 }}
-                className="text-[11px] font-mono text-[#B4B5B8] hover:text-rose-400 inline-flex items-center gap-1 cursor-pointer"
+                className="text-[11px] font-mono text-[var(--stator-fg-muted)] hover:text-rose-400 inline-flex items-center gap-1 cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
                 <span>Clear</span>
@@ -192,7 +192,7 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
-            className="h-7 px-2.5 rounded bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs font-medium text-[#F4F3F0] inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-7 px-2.5 rounded bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Upload className="w-3 h-3" />
             <span>Open Animation</span>
@@ -203,12 +203,12 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
       <div className="p-5 space-y-4">
         {isExtracting ? (
           <div className="py-14 flex flex-col items-center justify-center space-y-3">
-            <Loader2 className="w-6 h-6 animate-spin text-[#EEEDE9]" />
-            <p className="text-xs font-mono tabular-nums text-[#B4B5B8]">
+            <Loader2 className="w-6 h-6 animate-spin text-[var(--stator-fg)]" />
+            <p className="text-xs font-mono tabular-nums text-[var(--stator-fg-muted)]">
               Extracting frames locally… {progress}%
             </p>
             <div className="w-full max-w-sm">
-              <ProgressBar percent={progress} active heightClass="h-1.5" className="!bg-[#1B1C1F] !border-[#313338]" />
+              <ProgressBar percent={progress} active heightClass="h-1.5" className="!bg-[var(--stator-surface-2)] !border-[var(--stator-border)]" />
             </div>
           </div>
         ) : frames.length === 0 ? (
@@ -228,13 +228,13 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
                 inputRef.current?.click();
               }
             }}
-            className="border border-dashed border-[#46484F] hover:border-[#EEEDE9] rounded-xl py-14 px-4 text-center cursor-pointer transition-colors bg-[#1B1C1F]/60"
+            className="border border-dashed border-[var(--stator-border-control)] hover:border-[var(--stator-fg-muted)] rounded-xl py-14 px-4 text-center cursor-pointer transition-colors bg-[var(--stator-surface-2)]/60"
           >
-            <Scissors className="w-6 h-6 mx-auto text-[#B4B5B8] mb-2" />
-            <p className="text-base font-semibold text-[#F4F3F0]">
+            <Scissors className="w-6 h-6 mx-auto text-[var(--stator-fg-muted)] mb-2" />
+            <p className="text-base font-semibold text-[var(--stator-fg)]">
               Drop a GIF, APNG, Animated WebP, or video to split into frames
             </p>
-            <p className="text-xs text-[#B4B5B8] mt-1.5 max-w-md mx-auto">
+            <p className="text-xs text-[var(--stator-fg-muted)] mt-1.5 max-w-md mx-auto">
               Inspect every frame's delay, toggle frames on/off, download as a ZIP archive, or load directly into Maker.
             </p>
           </div>
@@ -243,8 +243,8 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
             {frames.map((frame, idx) => (
               <div
                 key={`${frame.file.name}-${idx}`}
-                className={`rounded-lg border overflow-hidden bg-[#1B1C1F] flex flex-col transition-opacity ${
-                  frame.selected ? 'border-[#313338]' : 'border-[#25262B] opacity-45'
+                className={`rounded-lg border overflow-hidden bg-[var(--stator-surface-2)] flex flex-col transition-opacity ${
+                  frame.selected ? 'border-[var(--stator-border)]' : 'border-[var(--stator-border)] opacity-45'
                 }`}
               >
                 <div className="aspect-square stator-checkerboard flex items-center justify-center p-1.5 relative">
@@ -261,12 +261,12 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
                       )
                     }
                     aria-label={`Toggle frame ${idx + 1}`}
-                    className="absolute top-1.5 left-1.5 p-0.5 rounded bg-black/70 text-[#F4F3F0] cursor-pointer"
+                    className="absolute top-1.5 left-1.5 p-0.5 rounded bg-black/75 text-white cursor-pointer"
                   >
                     {frame.selected ? <CheckSquare className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
                   </button>
                 </div>
-                <div className="px-2 py-1.5 border-t border-[#313338] flex items-center justify-between text-[10px] font-mono tabular-nums text-[#B4B5B8]">
+                <div className="px-2 py-1.5 border-t border-[var(--stator-border)] flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--stator-fg-muted)]">
                   <span>
                     #{idx + 1} · {frame.durationMs}ms
                   </span>
@@ -274,7 +274,7 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
                     href={frame.previewUrl}
                     download={frame.file.name}
                     title={`Download ${frame.file.name} (${formatFileSize(frame.file.size)})`}
-                    className="p-0.5 hover:text-white"
+                    className="p-0.5 hover:text-[var(--stator-fg)]"
                   >
                     <Download className="w-3 h-3" />
                   </a>
@@ -286,10 +286,10 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
       </div>
 
       {/* Bottom HUD */}
-      <div className="px-4 sm:px-5 py-3 border-t border-[#313338] bg-[#1B1C1F] flex flex-wrap items-center justify-between gap-4">
+      <div className="px-4 sm:px-5 py-3 border-t border-[var(--stator-border)] bg-[var(--stator-surface-2)] flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">
           <div className="w-44">
-            <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+            <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
               Extracted Format
             </label>
             <SegmentedControl<'PNG' | 'WEBP' | 'JPEG'>
@@ -309,13 +309,13 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
           </div>
 
           <div>
-            <label className="block text-[10px] font-mono uppercase tracking-[0.06em] text-[#B4B5B8] mb-1">
+            <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">
               Max Frames Cap
             </label>
             <select
               value={maxFrames}
               onChange={(e) => setMaxFrames(Number(e.target.value))}
-              className="h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] cursor-pointer"
+              className="h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] cursor-pointer"
             >
               <option value={60}>60 frames</option>
               <option value={120}>120 frames</option>
@@ -329,7 +329,7 @@ export const FrameSplitterTab: React.FC<FrameSplitterTabProps> = ({
             type="button"
             disabled={isExtracting}
             onClick={() => void handleExtract(sourceFile)}
-            className="h-8 px-3.5 rounded-lg bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs font-medium text-[#F4F3F0] cursor-pointer"
+            className="h-8 px-3.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] cursor-pointer"
           >
             Re-Extract as {outputFormat}
           </button>

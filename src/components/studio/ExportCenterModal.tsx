@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   X,
@@ -7,19 +7,22 @@ import {
   Archive,
   Play,
   RotateCcw,
-  CheckCircle2,
   AlertCircle,
   Loader2,
   Film,
   Clock,
   FileText,
+  Tag,
 } from 'lucide-react';
 import { DEFAULT_PRESET_SETTINGS, QueueItem } from '../../types/queue.ts';
 import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { ffmpegManager } from '../../utils/ffmpegManager.ts';
+import { BatchRenameRule, DEFAULT_BATCH_RENAME_RULE } from '../../utils/batchRename.ts';
 import { AnimatedCheckmark, ProgressBar } from '../ui/Primitives.tsx';
 import { ImagesToPdfModal } from './ImagesToPdfModal.tsx';
+import { BatchRenamePanel } from './BatchRenamePanel.tsx';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.ts';
 
 export interface ExportCenterModalProps {
   isOpen: boolean;
@@ -27,6 +30,9 @@ export interface ExportCenterModalProps {
   queue: QueueItem[];
   filenameTemplate: string;
   onUpdateFilenameTemplate: (tmpl: string) => void;
+  batchRenameRule?: BatchRenameRule;
+  onChangeBatchRenameRule?: (rule: BatchRenameRule) => void;
+  onApplyBatchRename?: (rule: BatchRenameRule) => void;
   onConvertAll: () => void;
   onRetryItem: (id: string) => void;
   onExportZip: (preserveFolders?: boolean) => void;
@@ -40,6 +46,9 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
   queue,
   filenameTemplate,
   onUpdateFilenameTemplate,
+  batchRenameRule,
+  onChangeBatchRenameRule,
+  onApplyBatchRename,
   onConvertAll,
   onRetryItem,
   onExportZip,
@@ -47,21 +56,26 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
   onToast,
 }) => {
   const [multiResBusy, setMultiResBusy] = useState<string | null>(null);
+  const [multiResPct, setMultiResPct] = useState(0);
   const [selectedVideoId, setSelectedVideoId] = useState<string>('');
   const [selectedResolutions, setSelectedResolutions] = useState<
     Array<'4K' | '1080p' | '720p' | '480p'>
   >(['1080p', '720p', '480p']);
   const [showPdfModal, setShowPdfModal] = useState(false);
+  const [showBatchRename, setShowBatchRename] = useState(false);
+  const [localRenameRule, setLocalRenameRule] = useState<BatchRenameRule>(DEFAULT_BATCH_RENAME_RULE);
   const [preserveFolders, setPreserveFolders] = useState(true);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const multiResCancelledRef = useRef(false);
+  const effectiveRenameRule = batchRenameRule || localRenameRule;
+  const handleRenameRuleChange = onChangeBatchRenameRule || setLocalRenameRule;
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !showPdfModal) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, showPdfModal, onClose]);
+  useDialogFocusTrap({
+    isOpen,
+    containerRef: dialogRef,
+    onClose,
+    disabled: showPdfModal,
+  });
 
   const readyItems = queue.filter((i) => (i.status === 'ready' || i.status === 'error') && !i.needsReconnect);
   const convertingItems = queue.filter((i) => i.status === 'converting');
@@ -84,25 +98,44 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
 
   const handleMultiResExport = async () => {
     if (!activeVideo?.file || selectedResolutions.length === 0) return;
+    multiResCancelledRef.current = false;
     try {
-      setMultiResBusy('Starting...');
+      setMultiResBusy('Preparing local video engine…');
+      setMultiResPct(4);
       const out = await ffmpegManager.exportMultiResolutionZip(
         activeVideo.file,
         selectedResolutions,
         activeVideo.presetSettings || DEFAULT_PRESET_SETTINGS,
-        (label, pct) => setMultiResBusy(`${label} · ${pct}%`)
+        (label, pct) => {
+          setMultiResBusy(`${label} · ${pct}%`);
+          setMultiResPct(pct);
+        }
       );
+      if (multiResCancelledRef.current) {
+        URL.revokeObjectURL(out.url);
+        return;
+      }
       const a = document.createElement('a');
       a.href = out.url;
       a.download = out.filename;
       a.click();
-      URL.revokeObjectURL(out.url);
+      window.setTimeout(() => URL.revokeObjectURL(out.url), 10000);
       onToast(`Exported ${out.filename}`);
     } catch (err: any) {
-      onToast(err?.message || 'Multi-resolution ZIP export failed');
+      if (!multiResCancelledRef.current) {
+        onToast(err?.message || 'Multi-resolution ZIP export failed');
+      }
     } finally {
       setMultiResBusy(null);
+      setMultiResPct(0);
     }
+  };
+
+  const handleCancelMultiRes = () => {
+    multiResCancelledRef.current = true;
+    setMultiResBusy(null);
+    setMultiResPct(0);
+    onToast('Cancelled multi-resolution ZIP export');
   };
 
   return (
@@ -122,6 +155,8 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[3px]"
         >
           <motion.div
+            ref={dialogRef}
+            tabIndex={-1}
             initial={{ opacity: 0, y: 12, scale: 0.975 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.98 }}
@@ -132,46 +167,81 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
             <div className="px-5 py-3.5 border-b border-[var(--stator-border)] flex items-center justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--stator-fg)]">Export Center</h2>
-                <p className="text-[11px] font-mono tabular-nums text-[var(--stator-fg-subtle)]">
+                <p className="text-xs font-mono tabular-nums text-[var(--stator-fg-subtle)]">
                   {completedItems.length} completed · {convertingItems.length} active · {readyItems.length} pending
                 </p>
               </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Export Center"
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close Export Center"
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
         {/* Naming Template & Multi-Res Tool */}
         <div className="px-5 py-3.5 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)]/40 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <label className="text-xs font-medium text-[var(--stator-fg)]">
-              Output Naming Pattern
-            </label>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={filenameTemplate}
-                onChange={(e) => onUpdateFilenameTemplate(e.target.value)}
-                aria-label="Filename template"
-                className="h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] w-48"
-              />
-              {['{name}', '{name}_stator', '{name}_{format}'].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => onUpdateFilenameTemplate(preset)}
-                  className="hidden sm:inline-block px-2 py-1 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[10px] font-mono text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
-                >
-                  {preset}
-                </button>
-              ))}
+          <div className="space-y-1.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <label
+                htmlFor="stator-output-naming-pattern"
+                className="text-xs font-medium text-[var(--stator-fg)]"
+              >
+                Default Naming Pattern
+              </label>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  id="stator-output-naming-pattern"
+                  type="text"
+                  value={filenameTemplate}
+                  onChange={(e) => onUpdateFilenameTemplate(e.target.value)}
+                  className="h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] w-44"
+                />
+                {['{name}', '{name}_stator', '{name}_{format}'].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => onUpdateFilenameTemplate(preset)}
+                    className="hidden sm:inline-flex items-center h-8 px-2 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+                {onApplyBatchRename && (
+                  <button
+                    type="button"
+                    aria-expanded={showBatchRename}
+                    onClick={() => setShowBatchRename((v) => !v)}
+                    className={`h-8 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                      showBatchRename
+                        ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
+                        : 'bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border-[var(--stator-border-control)] text-[var(--stator-fg)]'
+                    }`}
+                  >
+                    <Tag className="w-3 h-3" />
+                    <span>Batch Rename</span>
+                  </button>
+                )}
+              </div>
             </div>
+            <p className="text-[11px] text-[var(--stator-fg-subtle)]">
+              Applies to newly queued files. Applying Batch Rename overrides individual filenames shown below.
+            </p>
           </div>
+
+          {showBatchRename && onApplyBatchRename && (
+            <div className="pt-2.5 border-t border-[var(--stator-border)]">
+              <BatchRenamePanel
+                compact
+                queue={queue}
+                rule={effectiveRenameRule}
+                onChangeRule={handleRenameRuleChange}
+                onApplyRename={onApplyBatchRename}
+              />
+            </div>
+          )}
 
           {activeVideo && (
             <div className="pt-2.5 border-t border-[var(--stator-border)] space-y-2">
@@ -181,9 +251,10 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
                   <span>Multi-Resolution ZIP:</span>
                   {videoItems.length > 1 ? (
                     <select
+                      aria-label="Select video for multi-resolution export"
                       value={activeVideo.id}
                       onChange={(e) => setSelectedVideoId(e.target.value)}
-                      className="h-7 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)] max-w-[200px]"
+                      className="h-8 px-2 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] max-w-[200px]"
                     >
                       {videoItems.map((v) => (
                         <option key={v.id} value={v.id}>
@@ -198,34 +269,54 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {(['4K', '1080p', '720p', '480p'] as const).map((res) => {
                     const checked = selectedResolutions.includes(res);
                     return (
                       <button
                         key={res}
                         type="button"
+                        aria-pressed={checked}
                         onClick={() => toggleRes(res)}
-                        className={`h-6 px-2 rounded border text-[10px] font-mono cursor-pointer transition-colors ${
+                        className={`h-8 px-2.5 rounded-md border text-[11px] font-mono cursor-pointer transition-colors ${
                           checked
                             ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-transparent'
-                            : 'bg-[var(--stator-surface)] border-[var(--stator-border-control)] text-[var(--stator-fg-muted)]'
+                            : 'bg-[var(--stator-surface)] border-[var(--stator-border-control)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
                         }`}
                       >
                         {res}
                       </button>
                     );
                   })}
-                  <button
-                    type="button"
-                    disabled={Boolean(multiResBusy) || selectedResolutions.length === 0}
-                    onClick={handleMultiResExport}
-                    className="h-7 px-3 rounded-md bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] shrink-0 cursor-pointer disabled:opacity-50"
-                  >
-                    {multiResBusy || `Export (${selectedResolutions.length}) ZIP`}
-                  </button>
+                  {multiResBusy ? (
+                    <button
+                      type="button"
+                      onClick={handleCancelMultiRes}
+                      className="h-8 px-3 rounded-md bg-[var(--stator-danger-soft)] text-[var(--stator-danger)] border border-[var(--stator-danger)]/35 text-xs font-medium shrink-0 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={selectedResolutions.length === 0}
+                      onClick={handleMultiResExport}
+                      className="h-8 px-3 rounded-md bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      Download ({selectedResolutions.length}) ZIP
+                    </button>
+                  )}
                 </div>
               </div>
+              {multiResBusy && (
+                <div className="space-y-1" role="status" aria-live="polite">
+                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--stator-fg-muted)]">
+                    <span>{multiResBusy}</span>
+                    <span>{multiResPct}%</span>
+                  </div>
+                  <ProgressBar percent={multiResPct} active heightClass="h-1.5" />
+                </div>
+              )}
             </div>
           )}
 
@@ -313,10 +404,10 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
                           playUiSound('click');
                           onRetryItem(item.id);
                         }}
-                        className="h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 transition-colors"
+                        className="h-8 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 transition-colors"
                       >
                         {item.status === 'error' ? <RotateCcw className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                        <span>{item.status === 'error' ? 'Retry' : 'Run'}</span>
+                        <span>{item.status === 'error' ? 'Retry' : 'Convert'}</span>
                       </button>
                     ) : null}
                   </div>
@@ -338,10 +429,10 @@ export const ExportCenterModal: React.FC<ExportCenterModalProps> = ({
               className="h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
-              <span>Run Pending ({readyItems.length})</span>
+              <span>Convert Pending ({readyItems.length})</span>
             </button>
           ) : (
-            <span className="text-xs text-[var(--stator-fg-muted)]">All eligible jobs processed</span>
+            <span className="text-xs text-[var(--stator-fg-muted)]">All eligible files converted</span>
           )}
 
           <div className="flex flex-wrap items-center gap-2.5">

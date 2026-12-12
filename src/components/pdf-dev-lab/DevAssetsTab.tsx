@@ -10,6 +10,7 @@ import {
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 import { CopyFeedbackButton, InteractiveCard, NumberRoll } from '../ui/MotionPrimitives.tsx';
 
 export interface DevAssetsTabProps {
@@ -99,7 +100,15 @@ export const DevAssetsTab: React.FC<DevAssetsTabProps> = ({ onToast }) => {
   };
 
   return (
-    <div className="space-y-5">
+    <LabDropZone
+      acceptKinds={['image']}
+      expectedLabel="PNG, JPEG, WebP, or SVG image"
+      onFilesDrop={(files) => {
+        if (files[0]) void loadFile(files[0]);
+      }}
+      onInvalidDrop={onToast}
+      className="space-y-5"
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -363,6 +372,6 @@ export const DevAssetsTab: React.FC<DevAssetsTabProps> = ({ onToast }) => {
           </div>
         </div>
       )}
-    </div>
+    </LabDropZone>
   );
 };

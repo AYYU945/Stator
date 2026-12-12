@@ -24,7 +24,8 @@ import {
 } from '../../utils/videoMergerSrtEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
-import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 export interface SrtEditorTabProps {
   onOpenFileInStudio?: (file: File) => void;
@@ -165,7 +166,21 @@ export const SrtEditorTab: React.FC<SrtEditorTabProps> = ({ onToast }) => {
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-5">
+    <LabDropZone
+      acceptKinds={['video', 'subtitle']}
+      expectedLabel="video or .SRT/.VTT subtitle"
+      onFilesDrop={(files) => {
+        for (const f of files) {
+          if (/\.(srt|vtt)$/i.test(f.name) || f.type.startsWith('text/')) {
+            void handleImportSubtitleFile(f);
+          } else {
+            loadVideoFile(f);
+          }
+        }
+      }}
+      onInvalidDrop={onToast}
+      className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-5"
+    >
       <input
         ref={videoInputRef}
         type="file"
@@ -438,15 +453,14 @@ export const SrtEditorTab: React.FC<SrtEditorTabProps> = ({ onToast }) => {
                 className="w-7 h-6 cursor-pointer bg-transparent border-0"
               />
             </div>
-            <label className="flex items-center justify-between text-xs text-[var(--stator-fg)] cursor-pointer">
+            <div className="flex items-center justify-between text-xs text-[var(--stator-fg)]">
               <span>Darkroom Backing Plate</span>
-              <input
-                type="checkbox"
+              <ToggleSwitch
                 checked={boxBg}
-                onChange={(e) => setBoxBg(e.target.checked)}
-                className="accent-[var(--stator-fg)]"
+                onChange={setBoxBg}
+                ariaLabel="Darkroom Backing Plate"
               />
-            </label>
+            </div>
             <SegmentedControl
               layoutId="stator-srt-burn-fmt"
               ariaLabel="Burn-in video format"
@@ -481,6 +495,6 @@ export const SrtEditorTab: React.FC<SrtEditorTabProps> = ({ onToast }) => {
           )}
         </Button>
       </div>
-    </div>
+    </LabDropZone>
   );
 };

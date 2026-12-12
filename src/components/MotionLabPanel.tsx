@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { SegmentedControl } from './ui/Primitives.tsx';
+import { TabPanelTransition } from './ui/MotionPrimitives.tsx';
 import { TimedTextTab } from './motion-lab/TimedTextTab.tsx';
 import { StoryboardTab } from './motion-lab/StoryboardTab.tsx';
 import { PipSplitTab } from './motion-lab/PipSplitTab.tsx';
@@ -15,6 +16,15 @@ export type MotionLabTabId =
   | 'pip-split'
   | 'waveform-video';
 
+const MOTION_TAB_ORDER: readonly MotionLabTabId[] = [
+  'timed-text',
+  'clip-merger',
+  'srt-editor',
+  'storyboard',
+  'pip-split',
+  'waveform-video',
+];
+
 export interface MotionLabPanelProps {
   initialTab?: MotionLabTabId;
   onOpenFileInStudio?: (file: File) => void;
@@ -27,6 +37,16 @@ export const MotionLabPanel: React.FC<MotionLabPanelProps> = ({
   onToast,
 }) => {
   const [activeTab, setActiveTab] = useState<MotionLabTabId>(initialTab);
+  const [tabDirection, setTabDirection] = useState(1);
+
+  const handleSelectTab = (next: MotionLabTabId) => {
+    const prevIdx = MOTION_TAB_ORDER.indexOf(activeTab);
+    const nextIdx = MOTION_TAB_ORDER.indexOf(next);
+    if (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx) {
+      setTabDirection(nextIdx > prevIdx ? 1 : -1);
+    }
+    setActiveTab(next);
+  };
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -49,7 +69,7 @@ export const MotionLabPanel: React.FC<MotionLabPanelProps> = ({
             ariaLabel="Motion Lab tool tabs"
             size="sm"
             value={activeTab}
-            onChange={setActiveTab}
+            onChange={handleSelectTab}
             options={[
               { value: 'timed-text', label: 'Timed Captions' },
               { value: 'clip-merger', label: 'Clip Merger' },
@@ -62,20 +82,22 @@ export const MotionLabPanel: React.FC<MotionLabPanelProps> = ({
         </div>
       </div>
 
-      {activeTab === 'timed-text' && (
-        <TimedTextTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
-      )}
-      {activeTab === 'clip-merger' && (
-        <ClipMergerTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
-      )}
-      {activeTab === 'srt-editor' && (
-        <SrtEditorTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
-      )}
-      {activeTab === 'storyboard' && <StoryboardTab onToast={onToast} />}
-      {activeTab === 'pip-split' && (
-        <PipSplitTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
-      )}
-      {activeTab === 'waveform-video' && <WaveformVideoTab onToast={onToast} />}
+      <TabPanelTransition activeKey={activeTab} direction={tabDirection}>
+        {activeTab === 'timed-text' && (
+          <TimedTextTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+        )}
+        {activeTab === 'clip-merger' && (
+          <ClipMergerTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+        )}
+        {activeTab === 'srt-editor' && (
+          <SrtEditorTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+        )}
+        {activeTab === 'storyboard' && <StoryboardTab onToast={onToast} />}
+        {activeTab === 'pip-split' && (
+          <PipSplitTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+        )}
+        {activeTab === 'waveform-video' && <WaveformVideoTab onToast={onToast} />}
+      </TabPanelTransition>
     </div>
   );
 };

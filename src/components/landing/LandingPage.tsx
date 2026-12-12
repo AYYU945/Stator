@@ -1,9 +1,22 @@
 import React, { useState } from 'react';
-import { ArrowRight, Menu, Moon, Sun, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowRight,
+  Layers,
+  Lock,
+  Menu,
+  Moon,
+  ShieldCheck,
+  Sun,
+  WifiOff,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { StudioShowcaseReel } from './StudioShowcaseReel.tsx';
 import { LandingSections } from './LandingSections.tsx';
 import { LandingLaunchTarget } from './landingData.ts';
 import { LegalRoute, STATOR_REPO_URL } from '../../lib/links.ts';
+import { STATOR_EASE } from '../../lib/motion.ts';
 import { Button } from '../ui/Primitives.tsx';
 import {
   BackToTopButton,
@@ -50,6 +63,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--stator-bg)] text-[var(--stator-fg)]">
+      <a href="#top" className="stator-skip-link">
+        Skip to main content
+      </a>
       {/* =====================================================================
           STRICT 3-ZONE STICKY TOP BAR CONTRACT
           Zone 1: Single-element wordmark
@@ -94,8 +110,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             ))}
           </nav>
 
-          {/* Zone 3: 1 Primary CTA Action (+ mobile menu trigger on narrow viewports) */}
+          {/* Zone 3: Theme Toggle + Primary CTA Action (+ mobile menu trigger) */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                playUiSound('tick');
+                onToggleTheme();
+              }}
+              title={isDark ? 'Switch to Light theme' : 'Switch to Dark theme'}
+              aria-label={isDark ? 'Switch to Light theme' : 'Switch to Dark theme'}
+              className="w-9 h-9 rounded-lg inline-flex items-center justify-center border border-[var(--stator-border-control)] bg-[var(--stator-surface)] text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer shrink-0"
+            >
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
             <Button
               variant="primary"
               size="sm"
@@ -122,59 +151,65 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </header>
 
-      {/* Mobile Navigation Drawer */}
-      {mobileMenuOpen && (
-        <div className="md:hidden border-b border-[var(--stator-border)] bg-[var(--stator-surface)] px-5 py-4 space-y-2">
-          {NAV_LINKS.map((link) => (
-            <button
-              key={link.href}
-              type="button"
-              onClick={() => scrollToSection(link.href)}
-              className="block w-full text-left py-2 text-sm font-medium text-[var(--stator-fg)] hover:text-[var(--stator-fg-muted)] cursor-pointer"
-            >
-              {link.label}
-            </button>
-          ))}
-        </div>
-      )}
+      {/* Animated Mobile Navigation Drawer */}
+      <AnimatePresence initial={false}>
+        {mobileMenuOpen && (
+          <motion.div
+            key="landing-mobile-nav"
+            initial={{ opacity: 0, height: 0, y: -6 }}
+            animate={{ opacity: 1, height: 'auto', y: 0 }}
+            exit={{ opacity: 0, height: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: STATOR_EASE }}
+            className="md:hidden overflow-hidden border-b border-[var(--stator-border)] bg-[var(--stator-surface)]"
+          >
+            <div className="px-5 py-4 space-y-1">
+              {NAV_LINKS.map((link) => (
+                <button
+                  key={link.href}
+                  type="button"
+                  onClick={() => scrollToSection(link.href)}
+                  className="block w-full text-left py-2.5 px-2 rounded-lg text-sm font-medium text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer"
+                >
+                  {link.label}
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <SectionProgressBar className="top-16" />
 
       {/* =====================================================================
           MAIN EDITORIAL CONTENT
          ===================================================================== */}
-      <main id="top" className="flex-1">
-        {/* ACT I: HERO PROPOSITION + MOTION-WITH-CURSOR STUDIO SHOWCASE REEL */}
+      <main id="top" tabIndex={-1} className="flex-1 focus:outline-none">
+        {/* ACT I: HERO PROPOSITION + INTERACTIVE STUDIO PREVIEW */}
         <section className="relative overflow-hidden border-b border-[var(--stator-border)]">
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 stator-grid-backdrop pointer-events-none opacity-75"
-          />
-
           <div className="relative max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-10 pt-10 sm:pt-14 lg:pt-16 pb-12 sm:pb-16">
             <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch gap-8 lg:gap-10">
-              {/* Left Column: Launch-to-Work Proposition */}
+              {/* Left Column: Minimal Launch-to-Work Proposition */}
               <div className="lg:col-span-5 flex flex-col justify-between gap-8 py-1">
                 <div className="space-y-5">
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-[var(--stator-fg-muted)]">
-                    <span>Local Browser Workstation</span>
+                  <div className="inline-flex items-center gap-2 text-xs font-mono text-[var(--stator-fg-muted)]">
+                    <Lock className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
+                    <span>100% Local</span>
                     <span aria-hidden="true">·</span>
-                    <span>Zero Uploads</span>
-                    <span aria-hidden="true">·</span>
-                    <span>MIT Open Source</span>
+                    <span>Open Source</span>
                   </div>
 
                   <HeroWordReveal
                     as="h1"
-                    text="Launch the studio. Edit everything locally."
-                    className="text-[clamp(2.35rem,3.8vw,3.55rem)] font-semibold tracking-tight text-[var(--stator-fg)] leading-[1.06] max-w-[15ch]"
+                    oncePerSessionKey="stator-landing-hero"
+                    text="Local media studio. Zero uploads."
+                    className="text-[clamp(2.4rem,4vw,3.65rem)] font-semibold tracking-tight text-[var(--stator-fg)] leading-[1.04] max-w-[13ch]"
                   />
 
-                  <p className="text-[15px] sm:text-[16px] leading-relaxed text-[var(--stator-fg-muted)] max-w-[44ch]">
-                    Stator unifies video transcoding, color grading, screenshot markup, 10-band audio mastering, and PDF signing inside one private workstation. Launch the Studio to import your files and start working—every byte stays on your machine.
+                  <p className="text-[15px] sm:text-[16px] leading-relaxed text-[var(--stator-fg-muted)] max-w-[40ch]">
+                    Edit, convert, and master video, audio, images, and PDFs directly in your browser.
                   </p>
 
-                  {/* Single Decisive Primary CTA + Quiet Sample Action */}
+                  {/* Primary CTA + Quiet Secondary Sample Action */}
                   <div className="flex flex-wrap items-center gap-4 pt-2">
                     <Button
                       variant="primary"
@@ -196,33 +231,56 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       }}
                       className="text-[13px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] stator-link-underline whitespace-nowrap cursor-pointer py-2"
                     >
-                      Launch with sample media
+                      Try Sample Media
                     </button>
                   </div>
                 </div>
 
-                {/* Calm 3-Step Studio Workflow Sequence */}
-                <div className="pt-6 border-t border-[var(--stator-border)] grid grid-cols-3 gap-4 text-xs">
-                  <div className="space-y-1">
-                    <div className="font-mono tabular-nums text-[var(--stator-fg-muted)]">01.</div>
-                    <div className="font-medium text-[var(--stator-fg)]">Launch Studio</div>
-                    <p className="text-[var(--stator-fg-muted)] leading-relaxed">
-                      Enter the full workspace in one click.
-                    </p>
+                {/* Compact 4-Chip Proof Strip */}
+                <div className="pt-6 border-t border-[var(--stator-border)] grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-3">
+                  <div className="flex items-center gap-2.5 rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] px-3 py-2.5">
+                    <Layers className="w-4 h-4 text-[var(--stator-fg-muted)] shrink-0" />
+                    <div className="min-w-0 leading-tight">
+                      <div className="text-sm font-semibold font-mono tabular-nums text-[var(--stator-fg)]">
+                        6
+                      </div>
+                      <div className="text-[11px] text-[var(--stator-fg-muted)] truncate">
+                        Workspaces
+                      </div>
+                    </div>
                   </div>
-                  <div className="space-y-1">
-                    <div className="font-mono tabular-nums text-[var(--stator-fg-muted)]">02.</div>
-                    <div className="font-medium text-[var(--stator-fg)]">Work Locally</div>
-                    <p className="text-[var(--stator-fg-muted)] leading-relaxed">
-                      Switch across all 6 labs seamlessly.
-                    </p>
+                  <div className="flex items-center gap-2.5 rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] px-3 py-2.5">
+                    <Wrench className="w-4 h-4 text-[var(--stator-fg-muted)] shrink-0" />
+                    <div className="min-w-0 leading-tight">
+                      <div className="text-sm font-semibold font-mono tabular-nums text-[var(--stator-fg)]">
+                        28+
+                      </div>
+                      <div className="text-[11px] text-[var(--stator-fg-muted)] truncate">
+                        Local Tools
+                      </div>
+                    </div>
                   </div>
-                  <div className="space-y-1">
-                    <div className="font-mono tabular-nums text-[var(--stator-fg-muted)]">03.</div>
-                    <div className="font-medium text-[var(--stator-fg)]">Export Offline</div>
-                    <p className="text-[var(--stator-fg-muted)] leading-relaxed">
-                      Save clean files with zero uploads.
-                    </p>
+                  <div className="flex items-center gap-2.5 rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] px-3 py-2.5">
+                    <ShieldCheck className="w-4 h-4 text-[var(--stator-fg-muted)] shrink-0" />
+                    <div className="min-w-0 leading-tight">
+                      <div className="text-sm font-semibold font-mono tabular-nums text-[var(--stator-fg)]">
+                        0 B
+                      </div>
+                      <div className="text-[11px] text-[var(--stator-fg-muted)] truncate">
+                        Uploaded
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5 rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] px-3 py-2.5">
+                    <WifiOff className="w-4 h-4 text-[var(--stator-fg-muted)] shrink-0" />
+                    <div className="min-w-0 leading-tight">
+                      <div className="text-sm font-semibold font-mono tabular-nums text-[var(--stator-fg)]">
+                        100%
+                      </div>
+                      <div className="text-[11px] text-[var(--stator-fg-muted)] truncate">
+                        Offline PWA
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -230,42 +288,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {/* Right Column: Motion-with-Cursor Studio Showcase Reel */}
               <div className="lg:col-span-7 flex flex-col">
                 <StudioShowcaseReel onLaunch={(target) => onLaunchStudio(target)} />
-              </div>
-            </div>
-
-            {/* Full-Width Proof Metric Strip Below Hero Split */}
-            <div className="mt-10 sm:mt-12 pt-8 border-t border-[var(--stator-border)] grid grid-cols-2 lg:grid-cols-4 gap-6">
-              <div>
-                <div className="text-2xl font-semibold font-mono tabular-nums text-[var(--stator-fg)]">
-                  6
-                </div>
-                <div className="text-xs text-[var(--stator-fg-muted)] mt-1">
-                  Unified workspaces sharing one live media tray
-                </div>
-              </div>
-              <div>
-                <div className="text-2xl font-semibold font-mono tabular-nums text-[var(--stator-fg)]">
-                  28+
-                </div>
-                <div className="text-xs text-[var(--stator-fg-muted)] mt-1">
-                  Built-in media, design, audio, PDF & QA tools
-                </div>
-              </div>
-              <div>
-                <div className="text-2xl font-semibold font-mono tabular-nums text-[var(--stator-fg)]">
-                  0 B
-                </div>
-                <div className="text-xs text-[var(--stator-fg-muted)] mt-1">
-                  Bytes transmitted to any external server
-                </div>
-              </div>
-              <div>
-                <div className="text-2xl font-semibold font-mono tabular-nums text-[var(--stator-fg)]">
-                  100%
-                </div>
-                <div className="text-xs text-[var(--stator-fg-muted)] mt-1">
-                  Local WebCodecs, WASM & offline-ready PWA
-                </div>
               </div>
             </div>
           </div>
@@ -276,17 +298,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <LandingSections onLaunch={(target) => onLaunchStudio(target)} />
 
           {/* Final Calm Conversion Band */}
-          <ScrollReveal className="mt-24 sm:mt-28">
-            <div className="rounded-2xl border border-[var(--stator-border)] bg-[var(--stator-surface)] px-6 sm:px-10 py-10 sm:py-12 flex flex-col lg:flex-row lg:items-center justify-between gap-6 stator-surface-elevated">
-              <div className="space-y-2 max-w-xl">
+          <ScrollReveal className="mt-20 sm:mt-24">
+            <div className="rounded-2xl border border-[var(--stator-border)] bg-[var(--stator-surface)] px-6 sm:px-10 py-9 sm:py-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6 stator-surface-elevated">
+              <div className="space-y-1.5 max-w-xl">
                 <div className="text-xs font-mono text-[var(--stator-fg-muted)]">
-                  Ready when you are · No sign-up · No watermarks
+                  No accounts · Zero uploads · MIT
                 </div>
                 <h2
                   className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--stator-fg)]"
                   style={{ textWrap: 'balance' }}
                 >
-                  Launch Stator Studio to start working on your media.
+                  Ready to edit locally?
                 </h2>
               </div>
 
@@ -310,7 +332,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   }}
                   className="min-h-[44px] px-4 text-sm"
                 >
-                  Open Sample Session
+                  Try Sample Media
                 </Button>
               </div>
             </div>

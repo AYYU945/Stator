@@ -7,6 +7,7 @@ import {
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 const AUDIO_PRESETS = [
   { id: 'normal', label: 'Normal', semi: 0, tempo: 1.0 },
@@ -98,7 +99,15 @@ export const PitchLoopTab: React.FC<PitchLoopTabProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5">
+    <LabDropZone
+      acceptKinds={['audio', 'video']}
+      expectedLabel="audio or video file"
+      onFilesDrop={(files) => {
+        if (files[0]) handleLoadFile(files[0]);
+      }}
+      onInvalidDrop={onToast}
+      className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5"
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -113,48 +122,48 @@ export const PitchLoopTab: React.FC<PitchLoopTabProps> = ({
 
       {/* Left Source + Processed Audition Stage */}
       <div className="flex flex-col gap-4">
-        <div className="rounded-xl bg-[#101112] border border-[#313338] p-5 space-y-4">
+        <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="h-8 px-3 rounded-lg bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>{audioFile ? 'Replace Audio' : 'Upload Audio File'}</span>
             </button>
             {audioFile && (
-              <span className="text-[11px] font-mono text-[#9A9DA6] truncate max-w-[260px]">
+              <span className="text-[11px] font-mono text-[var(--stator-fg-muted)] truncate max-w-[260px]">
                 {audioFile.name}
               </span>
             )}
           </div>
 
           {!audioFile ? (
-            <div className="rounded-lg border border-[#292B30] bg-[#16171A] py-12 px-6 text-center space-y-2">
-              <Sliders className="w-7 h-7 text-[#EEEDE9] mx-auto" />
-              <p className="text-sm font-semibold text-white">
+            <div className="rounded-lg border border-[var(--stator-border)] bg-[var(--stator-surface-2)] py-12 px-6 text-center space-y-2">
+              <Sliders className="w-7 h-7 text-[var(--stator-fg)] mx-auto" />
+              <p className="text-sm font-semibold text-[var(--stator-fg)]">
                 Pitch Shifter, Tempo &amp; Seamless Loop Studio
               </p>
-              <p className="text-xs text-[#9A9DA6] max-w-sm mx-auto">
+              <p className="text-xs text-[var(--stator-fg-muted)] max-w-sm mx-auto">
                 Shift pitch independently of playback tempo, craft clickless equal-power audio loops, and export MP3, WAV, OGG, or iPhone M4R ringtones.
               </p>
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="rounded-lg bg-[#16171A] border border-[#292B30] p-3.5 space-y-2">
-                <p className="text-[11px] font-mono text-[#9A9DA6]">ORIGINAL SOURCE</p>
+              <div className="rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] p-3.5 space-y-2">
+                <p className="text-[11px] font-mono text-[var(--stator-fg-muted)]">ORIGINAL SOURCE</p>
                 {sourceUrl && <audio src={sourceUrl} controls className="w-full h-9" />}
               </div>
 
               {result && (
-                <div className="rounded-lg bg-[#1B1C1F] border border-[#EEEDE9]/30 p-3.5 space-y-2">
+                <div className="rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-strong)] p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
-                    <p className="text-[11px] font-mono text-[#EEEDE9] inline-flex items-center gap-1.5">
+                    <p className="text-[11px] font-mono text-[var(--stator-fg)] inline-flex items-center gap-1.5">
                       <Repeat className="w-3 h-3" />
                       <span>PROCESSED OUTPUT ({result.outputName})</span>
                     </p>
-                    <span className="text-[10px] font-mono text-[#9A9DA6]">
+                    <span className="text-[10px] font-mono text-[var(--stator-fg-muted)]">
                       {loopEnabled ? 'Loop audition enabled' : 'Single pass'}
                     </span>
                   </div>
@@ -169,9 +178,9 @@ export const PitchLoopTab: React.FC<PitchLoopTabProps> = ({
             </div>
           )}
 
-          <div className="rounded-lg bg-[#16171A] border border-[#292B30] px-3 py-2 flex items-center justify-between text-[11px] font-mono text-[#9A9DA6]">
+          <div className="rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] px-3 py-2 flex items-center justify-between text-[11px] font-mono text-[var(--stator-fg-muted)]">
             <span>FFmpeg Graph</span>
-            <span className="text-[#EEEDE9] truncate max-w-[360px]">{filterPreview}</span>
+            <span className="text-[var(--stator-fg)] truncate max-w-[360px]">{filterPreview}</span>
           </div>
         </div>
 
@@ -348,6 +357,6 @@ export const PitchLoopTab: React.FC<PitchLoopTabProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </LabDropZone>
   );
 };

@@ -692,7 +692,7 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                   <span className="text-xs font-semibold text-[var(--stator-fg)] truncate">
                     {p.name}
                   </span>
-                  <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] text-[var(--stator-fg-muted)] shrink-0">
+                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] text-[var(--stator-fg-muted)] shrink-0">
                     {p.category} → {p.targetFormat}
                   </span>
                 </div>

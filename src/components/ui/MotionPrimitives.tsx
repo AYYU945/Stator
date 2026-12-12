@@ -16,96 +16,14 @@ import { AnimatedCheckmark, AnimatedNumber } from './Primitives.tsx';
    1. PAGE TRANSITIONS & BRIEF SESSION-ONCE BOOT SCREEN
    ============================================================================ */
 
-const BOOT_SESSION_KEY = 'stator_boot_revealed_v1';
-
 export interface BootLoadingScreenProps {
   disabled?: boolean;
 }
 
 /**
- * Brief (~420ms), non-blocking branded monochrome aperture reveal shown once per browser session.
- * Automatically skipped when prefers-reduced-motion or reducedMotion setting is active.
+ * Intentionally renders immediately with zero artificial boot splash delay.
  */
-export const BootLoadingScreen: React.FC<BootLoadingScreenProps> = ({ disabled = false }) => {
-  const prefersReduced = useReducedMotion();
-  const [visible, setVisible] = useState<boolean>(() => {
-    if (disabled || typeof window === 'undefined') return false;
-    try {
-      return window.sessionStorage.getItem(BOOT_SESSION_KEY) !== '1';
-    } catch {
-      return false;
-    }
-  });
-
-  useEffect(() => {
-    if (disabled || prefersReduced) {
-      setVisible(false);
-      return;
-    }
-    if (!visible) return;
-    try {
-      window.sessionStorage.setItem(BOOT_SESSION_KEY, '1');
-    } catch {
-      // ignore storage errors
-    }
-    const timer = window.setTimeout(() => setVisible(false), 420);
-    return () => window.clearTimeout(timer);
-  }, [visible, disabled, prefersReduced]);
-
-  return (
-    <AnimatePresence>
-      {visible && (
-        <motion.div
-          key="stator-boot-aperture"
-          initial={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: 0.24, ease: STATOR_EASE } }}
-          aria-hidden="true"
-          className="fixed inset-0 z-[100] pointer-events-none flex items-center justify-center bg-[var(--stator-bg)]"
-        >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 1.04 }}
-            transition={STATOR_SPRING.editorial}
-            className="flex flex-col items-center gap-3"
-          >
-            <motion.svg
-              viewBox="0 0 28 28"
-              fill="none"
-              className="w-10 h-10 text-[var(--stator-fg)]"
-              initial={{ rotate: -45 }}
-              animate={{ rotate: 0 }}
-              transition={{ duration: 0.42, ease: STATOR_EASE }}
-            >
-              <rect
-                x="1.5"
-                y="1.5"
-                width="25"
-                height="25"
-                rx="6.5"
-                className="fill-[var(--stator-surface)] stroke-[var(--stator-border-control)]"
-                strokeWidth="1.25"
-              />
-              <circle
-                cx="14"
-                cy="14"
-                r="7"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeDasharray="5.5 3"
-                strokeLinecap="round"
-              />
-              <circle cx="14" cy="14" r="2.5" className="fill-[var(--stator-fg)]" />
-            </motion.svg>
-            <span className="text-xs font-medium tracking-[0.18em] uppercase text-[var(--stator-fg-muted)]">
-              Stator
-            </span>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
-};
+export const BootLoadingScreen: React.FC<BootLoadingScreenProps> = () => null;
 
 export interface RouteTransitionProps {
   routeKey: string;
@@ -115,7 +33,7 @@ export interface RouteTransitionProps {
 }
 
 /**
- * Directional PageSlideTransition + PageFadeIn + PageExitTransition wrapper.
+ * Fast, non-blocking route transition (160ms enter settle without exit-blocking dead time).
  */
 export const RouteTransition: React.FC<RouteTransitionProps> = ({
   routeKey,
@@ -124,22 +42,59 @@ export const RouteTransition: React.FC<RouteTransitionProps> = ({
   children,
 }) => {
   const prefersReduced = useReducedMotion();
-  const offsetX = prefersReduced ? 0 : direction === 0 ? 0 : direction > 0 ? 14 : -14;
+  const offsetX = prefersReduced ? 0 : direction === 0 ? 0 : direction > 0 ? 8 : -8;
   const offsetY = prefersReduced ? 0 : direction === 0 ? 6 : 0;
 
   return (
-    <AnimatePresence mode="wait" initial={false}>
-      <motion.div
-        key={routeKey}
-        initial={{ opacity: 0, x: offsetX, y: offsetY }}
-        animate={{ opacity: 1, x: 0, y: 0 }}
-        exit={{ opacity: 0, x: -offsetX * 0.5, y: prefersReduced ? 0 : -4 }}
-        transition={STATOR_TRANSITION.view}
-        className={className}
-      >
-        {children}
-      </motion.div>
-    </AnimatePresence>
+    <motion.div
+      key={routeKey}
+      initial={{ opacity: 0, x: offsetX, y: offsetY }}
+      animate={{ opacity: 1, x: 0, y: 0 }}
+      transition={
+        prefersReduced
+          ? { duration: 0.08, ease: 'linear' }
+          : { duration: 0.16, ease: STATOR_EASE }
+      }
+      className={className}
+    >
+      {children}
+    </motion.div>
+  );
+};
+
+export interface TabPanelTransitionProps {
+  activeKey: string;
+  direction?: number;
+  className?: string;
+  children: React.ReactNode;
+}
+
+/**
+ * Crisp enter-only transition (150ms fade + subtle 6px nudge) for Studio Inspector & Lab sub-tabs.
+ */
+export const TabPanelTransition: React.FC<TabPanelTransitionProps> = ({
+  activeKey,
+  direction = 1,
+  className = '',
+  children,
+}) => {
+  const prefersReduced = useReducedMotion();
+  const nudgeX = prefersReduced ? 0 : direction >= 0 ? 6 : -6;
+
+  return (
+    <motion.div
+      key={activeKey}
+      initial={{ opacity: 0, x: nudgeX }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={
+        prefersReduced
+          ? { duration: 0.06, ease: 'linear' }
+          : { duration: 0.15, ease: STATOR_EASE }
+      }
+      className={className}
+    >
+      {children}
+    </motion.div>
   );
 };
 
@@ -217,10 +172,14 @@ export function useScrollPast(thresholdPx = 12): boolean {
    3. HERO SECTION & WORD-BY-WORD REVEAL
    ============================================================================ */
 
+const revealedHeroSessions = new Set<string>();
+
 export interface HeroWordRevealProps {
   text: string;
   className?: string;
   as?: 'h1' | 'h2' | 'h3';
+  /** When provided, only plays the staggered word-mask reveal once per browser session. */
+  oncePerSessionKey?: string;
 }
 
 /**
@@ -230,13 +189,38 @@ export const HeroWordReveal: React.FC<HeroWordRevealProps> = ({
   text,
   className = '',
   as = 'h2',
+  oncePerSessionKey,
 }) => {
   const prefersReduced = useReducedMotion();
+  const alreadyRevealedRef = useRef<boolean>(
+    Boolean(oncePerSessionKey && revealedHeroSessions.has(oncePerSessionKey))
+  );
+
+  useEffect(() => {
+    if (oncePerSessionKey) {
+      revealedHeroSessions.add(oncePerSessionKey);
+    }
+  }, [oncePerSessionKey]);
+
   const words = text.split(' ');
   const Tag = as;
 
   if (prefersReduced) {
     return <Tag className={className}>{text}</Tag>;
+  }
+
+  if (alreadyRevealedRef.current) {
+    return (
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.14, ease: STATOR_EASE }}
+      >
+        <Tag className={className} style={{ textWrap: 'balance' }}>
+          {text}
+        </Tag>
+      </motion.div>
+    );
   }
 
   return (
@@ -249,9 +233,9 @@ export const HeroWordReveal: React.FC<HeroWordRevealProps> = ({
               initial={{ y: '100%', opacity: 0 }}
               animate={{ y: '0%', opacity: 1 }}
               transition={{
-                duration: 0.42,
+                duration: 0.36,
                 ease: STATOR_EASE,
-                delay: Math.min(idx, 6) * 0.045,
+                delay: Math.min(idx, 6) * 0.04,
               }}
             >
               {word}
@@ -333,9 +317,8 @@ export interface MagneticCtaProps extends React.ButtonHTMLAttributes<HTMLButtonE
  * monochrome ButtonRipple wave, and ButtonPress micro-detent.
  */
 export const MagneticCta: React.FC<MagneticCtaProps> = ({
-  strength = 0.14,
-  lightSweep = true,
-  ripple = true,
+  strength = 0.08,
+  ripple = false,
   className = '',
   onClick,
   onPointerMove,
@@ -358,8 +341,8 @@ export const MagneticCta: React.FC<MagneticCtaProps> = ({
       const rect = ref.current.getBoundingClientRect();
       const dx = (e.clientX - (rect.left + rect.width / 2)) * strength;
       const dy = (e.clientY - (rect.top + rect.height / 2)) * strength;
-      mx.set(Math.max(-6, Math.min(6, dx)));
-      my.set(Math.max(-4, Math.min(4, dy)));
+      mx.set(Math.max(-4, Math.min(4, dx)));
+      my.set(Math.max(-3, Math.min(3, dy)));
     }
     onPointerMove?.(e);
   };
@@ -381,7 +364,7 @@ export const MagneticCta: React.FC<MagneticCtaProps> = ({
       ]);
       window.setTimeout(() => {
         setRipples((prev) => prev.filter((r) => r.id !== id));
-      }, 480);
+      }, 400);
     }
     onClick?.(e);
   };
@@ -390,11 +373,11 @@ export const MagneticCta: React.FC<MagneticCtaProps> = ({
     <motion.button
       ref={ref}
       style={prefersReduced ? undefined : { x: sx, y: sy }}
-      whileTap={prefersReduced ? undefined : { scale: 0.975 }}
+      whileTap={prefersReduced ? undefined : { scale: 0.98 }}
       onPointerMove={handleMove}
       onPointerLeave={handleLeave}
       onClick={handleClick}
-      className={`relative overflow-hidden ${lightSweep ? 'stator-light-sweep' : ''} ${className}`}
+      className={`relative overflow-hidden ${className}`}
       {...(rest as any)}
     >
       {ripples.map((r) => (
@@ -506,36 +489,17 @@ export interface InteractiveCardProps extends React.HTMLAttributes<HTMLDivElemen
 }
 
 /**
- * InteractiveCard combining CursorGlow pointer spotlight, hairline CardBorderReveal,
- * and calm CardHoverLift (strictly flat without 3D tilt wobble).
+ * Clean interactive card surface with restrained hairline hover transition (no radial cursor spotlight).
  */
 export const InteractiveCard: React.FC<InteractiveCardProps> = ({
   children,
-  enableGlow = true,
   hoverLift = true,
   className = '',
-  onPointerMove,
   ...rest
 }) => {
-  const cardRef = useRef<HTMLDivElement>(null);
-
-  const handlePointerMove = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (enableGlow && cardRef.current) {
-        const rect = cardRef.current.getBoundingClientRect();
-        cardRef.current.style.setProperty('--glow-x', `${e.clientX - rect.left}px`);
-        cardRef.current.style.setProperty('--glow-y', `${e.clientY - rect.top}px`);
-      }
-      onPointerMove?.(e);
-    },
-    [enableGlow, onPointerMove]
-  );
-
   return (
     <div
-      ref={cardRef}
-      onPointerMove={handlePointerMove}
-      className={`${enableGlow ? 'stator-cursor-card' : ''} ${
+      className={`${
         hoverLift ? 'stator-card-interactive' : 'stator-surface-elevated'
       } ${className}`}
       {...rest}
@@ -577,13 +541,8 @@ export const ErrorShakeBox: React.FC<ErrorShakeBoxProps> = ({
   );
 };
 
-/* ============================================================================
-   7. BACKGROUND ATMOSPHERE (FILM NOISE TEXTURE)
-   ============================================================================ */
-
-export const FilmNoiseOverlay: React.FC = () => (
-  <div aria-hidden="true" className="stator-noise-overlay" />
-);
+/* Film-grain viewport noise retired for clean surface rendering */
+export const FilmNoiseOverlay: React.FC = () => null;
 
 /* ============================================================================
    8. STATISTICS & NUMERIC COUNTERS

@@ -21,6 +21,7 @@ import {
   ImagePlus,
   Crop,
   Film,
+  Check,
 } from 'lucide-react';
 import {
   DEFAULT_ADJUSTMENTS,
@@ -63,6 +64,7 @@ import {
   getModifiedTabCounts,
 } from '../../lib/studioFeedback.ts';
 import { STATOR_SPRING } from '../../lib/motion.ts';
+import { TabPanelTransition } from '../ui/MotionPrimitives.tsx';
 
 export interface StudioInspectorProps {
   item: QueueItem | null;
@@ -79,6 +81,8 @@ export interface StudioInspectorProps {
   onReconnectFile: (id: string, file: File) => void;
   onGenerateIconPack: (item: QueueItem) => void;
   onExtractVideoFrame?: (item: QueueItem) => void;
+  busyAction?: 'icon-pack' | 'extract-frame' | null;
+  doneAction?: 'icon-pack' | 'extract-frame' | null;
   onReplaceVideoAudio?: (itemId: string, audioFile: File) => void;
   eyedropperActive?: boolean;
   onToggleEyedropper?: () => void;
@@ -108,6 +112,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onReconnectFile,
   onGenerateIconPack,
   onExtractVideoFrame,
+  busyAction = null,
+  doneAction = null,
   onReplaceVideoAudio,
   eyedropperActive = false,
   onToggleEyedropper,
@@ -115,8 +121,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onToast,
 }) => {
   const [internalTab, setInternalTab] = useState<InspectorTabId>('output');
+  const [tabDirection, setTabDirection] = useState<number>(1);
   const inspectorTab = activeTab ?? internalTab;
   const setInspectorTab = (tab: InspectorTabId) => {
+    const prevIdx = INSPECTOR_TABS.findIndex((t) => t.id === inspectorTab);
+    const nextIdx = INSPECTOR_TABS.findIndex((t) => t.id === tab);
+    if (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx) {
+      setTabDirection(nextIdx > prevIdx ? 1 : -1);
+    }
     setInternalTab(tab);
     onChangeTab?.(tab);
   };
@@ -129,6 +141,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   const [avifSupported, setAvifSupported] = useState(true);
   const [webpSupported, setWebpSupported] = useState(true);
   const [scanningBlackBars, setScanningBlackBars] = useState(false);
+  const [targetMbClampNote, setTargetMbClampNote] = useState<string | null>(null);
+  const clampTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (clampTimerRef.current) window.clearTimeout(clampTimerRef.current);
+    };
+  }, []);
 
   const reconnectInputRef = useRef<HTMLInputElement>(null);
   const subtitleInputRef = useRef<HTMLInputElement>(null);
@@ -409,8 +429,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 {modCount > 0 && (
                   <span
                     aria-label={`${modCount} modified`}
-                    className={`relative z-10 text-[9px] font-mono tabular-nums leading-none ${
-                      isActive ? 'opacity-80' : 'text-[var(--stator-fg)] font-semibold'
+                    className={`relative z-10 text-[11px] font-mono tabular-nums leading-none ${
+                      isActive ? 'opacity-85' : 'text-[var(--stator-fg)] font-semibold'
                     }`}
                   >
                     {modCount}
@@ -426,13 +446,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
         {/* Missing / Reconnect Banner */}
         {item.needsReconnect && (
-          <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-2">
-            <div className="flex items-start gap-2 text-xs text-amber-600 dark:text-amber-300">
+          <div className="p-3 rounded-lg bg-[var(--stator-warning-soft)] border border-[var(--stator-warning)]/35 space-y-2">
+            <div className="flex items-start gap-2 text-xs text-[var(--stator-warning)]">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <div>
                 <p className="font-semibold">Source File Not Cached</p>
-                <p className="text-[11px] opacity-90 mt-0.5">
-                  Large files are referenced cleanly without bloating IndexedDB. Reconnect{' '}
+                <p className="text-[11px] text-[var(--stator-fg)] opacity-90 mt-0.5">
+                  Large files are referenced cleanly without bloating local storage. Reconnect{' '}
                   <span className="font-mono">{item.name}</span> to edit or export.
                 </p>
               </div>
@@ -440,13 +460,15 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             <button
               type="button"
               onClick={() => reconnectInputRef.current?.click()}
-              className="w-full h-8 rounded-md bg-amber-500 hover:bg-amber-600 text-black text-xs font-semibold cursor-pointer"
+              className="w-full h-8 rounded-md bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-semibold cursor-pointer transition-colors"
             >
               Reconnect Source File
             </button>
           </div>
         )}
 
+        {/* Animated 4-Tab Panel Container */}
+        <TabPanelTransition activeKey={inspectorTab} direction={tabDirection} className="space-y-5">
         {/* TAB 1: OUTPUT — Destination Presets, Format, Live Size Estimate, Compression & Resize */}
         {inspectorTab === 'output' && (
           <section className="space-y-4">
@@ -457,7 +479,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   <span className="font-medium text-[var(--stator-fg-muted)]">
                     Destination Presets
                   </span>
-                  <span className="text-[10px] font-mono text-[var(--stator-fg-subtle)]">
+                  <span className="text-[11px] font-mono text-[var(--stator-fg-subtle)]">
                     1-Click
                   </span>
                 </div>
@@ -492,7 +514,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                           {dp.name}
                         </div>
                         <div
-                          className={`text-[10px] leading-tight mt-0.5 truncate ${
+                          className={`text-[11px] leading-tight mt-0.5 truncate ${
                             isMatched ? 'opacity-80' : 'text-[var(--stator-fg-muted)]'
                           }`}
                         >
@@ -647,8 +669,27 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                       value={preset.targetMaxSizeMb ?? (item.typeCategory === 'image' ? 0.5 : 10)}
                       onChange={(e) => {
                         const floor = item.typeCategory === 'image' ? 0.02 : 0.5;
+                        const ceiling = 1500;
                         const parsed = Number(e.target.value);
-                        const nextVal = Number.isFinite(parsed) && parsed > 0 ? Math.max(floor, parsed) : floor;
+                        let nextVal = floor;
+                        let clamped = false;
+                        if (!Number.isFinite(parsed) || parsed < floor) {
+                          nextVal = floor;
+                          clamped = e.target.value !== '';
+                        } else if (parsed > ceiling) {
+                          nextVal = ceiling;
+                          clamped = true;
+                        } else {
+                          nextVal = parsed;
+                        }
+                        if (clamped) {
+                          setTargetMbClampNote(`Clamped to ${floor}–${ceiling} MB`);
+                          if (clampTimerRef.current) window.clearTimeout(clampTimerRef.current);
+                          clampTimerRef.current = window.setTimeout(
+                            () => setTargetMbClampNote(null),
+                            2200
+                          );
+                        }
                         updatePreset(
                           { targetMaxSizeMb: nextVal },
                           'Target size budget',
@@ -660,6 +701,20 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     />
                     <span className="text-xs font-mono text-[var(--stator-fg-muted)]">MB max</span>
                   </div>
+                  <AnimatePresence>
+                    {targetMbClampNote && (
+                      <motion.p
+                        initial={{ opacity: 0, y: -2 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.14 }}
+                        role="status"
+                        className="text-[11px] font-mono text-[var(--stator-warning)]"
+                      >
+                        {targetMbClampNote}
+                      </motion.p>
+                    )}
+                  </AnimatePresence>
                   {!feasibility.feasible && feasibility.warning && (
                     <p className="text-[11px] text-[var(--stator-warning)] leading-snug">
                       {feasibility.warning}
@@ -905,11 +960,24 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   </button>
                   <button
                     type="button"
+                    disabled={busyAction === 'icon-pack'}
                     onClick={() => onGenerateIconPack(item)}
-                    className="h-8 px-2 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer"
+                    className="h-8 px-2 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] disabled:opacity-55 border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer transition-all active:scale-[0.98]"
                   >
-                    <Package className="w-3.5 h-3.5" />
-                    <span>Icon Pack ZIP</span>
+                    {busyAction === 'icon-pack' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : doneAction === 'icon-pack' ? (
+                      <Check className="w-3.5 h-3.5 text-[var(--stator-success)]" />
+                    ) : (
+                      <Package className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {busyAction === 'icon-pack'
+                        ? 'Building…'
+                        : doneAction === 'icon-pack'
+                        ? 'Downloaded'
+                        : 'Icon Pack ZIP'}
+                    </span>
                   </button>
                 </div>
                 {onOpenInGifStudio && (isSourceAnimated || isAnimTarget) && (
@@ -1217,38 +1285,76 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   )}
 
                   {(watermark.mode || 'text') !== 'tiled' && (
-                    <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
-                      <select
-                        aria-label="Watermark position"
-                        value={watermark.position}
-                        onChange={(e) =>
-                          updatePreset(
-                            { watermark: { ...watermark, position: e.target.value as any } },
-                            'Watermark position'
-                          )
-                        }
-                        className="h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
-                      >
-                        <option value="bottom-right">Bottom Right</option>
-                        <option value="bottom-left">Bottom Left</option>
-                        <option value="top-right">Top Right</option>
-                        <option value="top-left">Top Left</option>
-                        <option value="center">Center</option>
-                      </select>
-                      {(watermark.mode || 'text') === 'text' && (
-                        <input
-                          type="color"
-                          value={watermark.color || '#FFFFFF'}
+                    <div className="space-y-1.5">
+                      <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
+                        <select
+                          aria-label="Watermark position"
+                          value={watermark.position}
                           onChange={(e) =>
                             updatePreset(
-                              { watermark: { ...watermark, enabled: true, color: e.target.value } },
-                              'Watermark color'
+                              {
+                                watermark: {
+                                  ...watermark,
+                                  position: e.target.value as any,
+                                  customX: undefined,
+                                  customY: undefined,
+                                },
+                              },
+                              'Watermark position'
                             )
                           }
-                          aria-label="Watermark tint color"
-                          title="Watermark text color"
-                          className="w-9 h-8 p-0.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] cursor-pointer"
-                        />
+                          className="h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)]"
+                        >
+                          <option value="bottom-right">Bottom Right</option>
+                          <option value="bottom-left">Bottom Left</option>
+                          <option value="top-right">Top Right</option>
+                          <option value="top-left">Top Left</option>
+                          <option value="center">Center</option>
+                        </select>
+                        {(watermark.mode || 'text') === 'text' && (
+                          <input
+                            type="color"
+                            value={watermark.color || '#FFFFFF'}
+                            onChange={(e) =>
+                              updatePreset(
+                                { watermark: { ...watermark, enabled: true, color: e.target.value } },
+                                'Watermark color'
+                              )
+                            }
+                            aria-label="Watermark tint color"
+                            title="Watermark text color"
+                            className="w-9 h-8 p-0.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] cursor-pointer"
+                          />
+                        )}
+                      </div>
+                      {typeof watermark.customX === 'number' && typeof watermark.customY === 'number' ? (
+                        <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border)] text-[10px] font-mono tabular-nums text-[var(--stator-fg-muted)]">
+                          <span>
+                            Canvas position {Math.round(watermark.customX * 100)}%, {Math.round(watermark.customY * 100)}%
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updatePreset(
+                                {
+                                  watermark: {
+                                    ...watermark,
+                                    customX: undefined,
+                                    customY: undefined,
+                                  },
+                                },
+                                'Reset watermark position'
+                              )
+                            }
+                            className="text-[var(--stator-fg)] underline hover:opacity-80 cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="text-[10px] text-[var(--stator-fg-subtle)]">
+                          Drag watermark directly on the canvas to position or resize.
+                        </p>
                       )}
                     </div>
                   )}
@@ -1703,11 +1809,24 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   {onExtractVideoFrame && (
                     <button
                       type="button"
+                      disabled={busyAction === 'extract-frame'}
                       onClick={() => onExtractVideoFrame(item)}
-                      className="h-8 px-2 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer"
+                      className="h-8 px-2 rounded-lg bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] disabled:opacity-55 border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center justify-center gap-1 cursor-pointer transition-all active:scale-[0.98]"
                     >
-                      <Camera className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
-                      <span>Capture PNG</span>
+                      {busyAction === 'extract-frame' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : doneAction === 'extract-frame' ? (
+                        <Check className="w-3.5 h-3.5 text-[var(--stator-success)]" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
+                      )}
+                      <span>
+                        {busyAction === 'extract-frame'
+                          ? 'Capturing…'
+                          : doneAction === 'extract-frame'
+                          ? 'Captured'
+                          : 'Capture PNG'}
+                      </span>
                     </button>
                   )}
                   {onReplaceVideoAudio && (
@@ -2181,6 +2300,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           </AccordionPanel>
         </section>
         )}
+        </TabPanelTransition>
       </div>
 
       {/* Bottom Sticky Action Footer */}

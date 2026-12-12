@@ -62,6 +62,11 @@ export function useProjectWorkspace(opts: ProjectWorkspaceOptions) {
   const cachedIdsRef = useRef<Set<string>>(new Set());
   const thumbMapRef = useRef<Map<string, string>>(new Map());
   const autosaveTimerRef = useRef<number | null>(null);
+  const projectsRef = useRef<ProjectRecord[]>(projects);
+  projectsRef.current = projects;
+  const queueRef = useRef<QueueItem[]>(queue);
+  queueRef.current = queue;
+  const lastAutosaveSigRef = useRef<string>('');
 
   const activeProject = projects.find((p) => p.id === activeProjectId) || null;
 
@@ -131,53 +136,90 @@ export function useProjectWorkspace(opts: ProjectWorkspaceOptions) {
     [cacheSmallMediaThresholdMb, ephemeralMode]
   );
 
-  // Autosave active project whenever queue changes
+  // Structural signature of queue metadata & edits only (ignores transient progress/speed/eta ticks)
+  const persistentQueueSignature = queue
+    .map((item) => {
+      const p = item.presetSettings;
+      const presetSig = p
+        ? `${p.imageQuality}|${p.imageResize}|${p.videoBitrate}|${p.videoResolution}|${p.aspectCrop}|${p.rotation}|${p.flipH}|${p.flipV}|${p.trimStart}|${p.trimEnd}|${p.playbackSpeed}|${p.customAngle}|${p.targetMaxSizeMb}|${p.watermark?.enabled}:${p.watermark?.text}:${p.watermark?.position}:${p.watermark?.customX}:${p.watermark?.customY}:${p.watermark?.scale}|${p.cropRect?.x}:${p.cropRect?.y}:${p.cropRect?.w}:${p.cropRect?.h}|${p.adjustments?.exposure}:${p.adjustments?.contrast}:${p.adjustments?.saturation}:${p.adjustments?.temperature}:${p.adjustments?.sharpen}:${p.adjustments?.blur}|${p.effects?.colorMode}:${p.effects?.stylePreset}:${p.effects?.borderWidthPx}:${p.effects?.borderColor}:${p.effects?.bgRemoval?.enabled}`
+        : '';
+      return `${item.id}:${item.name}:${item.targetFormat}:${item.sizeBytes || 0}:${item.dimensions || ''}:${item.durationSeconds || 0}:${item.needsReconnect ? 1 : 0}:${presetSig}`;
+    })
+    .join(';');
+
+  // Autosave active project only when persistent project assets or settings change
   useEffect(() => {
     if (!activeProjectId || ephemeralMode || !autosaveProjects) return;
-    const current = projects.find((p) => p.id === activeProjectId);
-    if (!current) return;
+    if (!projectsRef.current.some((p) => p.id === activeProjectId)) return;
+
+    const fullSig = `${activeProjectId}::${filenameTemplate}::${persistentQueueSignature}`;
+    if (lastAutosaveSigRef.current === fullSig) return;
 
     if (autosaveTimerRef.current) {
       window.clearTimeout(autosaveTimerRef.current);
     }
 
+    let cancelled = false;
     setSaveStatus('saving');
     autosaveTimerRef.current = window.setTimeout(async () => {
       try {
-        const assetMetas = await queueToAssetMetas(current.id, queue);
+        const snapshotQueue = queueRef.current;
+        const assetMetas = await queueToAssetMetas(activeProjectId, snapshotQueue);
+        if (cancelled) return;
+
+        // Read the LATEST project record from projectsRef so concurrent renames/pins/snapshots are never reverted
+        const latestCurrent = projectsRef.current.find((p) => p.id === activeProjectId);
+        if (!latestCurrent) return;
+
         const leadThumb =
           assetMetas.find((a) => Boolean(a.thumbnailDataUrl))?.thumbnailDataUrl ||
-          current.thumbnailDataUrl;
+          latestCurrent.thumbnailDataUrl;
 
+        const now = Date.now();
         const nextRecord: ProjectRecord = {
-          ...current,
-          updatedAt: Date.now(),
-          lastOpenedAt: Date.now(),
+          ...latestCurrent,
+          updatedAt: now,
+          lastOpenedAt: now,
           assets: assetMetas,
           thumbnailDataUrl: leadThumb,
           exportSettings: {
-            ...current.exportSettings,
+            ...latestCurrent.exportSettings,
             filenameTemplate,
           },
         };
         await saveProjectRecord(nextRecord);
+        if (cancelled) return;
+
+        lastAutosaveSigRef.current = fullSig;
         setProjects((prev) =>
           prev
-            .map((p) => (p.id === nextRecord.id ? nextRecord : p))
+            .map((p) =>
+              p.id === nextRecord.id
+                ? {
+                    ...p,
+                    updatedAt: nextRecord.updatedAt,
+                    lastOpenedAt: nextRecord.lastOpenedAt,
+                    assets: nextRecord.assets,
+                    thumbnailDataUrl: nextRecord.thumbnailDataUrl,
+                    exportSettings: nextRecord.exportSettings,
+                  }
+                : p
+            )
             .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastOpenedAt - a.lastOpenedAt)
         );
         setSaveStatus('saved');
       } catch {
-        setSaveStatus('unsaved');
+        if (!cancelled) setSaveStatus('unsaved');
       }
-    }, 350);
+    }, 450);
 
     return () => {
+      cancelled = true;
       if (autosaveTimerRef.current) {
         window.clearTimeout(autosaveTimerRef.current);
       }
     };
-  }, [activeProjectId, queue, autosaveProjects, ephemeralMode, filenameTemplate, queueToAssetMetas]);
+  }, [activeProjectId, persistentQueueSignature, autosaveProjects, ephemeralMode, filenameTemplate, queueToAssetMetas]);
 
   const createProject = useCallback(
     async (type: ProjectType, customName?: string, initialFiles?: File[]): Promise<ProjectRecord> => {

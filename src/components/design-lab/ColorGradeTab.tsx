@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 import {
   Upload,
   Download,
@@ -388,7 +389,15 @@ export const ColorGradeTab: React.FC<ColorGradeTabProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-5">
+    <LabDropZone
+      acceptKinds={['image']}
+      expectedLabel="PNG, JPEG, WebP, or AVIF image"
+      onFilesDrop={(files) => {
+        if (files[0]) void loadImage(files[0]);
+      }}
+      onInvalidDrop={onToast}
+      className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-5"
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -780,7 +789,7 @@ export const ColorGradeTab: React.FC<ColorGradeTabProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </LabDropZone>
   );
 };
 

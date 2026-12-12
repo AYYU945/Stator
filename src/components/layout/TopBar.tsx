@@ -22,12 +22,18 @@ import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { PWAInstallButton } from '../PWAInstallButton.tsx';
 import { AnimatedCheckmark } from '../ui/Primitives.tsx';
-import { NumberRoll, useScrollPast } from '../ui/MotionPrimitives.tsx';
+import { ErrorShakeBox, NumberRoll, useScrollPast } from '../ui/MotionPrimitives.tsx';
 
 export interface EditHistoryStepView {
   id: string;
   label: string;
   timestamp: number;
+}
+
+export interface TopBarSnapshotView {
+  id: string;
+  label: string;
+  createdAt?: number;
 }
 
 export interface TopBarProps {
@@ -50,11 +56,13 @@ export interface TopBarProps {
   redoLabel?: string;
   editHistoryPast?: EditHistoryStepView[];
   editHistoryFuture?: EditHistoryStepView[];
+  snapshots?: TopBarSnapshotView[];
   onUndo: () => void;
   onRedo: () => void;
   onJumpToPastEdit?: (index: number) => void;
   onJumpToFutureEdit?: (index: number) => void;
   onSaveSnapshot?: () => void;
+  onRestoreSnapshot?: (snapshotId: string) => void;
   onOpenCommandPalette: () => void;
   onOpenShortcuts?: () => void;
   onOpenExportCenter: () => void;
@@ -91,11 +99,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   redoLabel,
   editHistoryPast = [],
   editHistoryFuture = [],
+  snapshots = [],
   onUndo,
   onRedo,
   onJumpToPastEdit,
   onJumpToFutureEdit,
   onSaveSnapshot,
+  onRestoreSnapshot,
   onOpenCommandPalette,
   onOpenShortcuts,
   onOpenExportCenter,
@@ -108,8 +118,19 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(projectName || '');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [renameErrorKey, setRenameErrorKey] = useState(0);
+  const [renameSaved, setRenameSaved] = useState(false);
+  const renameSavedTimerRef = useRef<number | null>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (renameSavedTimerRef.current) window.clearTimeout(renameSavedTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -129,11 +150,29 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, [historyOpen]);
 
-  const commitRename = () => {
-    setEditingName(false);
+  const commitRename = (fromBlur = false) => {
     const trimmed = draftName.trim();
-    if (trimmed && trimmed !== projectName && onRenameProject) {
+    if (!trimmed) {
+      if (fromBlur) {
+        setEditingName(false);
+        setRenameError(null);
+        setDraftName(projectName || '');
+        return;
+      }
+      setRenameError('Name cannot be empty');
+      setRenameErrorKey((k) => k + 1);
+      playUiSound('subtleError');
+      renameInputRef.current?.focus();
+      return;
+    }
+    setEditingName(false);
+    setRenameError(null);
+    if (trimmed !== projectName && onRenameProject) {
       onRenameProject(trimmed);
+      playUiSound('success');
+      setRenameSaved(true);
+      if (renameSavedTimerRef.current) window.clearTimeout(renameSavedTimerRef.current);
+      renameSavedTimerRef.current = window.setTimeout(() => setRenameSaved(false), 1400);
     }
   };
 
@@ -172,55 +211,99 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={onNavigateHome}
-              className="hidden sm:inline text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] stator-link-underline cursor-pointer shrink-0"
+              className="hidden lg:inline text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] stator-link-underline cursor-pointer shrink-0"
             >
               Studio
             </button>
-            <ChevronRight className="hidden sm:inline w-3.5 h-3.5 text-[var(--stator-fg-subtle)] shrink-0" />
-            <span className="hidden md:inline text-xs font-medium text-[var(--stator-fg-muted)] whitespace-nowrap shrink-0">
+            <ChevronRight className="hidden lg:inline w-3.5 h-3.5 text-[var(--stator-fg-subtle)] shrink-0" />
+            <span className="hidden xl:inline text-xs font-medium text-[var(--stator-fg-muted)] whitespace-nowrap shrink-0">
               {workspaceTrail?.sectionLabel || viewTitle}
             </span>
-            <ChevronRight className="hidden md:inline w-3.5 h-3.5 text-[var(--stator-fg-subtle)] shrink-0" />
+            <ChevronRight className="hidden xl:inline w-3.5 h-3.5 text-[var(--stator-fg-subtle)] shrink-0" />
             {editingName ? (
-              <div className="flex items-center gap-1">
-                <input
-                  type="text"
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  onBlur={commitRename}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitRename();
-                    if (e.key === 'Escape') setEditingName(false);
-                  }}
-                  autoFocus
-                  aria-label="Project name"
-                  className="h-7 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-semibold text-[var(--stator-fg)] w-40 sm:w-56 focus:outline-none"
-                />
+              <div className="relative flex items-center gap-1">
+                <ErrorShakeBox shakeKey={renameErrorKey}>
+                  <input
+                    ref={renameInputRef}
+                    type="text"
+                    value={draftName}
+                    onChange={(e) => {
+                      setDraftName(e.target.value);
+                      if (renameError) setRenameError(null);
+                    }}
+                    onBlur={() => commitRename(true)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitRename(false);
+                      }
+                      if (e.key === 'Escape') {
+                        setEditingName(false);
+                        setRenameError(null);
+                      }
+                    }}
+                    autoFocus
+                    aria-label="Project name"
+                    aria-invalid={Boolean(renameError)}
+                    className={`h-7 px-2 rounded-md bg-[var(--stator-surface-2)] border text-xs font-semibold text-[var(--stator-fg)] w-40 sm:w-56 transition-colors ${
+                      renameError
+                        ? 'border-[var(--stator-danger)]'
+                        : 'border-[var(--stator-border-control)]'
+                    }`}
+                  />
+                </ErrorShakeBox>
                 <button
                   type="button"
-                  onClick={commitRename}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => commitRename(false)}
                   aria-label="Save name"
-                  className="p-1 text-[var(--stator-success)] cursor-pointer"
+                  className="p-1 text-[var(--stator-success)] hover:bg-[var(--stator-surface-2)] rounded cursor-pointer active:scale-95 transition-transform"
                 >
                   <Check className="w-3.5 h-3.5" />
                 </button>
+                {renameError && (
+                  <span
+                    role="alert"
+                    className="absolute left-0 top-8 z-40 px-2 py-0.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-danger)]/50 text-[11px] text-[var(--stator-danger)] whitespace-nowrap shadow-sm"
+                  >
+                    {renameError}
+                  </span>
+                )}
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => {
                   setDraftName(projectName);
+                  setRenameError(null);
                   setEditingName(true);
                 }}
                 title="Click to rename active studio session"
-                className="group inline-flex items-center gap-1.5 px-1.5 py-1 rounded-md hover:bg-[var(--stator-surface-2)] text-xs sm:text-sm font-semibold text-[var(--stator-fg)] truncate max-w-[180px] sm:max-w-[260px] cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-1.5 py-1 rounded-md hover:bg-[var(--stator-surface-2)] text-xs sm:text-sm font-semibold text-[var(--stator-fg)] min-w-0 max-w-[190px] sm:max-w-[260px] cursor-pointer"
               >
                 <span className="truncate">{projectName}</span>
-                <Pencil className="w-3 h-3 text-[var(--stator-fg-muted)] opacity-0 group-hover:opacity-100 shrink-0" />
+                {renameSaved ? (
+                  <Check className="w-3.5 h-3.5 text-[var(--stator-success)] shrink-0" />
+                ) : (
+                  <Pencil className="w-3 h-3 text-[var(--stator-fg-muted)] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 stator-touch-visible shrink-0" />
+                )}
               </button>
             )}
 
-            <div className="hidden xl:inline-flex items-center whitespace-nowrap shrink-0 text-xs text-[var(--stator-fg-muted)] ml-1">
+            <div
+              role="status"
+              aria-live="polite"
+              title={
+                saveStatus === 'ephemeral'
+                  ? 'Private session — files and project state are not saved to browser storage'
+                  : saveStatus === 'saving'
+                  ? 'Saving changes locally to browser storage'
+                  : saveStatus === 'unsaved'
+                  ? 'Local edits pending save'
+                  : 'All project edits saved locally on this device'
+              }
+              className="hidden md:inline-flex items-center whitespace-nowrap shrink-0 text-xs text-[var(--stator-fg-muted)] ml-1"
+            >
               <span className="mr-1.5 opacity-60">·</span>
               <AnimatePresence mode="wait" initial={false}>
                 <motion.span
@@ -236,7 +319,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   )}
                   <span>
                     {saveStatus === 'ephemeral'
-                      ? 'Ephemeral'
+                      ? 'Private session'
                       : saveStatus === 'saving'
                       ? 'Saving…'
                       : saveStatus === 'unsaved'
@@ -306,7 +389,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={onUndo}
               title={undoLabel ? `Undo ${undoLabel} (Ctrl/Cmd+Z)` : 'Nothing to undo'}
               aria-label="Undo edit"
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] disabled:opacity-35 disabled:pointer-events-none active:scale-[0.96] transition-all cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
             </button>
@@ -316,7 +399,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={onRedo}
               title={redoLabel ? `Redo ${redoLabel} (Ctrl/Cmd+Shift+Z)` : 'Nothing to redo'}
               aria-label="Redo edit"
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] disabled:opacity-35 disabled:pointer-events-none active:scale-[0.96] transition-all cursor-pointer"
             >
               <Redo2 className="w-3.5 h-3.5" />
             </button>
@@ -336,7 +419,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   playUiSound('tick');
                   setHistoryOpen((v) => !v);
                 }}
-                className={`h-8 px-2 rounded-lg text-xs font-mono tabular-nums inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                className={`h-8 px-2 rounded-lg text-xs font-mono tabular-nums inline-flex items-center gap-1 transition-all active:scale-[0.96] cursor-pointer ${
                   historyOpen
                     ? 'bg-[var(--stator-surface-2)] text-[var(--stator-fg)]'
                     : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)]'
@@ -393,7 +476,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                               <span>Original Baseline</span>
                             </span>
                             {editHistoryPast.length === 0 && (
-                              <span className="text-[10px] font-mono">Current</span>
+                              <span className="text-[11px] font-mono">Current</span>
                             )}
                           </button>
 
@@ -421,7 +504,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                                   {idx + 1}. {step.label}
                                 </span>
                                 <span
-                                  className={`text-[10px] font-mono shrink-0 ${
+                                  className={`text-[11px] font-mono shrink-0 ${
                                     isCurrent ? 'opacity-80' : 'text-[var(--stator-fg-muted)]'
                                   }`}
                                 >
@@ -441,17 +524,61 @@ export const TopBar: React.FC<TopBarProps> = ({
                                 onJumpToFutureEdit?.(idx);
                                 setHistoryOpen(false);
                               }}
-                              className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-2 text-[var(--stator-fg-muted)] opacity-65 hover:opacity-100 hover:bg-[var(--stator-surface-2)] transition-all cursor-pointer"
+                              className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-2 text-[var(--stator-fg-muted)] opacity-75 hover:opacity-100 hover:bg-[var(--stator-surface-2)] transition-all cursor-pointer"
                             >
                               <span className="truncate line-through decoration-[var(--stator-fg-subtle)]">
                                 {step.label}
                               </span>
-                              <span className="text-[10px] font-mono shrink-0">Redo</span>
+                              <span className="text-[11px] font-mono shrink-0">Redo</span>
                             </button>
                           ))}
                         </>
                       )}
                     </div>
+
+                    {(onSaveSnapshot || snapshots.length > 0) && (
+                      <div className="border-t border-[var(--stator-border)] p-2 space-y-1.5 bg-[var(--stator-surface-2)]/40">
+                        <div className="px-1.5 flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-[var(--stator-fg-muted)]">
+                            Project Snapshots ({snapshots.length})
+                          </span>
+                          {onSaveSnapshot && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playUiSound('click');
+                                onSaveSnapshot();
+                              }}
+                              className="h-6 px-2 rounded-md bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Camera className="w-3 h-3" />
+                              <span>Save</span>
+                            </button>
+                          )}
+                        </div>
+                        {snapshots.length > 0 && (
+                          <div className="max-h-28 overflow-y-auto space-y-0.5">
+                            {snapshots.map((snap) => (
+                              <button
+                                key={snap.id}
+                                type="button"
+                                onClick={() => {
+                                  playUiSound('click');
+                                  onRestoreSnapshot?.(snap.id);
+                                  setHistoryOpen(false);
+                                }}
+                                className="w-full px-2 py-1.5 rounded-lg text-left text-xs text-[var(--stator-fg)] hover:bg-[var(--stator-surface)] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                              >
+                                <span className="truncate">{snap.label}</span>
+                                <span className="text-[11px] font-mono text-[var(--stator-fg-muted)] shrink-0">
+                                  Restore
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -466,7 +593,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 }}
                 title="Save non-destructive project snapshot"
                 aria-label="Save project snapshot"
-                className="h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] inline-flex items-center gap-1.5 transition-colors active:scale-[0.98] cursor-pointer"
+                className="hidden lg:inline-flex h-8 px-2.5 rounded-lg text-xs font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] items-center gap-1.5 transition-colors active:scale-[0.98] cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5" />
                 <span className="hidden xl:inline">Snapshot</span>
@@ -486,7 +613,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             }}
             title="Keyboard Shortcuts (?)"
             aria-label="Open keyboard shortcuts reference"
-            className="hidden sm:inline-flex h-8 w-8 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] stator-surface-elevated text-xs font-mono text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] items-center justify-center transition-all active:scale-[0.98] cursor-pointer"
+            className="hidden lg:inline-flex h-8 w-8 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] stator-surface-elevated text-xs font-mono text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] items-center justify-center transition-all active:scale-[0.98] cursor-pointer"
           >
             <Keyboard className="w-3.5 h-3.5" />
           </button>
@@ -549,7 +676,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               playUiSound('tick');
               onOpenExportCenter();
             }}
-            className="stator-light-sweep h-8 px-3 sm:px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
+            className="h-8 px-3 sm:px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export</span>

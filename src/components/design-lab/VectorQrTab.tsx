@@ -20,7 +20,8 @@ import {
 } from '../../utils/vectorQrEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
-import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 export interface VectorQrTabProps {
   onToast: (msg: string) => void;
@@ -266,7 +267,15 @@ export const VectorQrTab: React.FC<VectorQrTabProps> = ({ onToast }) => {
             }}
           />
 
-          <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 space-y-3">
+          <LabDropZone
+            acceptKinds={['image']}
+            expectedLabel="PNG, JPEG, or WebP image"
+            onFilesDrop={(files) => {
+              if (files[0]) void loadTraceImage(files[0]);
+            }}
+            onInvalidDrop={onToast}
+            className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 space-y-3"
+          >
             <div className="flex items-center justify-between">
               <Button variant="secondary" size="sm" onClick={() => traceInputRef.current?.click()}>
                 <Upload className="w-3.5 h-3.5" />
@@ -282,7 +291,7 @@ export const VectorQrTab: React.FC<VectorQrTabProps> = ({ onToast }) => {
             {tracePreviewUrl && tracedSvgDataUrl ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="rounded-xl border border-[var(--stator-border)] bg-[#101112] p-3 space-y-1.5">
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
+                  <div className="text-[10px] font-mono text-neutral-400">
                     Source Bitmap
                   </div>
                   <div className="h-[320px] flex items-center justify-center">
@@ -294,7 +303,7 @@ export const VectorQrTab: React.FC<VectorQrTabProps> = ({ onToast }) => {
                   </div>
                 </div>
                 <div className="rounded-xl border border-[var(--stator-border)] bg-[#101112] p-3 space-y-1.5">
-                  <div className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
+                  <div className="text-[10px] font-mono text-neutral-400">
                     Traced Vector SVG
                   </div>
                   <div className="h-[320px] flex items-center justify-center bg-[radial-gradient(#26282e_1px,transparent_1px)] [background-size:12px_12px] rounded-lg">
@@ -338,7 +347,7 @@ export const VectorQrTab: React.FC<VectorQrTabProps> = ({ onToast }) => {
                 ))}
               </div>
             )}
-          </div>
+          </LabDropZone>
 
           <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 flex flex-col justify-between gap-4">
             <div className="space-y-4">
@@ -368,15 +377,14 @@ export const VectorQrTab: React.FC<VectorQrTabProps> = ({ onToast }) => {
                 unit="px"
                 onChange={setSimplifyTolerance}
               />
-              <label className="flex items-center justify-between gap-2 text-xs text-[var(--stator-fg)] cursor-pointer pt-1">
+              <div className="flex items-center justify-between gap-2 text-xs text-[var(--stator-fg)] pt-1">
                 <span>Drop dominant border background</span>
-                <input
-                  type="checkbox"
+                <ToggleSwitch
                   checked={removeBackground}
-                  onChange={(e) => setRemoveBackground(e.target.checked)}
-                  className="accent-[var(--stator-fg)]"
+                  onChange={setRemoveBackground}
+                  ariaLabel="Drop dominant border background"
                 />
-              </label>
+              </div>
             </div>
 
             <div className="space-y-2 pt-3 border-t border-[var(--stator-border)]">

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Home,
@@ -23,7 +23,7 @@ import {
   X,
   Bug,
   ExternalLink,
-  Sparkles,
+  Palette,
   Clapperboard,
   Mic,
   FileText,
@@ -35,6 +35,7 @@ import { playUiSound } from '../../lib/uiSound.ts';
 import { STATOR_ISSUES_URL } from '../../lib/links.ts';
 import { navToolToUnifiedMode } from '../../lib/sharedMediaContext.tsx';
 import { usePWAInstall } from '../../hooks/usePWAInstall.ts';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.ts';
 
 export interface NavItemConfig {
   id: NavToolId;
@@ -98,7 +99,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     group: 'Media Tools',
     category: 'Images',
     description: 'Background remover, device mockups, collage stitcher, SVG & palettes',
-    icon: Sparkles,
+    icon: Palette,
     keywords: 'background remover cutout transparent mockup screenshot collage stitch svg optimizer palette colors',
   },
   {
@@ -242,8 +243,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const { isOnline } = usePWAInstall();
   const [tooltip, setTooltip] = useState<FloatingTooltipState | null>(null);
+  const mobileDrawerRef = useRef<HTMLElement>(null);
 
-  const isAnyStudioActive = navToolToUnifiedMode(activeNav) !== null;
+  useDialogFocusTrap({
+    isOpen: mobileOpen,
+    containerRef: mobileDrawerRef,
+    onClose: onCloseMobile,
+  });
+
+  const isCoreStudioActive = navToolToUnifiedMode(activeNav) === 'core';
 
   const navigate = useCallback(
     (id: NavToolId) => {
@@ -267,13 +275,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       },
       {
         key: 'studio',
-        label: 'Studio',
-        hint: 'Unified Studio, GIF & Creative Labs',
+        label: 'Core Studio',
+        hint: 'Convert, crop, trim, effects & compress',
         icon: SlidersHorizontal,
-        isActive: isAnyStudioActive,
+        isActive: isCoreStudioActive && activeNav !== 'batch',
         badgeCount: queuedCount > 0 ? queuedCount : undefined,
         onClick: () => {
-          if (!isAnyStudioActive) {
+          if (!isCoreStudioActive || activeNav === 'batch') {
             navigate('converter');
           } else {
             onCloseMobile();
@@ -299,7 +307,53 @@ export const Sidebar: React.FC<SidebarProps> = ({
         onClick: () => navigate('history'),
       },
     ],
-    [activeNav, isAnyStudioActive, queuedCount, projectCount, historyCount, navigate, onCloseMobile]
+    [activeNav, isCoreStudioActive, queuedCount, projectCount, historyCount, navigate, onCloseMobile]
+  );
+
+  const labEntries = useMemo<RailEntry[]>(
+    () => [
+      {
+        key: 'gif-studio',
+        label: 'GIF Studio',
+        hint: 'GIF maker, optimizer, splitter & screen capture',
+        icon: Film,
+        isActive: activeNav === 'gif-studio',
+        onClick: () => navigate('gif-studio'),
+      },
+      {
+        key: 'design-lab',
+        label: 'Design Lab',
+        hint: 'BG remover, color grade, markup, SVG & palettes',
+        icon: Palette,
+        isActive: activeNav === 'design-lab',
+        onClick: () => navigate('design-lab'),
+      },
+      {
+        key: 'motion-lab',
+        label: 'Motion Lab',
+        hint: 'SRT captions, clip merger, PiP & storyboards',
+        icon: Clapperboard,
+        isActive: activeNav === 'motion-lab',
+        onClick: () => navigate('motion-lab'),
+      },
+      {
+        key: 'audio-lab',
+        label: 'Audio Workshop',
+        hint: '10-band EQ, voice recorder, pitch & loop maker',
+        icon: Mic,
+        isActive: activeNav === 'audio-lab',
+        onClick: () => navigate('audio-lab'),
+      },
+      {
+        key: 'pdf-dev-lab',
+        label: 'PDF & Dev Lab',
+        hint: 'PDF tools, EXIF scrubber, diff & media probe',
+        icon: FileText,
+        isActive: activeNav === 'pdf-dev-lab',
+        onClick: () => navigate('pdf-dev-lab'),
+      },
+    ],
+    [activeNav, navigate]
   );
 
   const workflowEntries = useMemo<RailEntry[]>(
@@ -413,7 +467,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const renderEntry = (entry: RailEntry, compact: boolean, prefix: string) => {
     const Icon = entry.icon;
-    const sharedClasses = `group/row relative w-full flex items-center rounded-lg text-[13px] transition-colors duration-150 cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--stator-cta-bg)]/40 ${
+    const sharedClasses = `group/row relative w-full flex items-center rounded-lg text-[13px] transition-colors duration-150 cursor-pointer active:scale-[0.98] ${
       compact ? 'justify-center h-9 px-0' : 'gap-2.5 h-8 px-2.5'
     } ${
       entry.isActive
@@ -445,7 +499,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {compact && typeof entry.badgeCount === 'number' && (
           <span
             aria-hidden="true"
-            className="absolute top-1.5 right-1.5 z-20 min-w-[14px] h-[14px] px-1 rounded-full bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] font-mono tabular-nums text-[9px] font-semibold leading-[14px] text-center"
+            className="absolute top-1 right-1 z-20 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] font-mono tabular-nums text-[11px] font-semibold leading-[16px] text-center"
           >
             {entry.badgeCount > 99 ? '99+' : entry.badgeCount}
           </span>
@@ -617,7 +671,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {/* Workspace Group */}
           <div className="space-y-1">
             {!compact && (
-              <div className="px-2.5 pb-0.5 text-[11px] font-medium tracking-wide uppercase text-[var(--stator-fg-subtle)]">
+              <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--stator-fg-subtle)]">
                 Workspace
               </div>
             )}
@@ -626,10 +680,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div className="border-t border-[var(--stator-border)] mx-1" aria-hidden="true" />
 
+          {/* Specialized Labs Group */}
+          <div className="space-y-1">
+            {!compact && (
+              <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--stator-fg-subtle)]">
+                Creative Labs
+              </div>
+            )}
+            {labEntries.map((entry) => renderEntry(entry, compact, prefix))}
+          </div>
+
+          <div className="border-t border-[var(--stator-border)] mx-1" aria-hidden="true" />
+
           {/* Workflows & Automation Group */}
           <div className="space-y-1">
             {!compact && (
-              <div className="px-2.5 pb-0.5 text-[11px] font-medium tracking-wide uppercase text-[var(--stator-fg-subtle)]">
+              <div className="px-2.5 pb-0.5 text-[11px] font-medium text-[var(--stator-fg-subtle)]">
                 Workflows
               </div>
             )}
@@ -735,12 +801,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="flex items-center gap-2 text-xs font-semibold leading-tight">
               <span>{tooltip.label}</span>
               {typeof tooltip.badgeCount === 'number' && (
-                <span className="font-mono tabular-nums text-[10px] opacity-80">
+                <span className="font-mono tabular-nums text-[11px] opacity-85">
                   {tooltip.badgeCount}
                 </span>
               )}
             </div>
-            <span className="text-[10px] opacity-75 leading-tight">{tooltip.hint}</span>
+            <span className="text-[11px] opacity-80 leading-tight">{tooltip.hint}</span>
           </motion.div>
         )}
       </AnimatePresence>
@@ -748,7 +814,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Mobile / Tablet Drawer */}
       <AnimatePresence>
         {mobileOpen && (
-          <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Primary navigation"
+            className="lg:hidden fixed inset-0 z-50 flex"
+          >
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -759,11 +830,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               aria-hidden="true"
             />
             <motion.aside
+              ref={mobileDrawerRef}
+              tabIndex={-1}
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={STATOR_SPRING.sheet}
-              className="relative z-10 w-[248px] max-w-[82vw] h-full stator-modal-sheet"
+              className="relative z-10 w-[264px] max-w-[82vw] h-full stator-modal-sheet"
             >
               {renderSidebarBody(true)}
             </motion.aside>

@@ -7,7 +7,6 @@ import {
   RotateCcw,
   Undo2,
   ArrowUpRight,
-  Sparkles,
   SplitSquareHorizontal,
 } from 'lucide-react';
 import {
@@ -20,7 +19,7 @@ import {
 } from '../../utils/bgRemoverEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
-import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
 
 export interface BgRemoverTabProps {
   onOpenFileInStudio?: (file: File) => void;
@@ -389,7 +388,7 @@ export const BgRemoverTab: React.FC<BgRemoverTabProps> = ({
         >
           {!sourceFile ? (
             <div className="text-center space-y-2.5 px-6 py-10 bg-[#101112]/90 rounded-xl border border-[#313338]">
-              <Sparkles className="w-7 h-7 text-[#EEEDE9] mx-auto" />
+              <Eraser className="w-7 h-7 text-[#EEEDE9] mx-auto" />
               <p className="text-sm font-semibold text-white">
                 Local Image Background Remover
               </p>
@@ -533,34 +532,38 @@ export const BgRemoverTab: React.FC<BgRemoverTabProps> = ({
             </div>
 
             {mode === 'smart-matting' && (
-              <label className="text-[11px] text-[var(--stator-fg-muted)] flex items-center gap-2 cursor-pointer pt-0.5">
-                <input
-                  type="checkbox"
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="text-[11px] text-[var(--stator-fg-muted)]">
+                  Punch enclosed interior holes (logos/rings)
+                </span>
+                <ToggleSwitch
                   checked={removeInteriorHoles}
-                  onChange={(e) => setRemoveInteriorHoles(e.target.checked)}
+                  onChange={setRemoveInteriorHoles}
+                  ariaLabel="Punch enclosed interior holes"
                 />
-                <span>Punch enclosed interior holes (logos/rings)</span>
-              </label>
+              </div>
             )}
 
-            <div className="flex items-center justify-between pt-1">
-              <label className="text-[11px] text-[var(--stator-fg-muted)] flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] text-[var(--stator-fg-muted)]">
+                Target specific color
+              </span>
+              <div className="flex items-center gap-2">
+                {useManualChroma && (
+                  <input
+                    type="color"
+                    value={chromaColor}
+                    onChange={(e) => setChromaColor(e.target.value)}
+                    aria-label="Manual target background color"
+                    className="w-7 h-6 rounded border border-[var(--stator-border-control)] bg-transparent cursor-pointer"
+                  />
+                )}
+                <ToggleSwitch
                   checked={useManualChroma}
-                  onChange={(e) => setUseManualChroma(e.target.checked)}
+                  onChange={setUseManualChroma}
+                  ariaLabel="Target specific color"
                 />
-                <span>Target specific color</span>
-              </label>
-              {useManualChroma && (
-                <input
-                  type="color"
-                  value={chromaColor}
-                  onChange={(e) => setChromaColor(e.target.value)}
-                  aria-label="Manual target background color"
-                  className="w-7 h-6 rounded border border-[var(--stator-border-control)] bg-transparent cursor-pointer"
-                />
-              )}
+              </div>
             </div>
           </div>
 

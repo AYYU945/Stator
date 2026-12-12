@@ -193,23 +193,23 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
   ).padStart(2, '0')}.${Math.floor((elapsedSec % 1) * 10)}`;
 
   return (
-    <section className="rounded-xl overflow-hidden border border-[#313338] bg-[#101112] text-[#F4F3F0] stator-surface-elevated">
-      <div className="px-4 sm:px-5 py-3 border-b border-[#313338] bg-[#1B1C1F] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums text-[#B4B5B8]">
+    <section className="rounded-xl overflow-hidden border border-[var(--stator-border)] bg-[var(--stator-surface)] text-[var(--stator-fg)] stator-surface-elevated">
+      <div className="px-4 sm:px-5 py-3 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-xs font-mono tabular-nums text-[var(--stator-fg-muted)]">
           {isRecording ? (
             <span className="inline-flex items-center gap-1.5 text-rose-400 font-semibold">
               <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
               <span>{isPaused ? 'PAUSED' : 'REC'}</span>
             </span>
           ) : (
-            <Monitor className="w-3.5 h-3.5 text-[#F4F3F0]" />
+            <Monitor className="w-3.5 h-3.5 text-[var(--stator-fg)]" />
           )}
-          <span className="text-[#F4F3F0] font-medium">Local Browser Screen Recorder</span>
+          <span className="text-[var(--stator-fg)] font-medium">Local Browser Screen Recorder</span>
           <span>·</span>
-          <span className="text-[#F4F3F0]">{formattedClock}</span>
+          <span className="text-[var(--stator-fg)]">{formattedClock}</span>
         </div>
 
-        <span className="text-[11px] font-mono text-[#7A7D85]">
+        <span className="text-[11px] font-mono text-[var(--stator-fg-muted)]">
           100% local MediaRecorder · Zero uploads
         </span>
       </div>
@@ -221,7 +221,7 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
           </div>
         )}
 
-        <div className="rounded-xl bg-[#151618] border border-[#313338] min-h-[260px] flex items-center justify-center overflow-hidden relative">
+        <div className="rounded-xl bg-[#151618] border border-[var(--stator-border)] min-h-[260px] flex items-center justify-center overflow-hidden relative">
           {isRecording ? (
             <video
               ref={liveVideoRef}
@@ -238,11 +238,11 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
             />
           ) : (
             <div className="py-14 px-6 text-center space-y-2">
-              <Monitor className="w-7 h-7 mx-auto text-[#7A7D85]" />
-              <p className="text-base font-semibold text-[#F4F3F0]">
+              <Monitor className="w-7 h-7 mx-auto text-[var(--stator-fg-muted)]" />
+              <p className="text-base font-semibold text-[var(--stator-fg)]">
                 Record any screen, app window, or browser tab
               </p>
-              <p className="text-xs text-[#B4B5B8] max-w-md mx-auto">
+              <p className="text-xs text-[var(--stator-fg-muted)] max-w-md mx-auto">
                 Capture directly in-browser and convert instantly to an optimized GIF, Animated WebP, APNG, or trimmed MP4 without leaving Stator.
               </p>
             </div>
@@ -250,10 +250,10 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
         </div>
 
         {recorded && !isRecording && (
-          <div className="p-4 rounded-xl bg-[#1B1C1F] border border-[#313338] flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="p-4 rounded-xl bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-sm font-medium text-[#F4F3F0] truncate">{recorded.file.name}</p>
-              <p className="text-xs font-mono tabular-nums text-[#B4B5B8]">
+              <p className="text-sm font-medium text-[var(--stator-fg)] truncate">{recorded.file.name}</p>
+              <p className="text-xs font-mono tabular-nums text-[var(--stator-fg-muted)]">
                 {formatFileSize(recorded.sizeBytes)} · Duration {formattedClock}
               </p>
             </div>
@@ -261,7 +261,7 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
               <button
                 type="button"
                 onClick={() => handoff.sendFileToVideoToAnim(recorded.file)}
-                className="h-8 px-3 rounded-lg bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-8 px-3 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Film className="w-3.5 h-3.5" />
                 <span>Convert to GIF / WebP</span>
@@ -270,7 +270,7 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
                 <button
                   type="button"
                   onClick={() => handoff.sendFileToStudio?.(recorded.file)}
-                  className="h-8 px-3 rounded-lg bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs text-[#F4F3F0] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-8 px-3 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   <span>Open in Studio</span>
@@ -279,7 +279,7 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
               <a
                 href={recorded.url}
                 download={recorded.file.name}
-                className="h-8 px-3 rounded-lg bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs text-[#F4F3F0] inline-flex items-center gap-1.5"
+                className="h-8 px-3 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Download Raw</span>
@@ -290,15 +290,15 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
       </div>
 
       {/* Bottom Recorder HUD */}
-      <div className="px-4 sm:px-5 py-3.5 border-t border-[#313338] bg-[#1B1C1F] flex flex-wrap items-center justify-between gap-4">
+      <div className="px-4 sm:px-5 py-3.5 border-t border-[var(--stator-border)] bg-[var(--stator-surface-2)] flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div>
-            <label className="block text-[10px] font-mono uppercase text-[#B4B5B8] mb-1">Capture FPS</label>
+            <label className="block text-[10px] font-mono text-[var(--stator-fg-muted)] mb-1">Capture FPS</label>
             <select
               disabled={isRecording}
               value={captureFps}
               onChange={(e) => setCaptureFps(Number(e.target.value))}
-              className="h-8 px-2.5 rounded-md bg-[#292A2D] border border-[#46484F] text-xs font-mono text-[#F4F3F0] disabled:opacity-50"
+              className="h-8 px-2.5 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)] disabled:opacity-50"
             >
               <option value={15}>15 FPS (GIF-ready)</option>
               <option value={24}>24 FPS</option>
@@ -307,8 +307,8 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
             </select>
           </div>
 
-          <div className="flex items-center gap-2 h-8 px-3 rounded-md bg-[#292A2D] border border-[#46484F] mt-4">
-            <span className="text-[11px] text-[#F4F3F0]">Tab/System Audio</span>
+          <div className="flex items-center gap-2 h-8 px-3 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] mt-4">
+            <span className="text-[11px] text-[var(--stator-fg)]">Tab/System Audio</span>
             <ToggleSwitch
               checked={includeSystemAudio}
               onChange={setIncludeSystemAudio}
@@ -317,9 +317,9 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
             />
           </div>
 
-          <div className="flex items-center gap-2 h-8 px-3 rounded-md bg-[#292A2D] border border-[#46484F] mt-4">
-            {includeMic ? <Mic className="w-3.5 h-3.5 text-[#F4F3F0]" /> : <MicOff className="w-3.5 h-3.5 text-[#7A7D85]" />}
-            <span className="text-[11px] text-[#F4F3F0]">Mic</span>
+          <div className="flex items-center gap-2 h-8 px-3 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] mt-4">
+            {includeMic ? <Mic className="w-3.5 h-3.5 text-[var(--stator-fg)]" /> : <MicOff className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" />}
+            <span className="text-[11px] text-[var(--stator-fg)]">Mic</span>
             <ToggleSwitch
               checked={includeMic}
               onChange={setIncludeMic}
@@ -344,7 +344,7 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
               <button
                 type="button"
                 onClick={handleTogglePause}
-                className="h-9 px-3.5 rounded-lg bg-[#292A2D] hover:bg-[#34363B] border border-[#46484F] text-xs font-medium text-[#F4F3F0] inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-9 px-3.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
                 <span>{isPaused ? 'Resume' : 'Pause'}</span>
@@ -352,7 +352,7 @@ export const ScreenRecorderTab: React.FC<ScreenRecorderTabProps> = ({ handoff, o
               <button
                 type="button"
                 onClick={handleStopRecording}
-                className="h-9 px-4 rounded-lg bg-[#EEEDE9] hover:bg-white text-[#191A1D] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-9 px-4 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
                 <span>Stop &amp; Save</span>

@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { sanitizeSvgMarkup } from './mediaSecurity.ts';
 
 export interface SvgOptimizeOptions {
   stripComments: boolean;
@@ -56,11 +57,8 @@ export function optimizeSvgMarkup(
   options: SvgOptimizeOptions = DEFAULT_SVG_OPTIONS
 ): SvgOptimizeResult {
   const originalBytes = new TextEncoder().encode(rawSvg).byteLength;
-  let out = rawSvg.trim();
-
-  // Security: always strip script tags and inline event handlers
-  out = out.replace(/<script[\s\S]*?<\/script>/gi, '');
-  out = out.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*')/gi, '');
+  // Security: always sanitize through the DOM/fixed-point SVG sanitizer before optimization
+  let out = sanitizeSvgMarkup(rawSvg);
 
   if (options.stripComments) {
     out = out.replace(/<!--[\s\S]*?-->/g, '');
@@ -132,7 +130,7 @@ export function optimizeSvgMarkup(
 export function svgToReactJsx(svgMarkup: string, componentName: string = 'CustomIcon'): string {
   const cleanName = componentName.replace(/[^a-zA-Z0-9]/g, '') || 'CustomIcon';
   const pascal = cleanName.charAt(0).toUpperCase() + cleanName.slice(1);
-  let jsx = svgMarkup
+  let jsx = sanitizeSvgMarkup(svgMarkup)
     .replace(/\bclass=/g, 'className=')
     .replace(/\bstroke-width=/g, 'strokeWidth=')
     .replace(/\bstroke-linecap=/g, 'strokeLinecap=')
@@ -160,9 +158,10 @@ export async function rasterizeSvgAtScale(
   scale: 1 | 2 | 3,
   mime: 'image/png' | 'image/webp' = 'image/png'
 ): Promise<Blob> {
-  const safeSvg = /xmlns=/.test(svgMarkup)
-    ? svgMarkup
-    : svgMarkup.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  const sanitized = sanitizeSvgMarkup(svgMarkup);
+  const safeSvg = /xmlns=/.test(sanitized)
+    ? sanitized
+    : sanitized.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
   const blob = new Blob([safeSvg], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   try {

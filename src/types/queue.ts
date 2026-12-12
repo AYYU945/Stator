@@ -26,10 +26,12 @@ export interface WatermarkConfig {
   mode?: WatermarkMode;
   text: string;
   position: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'center';
+  customX?: number; // 0.05..0.95 normalized center X when dragged directly on canvas
+  customY?: number; // 0.05..0.95 normalized center Y when dragged directly on canvas
   opacity: number; // 0.1 .. 1.0
   color?: string;
   logoDataUrl?: string;
-  scale?: number; // 0.5 .. 2.5
+  scale?: number; // 0.4 .. 2.5
   angle?: number; // -60 .. 60 degrees (for tiled mode)
 }
 

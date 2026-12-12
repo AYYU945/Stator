@@ -20,6 +20,7 @@ import {
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useSharedMedia } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 export interface ClipMergerTabProps {
   onOpenFileInStudio?: (file: File) => void;
@@ -180,7 +181,15 @@ export const ClipMergerTab: React.FC<ClipMergerTabProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5">
+    <LabDropZone
+      acceptKinds={['video']}
+      expectedLabel="MP4, MOV, WebM, or MKV video"
+      onFilesDrop={(files) => {
+        if (files.length > 0) void addVideoFiles(files);
+      }}
+      onInvalidDrop={onToast}
+      className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5"
+    >
       <input
         ref={inputRef}
         type="file"
@@ -323,40 +332,46 @@ export const ClipMergerTab: React.FC<ClipMergerTabProps> = ({
                   <div className="flex items-center gap-2 text-[11px]">
                     <Scissors className="w-3 h-3 text-[var(--stator-fg-muted)] shrink-0" />
                     <span className="text-[var(--stator-fg-muted)] w-8">In</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={Math.max(0.2, clip.trimEndSec - 0.2)}
-                      step={0.1}
-                      value={clip.trimStartSec}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setClips((prev) =>
-                          prev.map((c) => (c.id === clip.id ? { ...c, trimStartSec: val } : c))
-                        );
-                      }}
-                      className="flex-1 accent-[var(--stator-fg)]"
-                    />
+                    <div className="flex-1">
+                      <PrecisionSlider
+                        aria-label={`Trim in for ${clip.name}`}
+                        min={0}
+                        max={Math.max(0.2, clip.trimEndSec - 0.2)}
+                        step={0.1}
+                        unit="s"
+                        value={clip.trimStartSec}
+                        defaultValueForReset={0}
+                        onChange={(val) => {
+                          setClips((prev) =>
+                            prev.map((c) => (c.id === clip.id ? { ...c, trimStartSec: val } : c))
+                          );
+                        }}
+                        className="w-full"
+                      />
+                    </div>
                     <span className="font-mono tabular-nums w-10 text-right text-[var(--stator-fg)]">
                       {clip.trimStartSec.toFixed(1)}s
                     </span>
                   </div>
                   <div className="flex items-center gap-2 text-[11px]">
                     <span className="text-[var(--stator-fg-muted)] w-8">Out</span>
-                    <input
-                      type="range"
-                      min={Math.min(clip.durationSec, clip.trimStartSec + 0.2)}
-                      max={Math.max(0.3, clip.durationSec)}
-                      step={0.1}
-                      value={clip.trimEndSec}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setClips((prev) =>
-                          prev.map((c) => (c.id === clip.id ? { ...c, trimEndSec: val } : c))
-                        );
-                      }}
-                      className="flex-1 accent-[var(--stator-fg)]"
-                    />
+                    <div className="flex-1">
+                      <PrecisionSlider
+                        aria-label={`Trim out for ${clip.name}`}
+                        min={Math.min(clip.durationSec, clip.trimStartSec + 0.2)}
+                        max={Math.max(0.3, clip.durationSec)}
+                        step={0.1}
+                        unit="s"
+                        value={clip.trimEndSec}
+                        defaultValueForReset={clip.durationSec}
+                        onChange={(val) => {
+                          setClips((prev) =>
+                            prev.map((c) => (c.id === clip.id ? { ...c, trimEndSec: val } : c))
+                          );
+                        }}
+                        className="w-full"
+                      />
+                    </div>
                     <span className="font-mono tabular-nums w-10 text-right text-[var(--stator-fg)]">
                       {clip.trimEndSec.toFixed(1)}s
                     </span>
@@ -510,6 +525,6 @@ export const ClipMergerTab: React.FC<ClipMergerTabProps> = ({
           )}
         </Button>
       </div>
-    </div>
+    </LabDropZone>
   );
 };

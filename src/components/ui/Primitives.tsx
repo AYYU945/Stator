@@ -5,7 +5,7 @@ import { playUiSound } from '../../lib/uiSound.ts';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
-  size?: 'sm' | 'md';
+  size?: 'xs' | 'sm' | 'md';
 }
 
 export const Button: React.FC<ButtonProps> = ({
@@ -16,13 +16,15 @@ export const Button: React.FC<ButtonProps> = ({
   ...rest
 }) => {
   const sizeClass =
-    size === 'sm'
+    size === 'xs'
+      ? 'min-h-[30px] px-2.5 py-1 text-xs gap-1'
+      : size === 'sm'
       ? 'min-h-[34px] px-3 py-1.5 text-xs gap-1.5'
       : 'min-h-[40px] px-4 py-2 text-[13px] gap-2';
 
   const variantClass =
     variant === 'primary'
-      ? 'stator-light-sweep bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] border border-transparent stator-surface-elevated'
+      ? 'bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] border border-transparent stator-surface-elevated'
       : variant === 'danger'
       ? 'bg-[var(--stator-danger-soft)] hover:bg-[var(--stator-danger)] hover:text-white text-[var(--stator-danger)] border border-[var(--stator-danger)]/30'
       : variant === 'ghost'
@@ -141,25 +143,57 @@ export interface AccordionPanelProps {
 }
 
 /**
- * Smooth spring-eased height + opacity disclosure container.
- * Uses overflow-hidden strictly during transition so focus rings remain crisp once settled.
+ * Smooth grid-template-rows + opacity disclosure container (220ms).
+ * Keeps overflow-hidden strictly during collapse/expand so focus rings stay crisp once settled.
  */
 export const AccordionPanel: React.FC<AccordionPanelProps> = ({
   open,
   children,
   className = '',
 }) => {
+  const prefersReduced = useReducedMotion();
+  const [settledOpen, setSettledOpen] = useState(open);
+
+  useEffect(() => {
+    if (!open) {
+      setSettledOpen(false);
+    } else if (prefersReduced) {
+      setSettledOpen(true);
+    }
+  }, [open, prefersReduced]);
+
   return (
     <AnimatePresence initial={false}>
       {open && (
         <motion.div
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: 'auto', opacity: 1 }}
-          exit={{ height: 0, opacity: 0 }}
-          transition={STATOR_TRANSITION.accordion}
-          className={`overflow-hidden ${className}`}
+          initial={
+            prefersReduced
+              ? { opacity: 0 }
+              : { gridTemplateRows: '0fr', opacity: 0 }
+          }
+          animate={
+            prefersReduced
+              ? { opacity: 1 }
+              : { gridTemplateRows: '1fr', opacity: 1 }
+          }
+          exit={
+            prefersReduced
+              ? { opacity: 0 }
+              : { gridTemplateRows: '0fr', opacity: 0 }
+          }
+          transition={
+            prefersReduced
+              ? { duration: 0.06, ease: 'linear' }
+              : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+          }
+          onAnimationComplete={() => {
+            if (open) setSettledOpen(true);
+          }}
+          className={`grid ${className}`}
         >
-          {children}
+          <div className={settledOpen ? 'min-h-0 overflow-visible' : 'min-h-0 overflow-hidden'}>
+            {children}
+          </div>
         </motion.div>
       )}
     </AnimatePresence>
@@ -292,8 +326,8 @@ function formatSliderNumber(val: number, step: number): string {
 }
 
 /**
- * Precision range slider with live active fill track (--slider-pct), double-click reset,
- * optional label + tabular readout header, and subtle acoustic detent on release.
+ * Precision range slider with live active fill track (--slider-pct), floating value bubble
+ * while dragging, discoverable double-click / one-click reset, and subtle acoustic detent.
  */
 export const PrecisionSlider: React.FC<PrecisionSliderProps> = ({
   value,
@@ -307,59 +341,128 @@ export const PrecisionSlider: React.FC<PrecisionSliderProps> = ({
   formatValue,
   className = '',
   style,
+  onPointerDown,
   onPointerUp,
   onDoubleClick,
   ...rest
 }) => {
+  const [isDragging, setIsDragging] = useState(false);
+  const [justReset, setJustReset] = useState(false);
+  const resetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+    };
+  }, []);
+
   const span = Math.max(0.0001, max - min);
   const pct = Math.max(0, Math.min(100, ((value - min) / span) * 100));
+  const canReset =
+    typeof defaultValueForReset === 'number' && Math.abs(value - defaultValueForReset) > 1e-6;
+
+  const formatted = formatValue
+    ? formatValue(value)
+    : `${formatSliderNumber(value, step)}${unit ?? ''}`;
+
+  const triggerReset = () => {
+    if (!canReset || typeof defaultValueForReset !== 'number') return;
+    playUiSound('click');
+    onChange(defaultValueForReset);
+    setJustReset(true);
+    if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = window.setTimeout(() => setJustReset(false), 320);
+  };
+
+  const resetTitle =
+    rest.title ??
+    (typeof defaultValueForReset === 'number'
+      ? `Double-click to reset (${formatSliderNumber(defaultValueForReset, step)}${unit ?? ''})`
+      : undefined);
 
   const sliderInput = (
-    <input
-      {...rest}
-      aria-label={rest['aria-label'] ?? label}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(Number(e.target.value))}
-      onPointerUp={(e) => {
-        playUiSound('tick');
-        onPointerUp?.(e);
-      }}
-      onDoubleClick={(e) => {
-        if (typeof defaultValueForReset === 'number' && value !== defaultValueForReset) {
-          playUiSound('click');
-          onChange(defaultValueForReset);
+    <div className={`relative flex items-center ${label ? 'w-full' : ''}`}>
+      <AnimatePresence>
+        {isDragging && (
+          <motion.span
+            aria-hidden="true"
+            initial={{ opacity: 0, y: 4, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 3, scale: 0.95 }}
+            transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
+            style={{ left: `clamp(16px, ${pct.toFixed(1)}%, calc(100% - 16px))` }}
+            className="pointer-events-none absolute -top-7 -translate-x-1/2 z-20 px-1.5 py-0.5 rounded bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] text-[10px] font-mono tabular-nums whitespace-nowrap shadow-sm"
+          >
+            {formatted}
+          </motion.span>
+        )}
+      </AnimatePresence>
+      <input
+        {...rest}
+        title={resetTitle}
+        aria-label={rest['aria-label'] ?? label}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        onPointerDown={(e) => {
+          setIsDragging(true);
+          onPointerDown?.(e);
+        }}
+        onPointerUp={(e) => {
+          setIsDragging(false);
+          playUiSound('tick');
+          onPointerUp?.(e);
+        }}
+        onPointerCancel={() => setIsDragging(false)}
+        onBlur={() => setIsDragging(false)}
+        onDoubleClick={(e) => {
+          triggerReset();
+          onDoubleClick?.(e);
+        }}
+        style={
+          {
+            ...style,
+            '--slider-pct': `${pct.toFixed(2)}%`,
+          } as React.CSSProperties
         }
-        onDoubleClick?.(e);
-      }}
-      style={
-        {
-          ...style,
-          '--slider-pct': `${pct.toFixed(2)}%`,
-        } as React.CSSProperties
-      }
-      className={`stator-slider ${label ? 'w-full' : ''} ${className}`}
-    />
+        className={`stator-slider ${label ? 'w-full' : ''} ${className}`}
+      />
+    </div>
   );
 
   if (!label) {
     return sliderInput;
   }
 
-  const formatted = formatValue
-    ? formatValue(value)
-    : `${formatSliderNumber(value, step)}${unit ?? ''}`;
-
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span className="font-medium text-[var(--stator-fg-muted)] truncate">{label}</span>
-        <span className="font-mono tabular-nums text-[var(--stator-fg)] shrink-0">
-          {formatted}
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canReset && (
+            <button
+              type="button"
+              onClick={triggerReset}
+              title={`Reset ${label} to default`}
+              aria-label={`Reset ${label} to default`}
+              className="text-[10px] font-mono text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] px-1 rounded hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer"
+            >
+              ↺
+            </button>
+          )}
+          <span
+            className={`font-mono tabular-nums px-1 rounded transition-colors duration-200 ${
+              justReset
+                ? 'bg-[var(--stator-surface-2)] text-[var(--stator-fg)]'
+                : 'text-[var(--stator-fg)]'
+            }`}
+          >
+            {formatted}
+          </span>
+        </div>
       </div>
       {sliderInput}
     </div>
@@ -465,25 +568,34 @@ export interface AnimatedCheckmarkProps {
 
 /**
  * Crisp SVG path-drawn completion checkmark for finished conversions and saved states.
+ * Respects reduced motion by skipping SVG path stroke animation.
  */
 export const AnimatedCheckmark: React.FC<AnimatedCheckmarkProps> = ({
   className = 'w-3.5 h-3.5',
-}) => (
-  <svg
-    viewBox="0 0 16 16"
-    fill="none"
-    aria-hidden="true"
-    className={className}
-  >
-    <motion.path
-      d="M3.2 8.4L6.5 11.7L12.8 4.8"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      initial={{ pathLength: 0, opacity: 0.4 }}
-      animate={{ pathLength: 1, opacity: 1 }}
-      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-    />
-  </svg>
-);
+}) => {
+  const prefersReduced = useReducedMotion();
+
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <motion.path
+        d="M3.2 8.4L6.5 11.7L12.8 4.8"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        initial={prefersReduced ? { pathLength: 1, opacity: 0 } : { pathLength: 0, opacity: 0.4 }}
+        animate={{ pathLength: 1, opacity: 1 }}
+        transition={
+          prefersReduced
+            ? { duration: 0.06, ease: 'linear' }
+            : { duration: 0.28, ease: [0.22, 1, 0.36, 1] }
+        }
+      />
+    </svg>
+  );
+};

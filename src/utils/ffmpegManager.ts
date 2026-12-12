@@ -12,6 +12,7 @@ import {
   parseFFmpegStreamMetadata,
 } from './ffmpegArgs.ts';
 import { buildOutputFilename, verifyOutputBlob } from './formatCapabilities.ts';
+import { sanitizeFfmpegExtension } from './mediaSecurity.ts';
 import { serializeCuesToSrt } from './subtitles.ts';
 import { hasActiveWatermark, renderWatermarkOverlayPng } from './watermarkRenderer.ts';
 import {
@@ -58,6 +59,7 @@ class FFmpegManager {
   private logRingBuffer: string[] = [];
   private consoleLogs: EngineLogEntry[] = [];
   private logSeq = 1;
+  private logFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
   public subscribe(listener: WasmStatusListener): () => void {
     this.listeners.add(listener);
@@ -119,13 +121,28 @@ class FFmpegManager {
   public clearLogs(): void {
     this.consoleLogs = [];
     this.logRingBuffer = [];
+    if (this.logFlushTimer !== null) {
+      clearTimeout(this.logFlushTimer);
+      this.logFlushTimer = null;
+    }
     this.logListeners.forEach((l) => l([]));
+  }
+
+  private scheduleLogEmit(): void {
+    if (this.logListeners.size === 0 || this.logFlushTimer !== null) return;
+    this.logFlushTimer = setTimeout(() => {
+      this.logFlushTimer = null;
+      if (this.logListeners.size === 0) return;
+      const snapshot = [...this.consoleLogs];
+      this.logListeners.forEach((l) => l(snapshot));
+    }, 100);
   }
 
   public pushEngineLog(
     source: EngineLogSource,
     level: EngineLogLevel,
-    message: string
+    message: string,
+    throttled: boolean = false
   ): void {
     if (!message) return;
     const entry: EngineLogEntry = {
@@ -139,8 +156,13 @@ class FFmpegManager {
     if (this.consoleLogs.length > 400) {
       this.consoleLogs.shift();
     }
-    const snapshot = [...this.consoleLogs];
-    this.logListeners.forEach((l) => l(snapshot));
+    if (this.logListeners.size === 0) return;
+    if (throttled) {
+      this.scheduleLogEmit();
+    } else {
+      const snapshot = [...this.consoleLogs];
+      this.logListeners.forEach((l) => l(snapshot));
+    }
   }
 
   private pushLog(message: string) {
@@ -156,7 +178,7 @@ class FFmpegManager {
         : lower.includes('warn') || lower.includes('deprecated')
         ? 'warn'
         : 'info';
-    this.pushEngineLog('ffmpeg', level, message);
+    this.pushEngineLog('ffmpeg', level, message, true);
   }
 
   private runExclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -360,7 +382,7 @@ class FFmpegManager {
   ): Promise<{ blob: Blob; file: File }> {
     return this.runExclusive(async () => {
       const ffmpeg = await this.load();
-      const inputExt = file.name.split('.').pop()?.toLowerCase() || 'mp4';
+      const inputExt = sanitizeFfmpegExtension(file.name.split('.').pop(), 'mp4');
       const ts = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const inputName = `frame_in_${ts}.${inputExt}`;
       const outputName = `frame_out_${ts}.png`;
@@ -434,12 +456,34 @@ class FFmpegManager {
       const ext = cleanTarget.toLowerCase();
       const outputFilename = buildOutputFilename(file.name, cleanTarget);
 
-      const ffmpeg = await this.load();
+      // Race WASM initialization against AbortSignal so cancelling during initial 31 MB fetch rejects immediately
+      const loadWithAbort = async (): Promise<FFmpeg> => {
+        if (!signal) return this.load();
+        if (signal.aborted) {
+          throw new DOMException('Transcoding cancelled by user', 'AbortError');
+        }
+        return new Promise<FFmpeg>((resolve, reject) => {
+          const onAbort = () => reject(new DOMException('Transcoding cancelled by user', 'AbortError'));
+          signal.addEventListener('abort', onAbort, { once: true });
+          this.load().then(
+            (instance) => {
+              signal.removeEventListener('abort', onAbort);
+              resolve(instance);
+            },
+            (err) => {
+              signal.removeEventListener('abort', onAbort);
+              reject(err);
+            }
+          );
+        });
+      };
+
+      const ffmpeg = await loadWithAbort();
       if (signal?.aborted) {
         throw new DOMException('Transcoding cancelled by user', 'AbortError');
       }
 
-      const inputExt = file.name.split('.').pop()?.toLowerCase() || 'bin';
+      const inputExt = sanitizeFfmpegExtension(file.name.split('.').pop(), 'bin');
       const nonce = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const inputName = `input_${nonce}.${inputExt}`;
       const outputName = `output_${nonce}.${ext}`;
@@ -712,7 +756,7 @@ class FFmpegManager {
         const listLines: string[] = [];
         for (let i = 0; i < files.length; i++) {
           const f = files[i];
-          const inExt = f.name.split('.').pop()?.toLowerCase() || (mode === 'audio' ? 'wav' : 'mp4');
+          const inExt = sanitizeFfmpegExtension(f.name.split('.').pop(), mode === 'audio' ? 'wav' : 'mp4');
           const safeName = `clip_${nonce}_${i}.${inExt}`;
           await ffmpeg.writeFile(safeName, await fetchFile(f));
           written.push(safeName);
@@ -829,8 +873,8 @@ class FFmpegManager {
       onProgress?.(15);
       const ffmpeg = await this.load();
       const nonce = `${Date.now()}`;
-      const vExt = videoFile.name.split('.').pop()?.toLowerCase() || 'mp4';
-      const aExt = audioFile.name.split('.').pop()?.toLowerCase() || 'mp3';
+      const vExt = sanitizeFfmpegExtension(videoFile.name.split('.').pop(), 'mp4');
+      const aExt = sanitizeFfmpegExtension(audioFile.name.split('.').pop(), 'mp3');
       const outExt = targetFormat.toLowerCase();
       const vName = `v_${nonce}.${vExt}`;
       const aName = `a_${nonce}.${aExt}`;
@@ -1252,7 +1296,7 @@ class FFmpegManager {
       onProgress?.(10);
       const ffmpeg = await this.load();
       const nonce = `split_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-      const inExt = file.name.split('.').pop()?.toLowerCase() || 'gif';
+      const inExt = sanitizeFfmpegExtension(file.name.split('.').pop(), 'gif');
       const inName = `${nonce}_in.${inExt}`;
       const outExt = outputFormat === 'JPEG' ? 'jpg' : outputFormat === 'WEBP' ? 'webp' : 'png';
       const pattern = `${nonce}_f_%04d.${outExt}`;
@@ -1418,7 +1462,7 @@ class FFmpegManager {
       onProgress?.(10, 'Initializing FFmpeg optimizer…');
       const ffmpeg = await this.load();
       const nonce = `opt_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-      const inExt = file.name.split('.').pop()?.toLowerCase() || 'gif';
+      const inExt = sanitizeFfmpegExtension(file.name.split('.').pop(), 'gif');
       const outExt = options.outputFormat === 'APNG' ? 'apng' : options.outputFormat.toLowerCase();
       const inName = `${nonce}_in.${inExt}`;
       const outName = `${nonce}_out.${outExt}`;
@@ -1533,7 +1577,7 @@ class FFmpegManager {
       onProgress?.(12);
       const ffmpeg = await this.load();
       const nonce = `repair_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-      const inExt = file.name.split('.').pop()?.toLowerCase() || 'bin';
+      const inExt = sanitizeFfmpegExtension(file.name.split('.').pop(), 'bin');
       const outExt = targetFormat === 'APNG' ? 'apng' : targetFormat.toLowerCase();
       const inName = `${nonce}_in.${inExt}`;
       const outName = `${nonce}_repaired.${outExt}`;

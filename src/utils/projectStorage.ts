@@ -8,12 +8,16 @@ import {
 import { DEFAULT_PRESET_SETTINGS, FileTypeCategory, QueueItem } from '../types/queue.ts';
 import {
   openStatorDB,
+  PROJECT_ASSETS_BY_CACHED_AT_INDEX,
+  PROJECT_ASSETS_BY_PROJECT_INDEX,
   PROJECT_ASSETS_STORE_NAME,
   PROJECTS_STORE_NAME,
 } from './dbSchema.ts';
 import { isEphemeralPrivacyMode } from './historyStorage.ts';
 import { sanitizeLocalImageDataUrl } from './mediaSecurity.ts';
+import { sanitizePresetSettings } from '../lib/presets.ts';
 import { decodeHeicToBitmap, isHeicFile } from './wasmImageCodecs.ts';
+import { hasStorageHeadroomFor, isQuotaExceededError } from './storageQuota.ts';
 
 const PROJECTS_LS_KEY = 'stator_projects_meta_v3';
 export const PROJECT_ASSET_CACHE_MAX_BYTES = 200 * 1024 * 1024; // 200 MB total LRU cap for cached source files
@@ -59,21 +63,10 @@ export function migrateProjectRecord(raw: unknown): ProjectRecord | null {
             : 'other') as FileTypeCategory,
           formatBadge: typeof a.formatBadge === 'string' ? a.formatBadge : 'FILE',
           targetFormat: typeof a.targetFormat === 'string' ? a.targetFormat : 'MP4',
-          presetSettings: (() => {
-            const merged = {
-              ...DEFAULT_PRESET_SETTINGS,
-              ...(typeof a.presetSettings === 'object' && a.presetSettings
-                ? (a.presetSettings as Record<string, unknown>)
-                : {}),
-            };
-            if (merged.watermark && typeof merged.watermark === 'object') {
-              merged.watermark = {
-                ...merged.watermark,
-                logoDataUrl: sanitizeLocalImageDataUrl(merged.watermark.logoDataUrl),
-              };
-            }
-            return merged;
-          })(),
+          presetSettings: {
+            ...DEFAULT_PRESET_SETTINGS,
+            ...sanitizePresetSettings(a.presetSettings),
+          },
           dimensions: typeof a.dimensions === 'string' ? a.dimensions : undefined,
           duration: typeof a.duration === 'string' ? a.duration : undefined,
           durationSeconds: typeof a.durationSeconds === 'number' ? a.durationSeconds : undefined,
@@ -317,19 +310,30 @@ export async function deleteProjectRecord(projectId: string): Promise<void> {
         const tx = db.transaction([PROJECTS_STORE_NAME, PROJECT_ASSETS_STORE_NAME], 'readwrite');
         tx.objectStore(PROJECTS_STORE_NAME).delete(projectId);
         const assetStore = tx.objectStore(PROJECT_ASSETS_STORE_NAME);
-        const req = assetStore.getAllKeys();
-        req.onsuccess = () => {
-          const keys = (req.result || []) as string[];
-          keys.forEach((k) => {
-            if (typeof k === 'string' && k.startsWith(`${projectId}:`)) {
-              assetStore.delete(k);
-            }
-          });
-        };
+        if (assetStore.indexNames.contains(PROJECT_ASSETS_BY_PROJECT_INDEX)) {
+          const idx = assetStore.index(PROJECT_ASSETS_BY_PROJECT_INDEX);
+          const keyReq = idx.getAllKeys(IDBKeyRange.only(projectId));
+          keyReq.onsuccess = () => {
+            const keys = (keyReq.result || []) as IDBValidKey[];
+            keys.forEach((k) => assetStore.delete(k));
+          };
+        } else {
+          const req = assetStore.getAllKeys();
+          req.onsuccess = () => {
+            const keys = (req.result || []) as string[];
+            keys.forEach((k) => {
+              if (typeof k === 'string' && k.startsWith(`${projectId}:`)) {
+                assetStore.delete(k);
+              }
+            });
+          };
+        }
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
-    } catch {}
+    } catch (err) {
+      console.warn('IndexedDB project delete failed:', err);
+    }
   }
 
   try {
@@ -380,6 +384,12 @@ export async function cacheProjectAssetFile(
     return false;
   }
 
+  const hasHeadroom = await hasStorageHeadroomFor(file.size);
+  if (!hasHeadroom) {
+    console.warn('Skipping IndexedDB asset cache: low browser storage headroom.');
+    return false;
+  }
+
   const db = await openStatorDB();
   if (!db) return false;
 
@@ -399,26 +409,57 @@ export async function cacheProjectAssetFile(
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(PROJECT_ASSETS_STORE_NAME, 'readwrite');
       const store = tx.objectStore(PROJECT_ASSETS_STORE_NAME);
-      const getAllReq = store.getAll();
-      getAllReq.onsuccess = () => {
-        const all = ((getAllReq.result || []) as CachedAssetRecord[])
-          .filter((r) => r.key !== key)
-          .sort((a, b) => b.cachedAt - a.cachedAt);
+
+      // Stream newest-first via by_cachedAt cursor so we never load all 200 MB of blobs into an array
+      if (store.indexNames.contains(PROJECT_ASSETS_BY_CACHED_AT_INDEX)) {
+        const idx = store.index(PROJECT_ASSETS_BY_CACHED_AT_INDEX);
         let total = file.size;
-        for (const existing of all) {
-          if (total + existing.sizeBytes > PROJECT_ASSET_CACHE_MAX_BYTES) {
-            store.delete(existing.key);
-          } else {
-            total += existing.sizeBytes;
+        const cursorReq = idx.openCursor(null, 'prev');
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (!cursor) {
+            store.put(entry);
+            return;
           }
-        }
-        store.put(entry);
-      };
+          const rec = cursor.value as CachedAssetRecord;
+          if (rec.key !== key) {
+            const sz = rec.sizeBytes || 0;
+            if (total + sz > PROJECT_ASSET_CACHE_MAX_BYTES) {
+              cursor.delete();
+            } else {
+              total += sz;
+            }
+          }
+          cursor.continue();
+        };
+      } else {
+        const getAllReq = store.getAll();
+        getAllReq.onsuccess = () => {
+          const all = ((getAllReq.result || []) as CachedAssetRecord[])
+            .filter((r) => r.key !== key)
+            .sort((a, b) => b.cachedAt - a.cachedAt);
+          let total = file.size;
+          for (const existing of all) {
+            if (total + existing.sizeBytes > PROJECT_ASSET_CACHE_MAX_BYTES) {
+              store.delete(existing.key);
+            } else {
+              total += existing.sizeBytes;
+            }
+          }
+          store.put(entry);
+        };
+      }
+
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
     return true;
-  } catch {
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      console.warn('IndexedDB storage quota reached while caching project asset.');
+    } else {
+      console.warn('IndexedDB asset cache write failed:', err);
+    }
     return false;
   }
 }
@@ -431,14 +472,19 @@ export async function loadProjectAssetsAsQueueItems(project: ProjectRecord): Pro
     try {
       const rows = await new Promise<CachedAssetRecord[]>((resolve, reject) => {
         const tx = db.transaction(PROJECT_ASSETS_STORE_NAME, 'readonly');
-        const req = tx.objectStore(PROJECT_ASSETS_STORE_NAME).getAll();
+        const store = tx.objectStore(PROJECT_ASSETS_STORE_NAME);
+        const req = store.indexNames.contains(PROJECT_ASSETS_BY_PROJECT_INDEX)
+          ? store.index(PROJECT_ASSETS_BY_PROJECT_INDEX).getAll(IDBKeyRange.only(project.id))
+          : store.getAll();
         req.onsuccess = () => resolve((req.result || []) as CachedAssetRecord[]);
         req.onerror = () => reject(req.error);
       });
       rows
         .filter((r) => r.projectId === project.id)
         .forEach((r) => cachedBlobs.set(r.assetId, r));
-    } catch {}
+    } catch (err) {
+      console.warn('IndexedDB project asset hydration failed:', err);
+    }
   }
 
   return project.assets.map((meta) => {
@@ -494,17 +540,29 @@ export async function getProjectStorageFootprint(): Promise<{
     return { projectCount: projects.length, cachedAssetBytes: 0, cachedAssetCount: 0 };
   }
   try {
-    const rows = await new Promise<CachedAssetRecord[]>((resolve, reject) => {
+    const stats = await new Promise<{ bytes: number; count: number }>((resolve, reject) => {
       const tx = db.transaction(PROJECT_ASSETS_STORE_NAME, 'readonly');
-      const req = tx.objectStore(PROJECT_ASSETS_STORE_NAME).getAll();
-      req.onsuccess = () => resolve((req.result || []) as CachedAssetRecord[]);
-      req.onerror = () => reject(req.error);
+      const store = tx.objectStore(PROJECT_ASSETS_STORE_NAME);
+      let bytes = 0;
+      let count = 0;
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor) {
+          resolve({ bytes, count });
+          return;
+        }
+        const rec = cursor.value as CachedAssetRecord;
+        bytes += rec.sizeBytes || 0;
+        count += 1;
+        cursor.continue();
+      };
+      cursorReq.onerror = () => reject(cursorReq.error);
     });
-    const bytes = rows.reduce((s, r) => s + (r.sizeBytes || 0), 0);
     return {
       projectCount: projects.length,
-      cachedAssetBytes: bytes,
-      cachedAssetCount: rows.length,
+      cachedAssetBytes: stats.bytes,
+      cachedAssetCount: stats.count,
     };
   } catch {
     return { projectCount: projects.length, cachedAssetBytes: 0, cachedAssetCount: 0 };

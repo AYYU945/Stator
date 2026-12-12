@@ -467,7 +467,7 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
           <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] p-4 space-y-3 stator-surface-elevated">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs">
-                <span className="font-mono uppercase text-[var(--stator-fg-subtle)] mr-2">Reference:</span>
+                <span className="font-mono text-[var(--stator-fg-subtle)] mr-2">Reference:</span>
                 <span className="font-semibold text-[var(--stator-fg)]">{activeSourceFile.name}</span>
                 <span className="font-mono text-[var(--stator-fg-muted)] ml-2 tabular-nums">
                   {formatFileSize(activeSourceFile.size)}
@@ -494,26 +494,28 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                   <div className="flex items-center justify-between gap-1">
                     <input
                       type="text"
+                      aria-label={`Candidate ${idx + 1} label`}
                       value={slot.label}
                       onChange={(e) => updateSlot(slot.id, { label: e.target.value })}
-                      className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-[var(--stator-fg)] focus:outline-none"
+                      className="flex-1 min-w-0 px-1.5 py-0.5 rounded bg-transparent text-xs font-semibold text-[var(--stator-fg)]"
                     />
                     {slots.length > 2 && (
                       <button
                         type="button"
                         onClick={() => removeSlot(slot.id)}
                         aria-label={`Remove candidate ${idx + 1}`}
-                        className="p-1 text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] cursor-pointer"
+                        className="p-1.5 text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] cursor-pointer"
                       >
-                        <Trash2 className="w-3 h-3" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     <select
+                      aria-label={`Candidate ${idx + 1} target format`}
                       value={slot.targetFormat}
                       onChange={(e) => updateSlot(slot.id, { targetFormat: e.target.value })}
-                      className="h-7 px-1.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)]"
+                      className="h-8 px-1.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-xs font-mono text-[var(--stator-fg)]"
                     >
                       {sourceKind === 'image' ? (
                         <>
