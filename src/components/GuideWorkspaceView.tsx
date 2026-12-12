@@ -24,6 +24,7 @@ import {
   STATOR_REPO_URL,
   STATOR_SECURITY_URL,
   STATOR_THIRD_PARTY_NOTICES_URL,
+  STATOR_VERSION,
 } from '../lib/links.ts';
 import { BrowserCapabilitiesReport, probeBrowserCapabilities } from '../utils/capabilities.ts';
 import { EngineLogEntry, EngineLogLevel, EngineLogSource, ffmpegManager, WasmStatus } from '../utils/ffmpegManager.ts';
@@ -276,7 +277,7 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
 
   const repoLinks = [
     { label: 'Source Code (AYYU945/Stator)', href: STATOR_REPO_URL, icon: Code2 },
-    { label: 'Releases (v1.0.0)', href: STATOR_RELEASES_URL, icon: Tag },
+    { label: `Releases (v${STATOR_VERSION})`, href: STATOR_RELEASES_URL, icon: Tag },
     { label: 'Report a Bug', href: STATOR_ISSUES_URL, icon: Bug },
     { label: 'MIT License', href: STATOR_LICENSE_URL, icon: Scale },
     { label: 'Third-Party Notices', href: STATOR_THIRD_PARTY_NOTICES_URL, icon: FileText },

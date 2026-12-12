@@ -4,6 +4,23 @@ All notable changes to Stator will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-12 — Stator 1.2 (Studio Polish, Batch Workflows & Redesigned Launch)
+
+### Added
+* **Direct Canvas Watermark Drag/Resize & Auto-Trim Whitespace:** Position and resize image/text watermarks directly on the Studio preview canvas, and automatically trim uniform surrounding whitespace before export.
+* **Batch Contact Sheet & Live Filename Rename Rules:** Switch between the Batch Queue Table and visual Contact Sheet grid with live aggregate progress hairline, paused status badge, bulk format update confirmations, and real-time filename rename rule previews (`BatchRenamePanel`).
+* **Universal Drag-and-Drop Across All Labs:** Added reusable `LabDropZone` with clear idle, valid drag-over, and unsupported-format rejection feedback across all 14 file-accepting tabs in Design Lab, Motion Lab, Audio Workshop, and PDF & Dev Lab.
+* **Inline Validation, Autosave Feedback & Loading Skeletons:** Added horizontal shake + inline empty-name validation on TopBar and Projects renames, inline Target MB range clamp notices, transient `"Saved locally"` confirmation on Settings updates, hardware-probe skeletons in Settings, and double-click-guarded async spinners/checkmarks on Sprite Sheet, Icon Pack ZIP, and Frame Capture actions.
+* **Single Source of Truth Version Constant:** Exported `STATOR_VERSION` in `src/lib/links.ts` to keep all in-app release references synced with `package.json`.
+
+### Changed
+* **Launch Page Redesign:** Cut landing copy by >50% into a focused headline, one-line value proposition, compact 4-chip icon proof strip, interactive 5-scene Studio Showcase Reel, 2×2 privacy pillar grid, scannable monospace format tags, collapsed-by-default FAQs, and animated mobile navigation drawer.
+* **Anti-Slop Visual Unification:** Unified Soft Ivory (Light) and Graphite Black (Dark) surfaces across all Labs, streamlined top Studio chrome with the left Sidebar as primary navigation, and stripped gimmicky effects (boot splash, film grain, radial cursor glow, light sweeps, and uppercase micro-label clutter).
+* **Fluid, Accessible Motion System:** Replaced blocking route/tab exits with fast `150ms–160ms` non-blocking transitions, migrated `AccordionPanel` to CSS Grid (`0fr → 1fr`) with `overflow-visible` after expand so focus rings are never clipped, added animated desktop Media Bin & Inspector panels, upgraded `PrecisionSlider` with drag value bubbles and discoverable reset indicators, replaced all remaining native Lab checkboxes/range inputs with `ToggleSwitch` and `PrecisionSlider`, and synced in-app `data-motion="reduced"` guards with OS `prefers-reduced-motion`.
+
+### Fixed
+* Hardened reliability, accessibility, keyboard navigation, and edge-case handling across Studio Inspector, Labs, worker pools, and batch conversion pipelines (`17 test suites / 130 tests` passing).
+
 ## [1.0.0] - 2026-11-21 — Stator 1.0 (Release Candidate)
 
 ### Added

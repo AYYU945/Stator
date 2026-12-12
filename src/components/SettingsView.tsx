@@ -28,6 +28,7 @@ import {
   STATOR_RELEASES_URL,
   STATOR_REPO_URL,
   STATOR_THIRD_PARTY_NOTICES_URL,
+  STATOR_VERSION,
 } from '../lib/links.ts';
 import { STATOR_TRANSITION } from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
@@ -609,7 +610,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span>Open Source, License &amp; Legal</span>
           </h3>
           <span className="text-[11px] font-mono text-[var(--stator-fg-muted)]">
-            Stator v1.0.0 · MIT License
+            Stator v{STATOR_VERSION} · MIT License
           </span>
         </div>
 

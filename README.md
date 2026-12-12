@@ -2,7 +2,7 @@
 
 **An all-in-one, local-first creative and media studio that runs 100% inside your browser.**
 
-[![Version](https://img.shields.io/badge/release-v1.0.0-292A2D?style=flat-square)](https://github.com/AYYU945/Stator/releases)
+[![Version](https://img.shields.io/badge/release-v1.2.0-292A2D?style=flat-square)](https://github.com/AYYU945/Stator/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-292A2D?style=flat-square)](./LICENSE)
 [![Privacy](https://img.shields.io/badge/network_egress-zero_bytes-292A2D?style=flat-square)](#privacy--zero-network-architecture)
 [![Runtime](https://img.shields.io/badge/processing-WebCodecs_%2B_Local_WASM-292A2D?style=flat-square)](#architecture)
@@ -19,19 +19,19 @@ Stator is a unified desktop-class media workstation built for engineers, designe
 
 Stator brings every creative utility into a single cohesive shell designed around a **Monochrome Luxe** aesthetic (`Soft Ivory` Light / `Graphite Black` Dark, Darkroom canvas stage, tabular monospace telemetry, and full `prefers-reduced-motion` compliance):
 
-- **Shared Media Tray:** Drop files, nested folders, or paste from the clipboard (`Cmd/Ctrl + V`) once—your staged assets remain automatically synced across Core Studio, GIF Studio, Design Lab, Motion Lab, Audio Workshop, and PDF & Dev Lab.
-- **Slim Pro Navigation Rail & Mode Strip:** Collapse clutter into a compact icon rail with hover tooltips and switch seamlessly between the 6 Studio workspaces without losing state or re-uploading files.
+- **Shared Media Tray & Universal Drop Zones:** Drop files, nested folders, or paste from the clipboard (`Cmd/Ctrl + V`) once—staged assets stay synced across Core Studio, GIF Studio, Design Lab, Motion Lab, Audio Workshop, and PDF & Dev Lab, with validated drag-and-drop intake (`LabDropZone`) inside every file-accepting Lab tab.
+- **Primary Pro Navigation Rail & Fluid Transitions:** Clean monochrome surfaces (`Soft Ivory` Light / `Graphite Black` Dark) across every Lab, non-blocking route and directional tab transitions, animated collapsible panels, unified custom sliders and toggle switches, and full `prefers-reduced-motion` + in-app Reduced Motion sync.
 - **Global Command Palette (`Cmd/Ctrl + K`):** Instant keyboard access to every workspace, specialized lab tool, project action, export dialog, and theme toggle.
-- **Saved Projects & Smart Pipelines:** Persist multi-file workspaces with undo/redo snapshots in `IndexedDB`, or chain multi-step resize, grade, watermark, and transcode recipes across entire batches.
+- **Saved Projects & Smart Pipelines:** Persist multi-file workspaces with inline-validated renames, undo/redo snapshots in `IndexedDB`, or chain multi-step resize, grade, watermark, and transcode recipes across entire batches.
 
 ---
 
 ## Capability Matrix
 
 ### 1. Core Studio (Converter, Compressor, Video, Image & Audio)
-- **Universal Media Transcoder & Smart Compressor:** Adaptive target-MB compression with smart downscaling, batch folder hierarchy ZIP export, custom filename templates, and interactive `BeforeAfterSlider` inspection.
-- **Image Studio:** Live `CropOverlayCanvas`, rotation/flip, tonal grading, text/logo/tiled watermarks, `.ICO` & Favicon/PWA ZIP packs, baseline `TIFF`, 24-bit `BMP`, and lazy-cached `HEIC` decode / `AVIF` encode / lossless `OxiPNG`.
-- **Video & Audio Timeline:** Dual-handle filmstrip trim timeline (`Space`, `J`/`K`/`L`, `I`/`O`, `S`), multi-resolution ZIP ladders (`1080p`, `720p`, `480p`), audio track replacement, `-16 LUFS` EBU R128 loudness normalization, and ID3 tagging.
+- **Universal Media Transcoder & Smart Compressor:** Adaptive target-MB compression with inline clamp validation and smart downscaling, **Batch Contact Sheet** visual grid + queue table view, **live filename rename rules** (tokens, prefix/suffix, find & replace), folder-preserving ZIP exports, and interactive `BeforeAfterSlider` inspection.
+- **Image Studio:** Live `CropOverlayCanvas`, **direct canvas watermark drag & resize**, **auto-trim whitespace**, rotation/flip, tonal grading, text/logo/tiled watermarks, `.ICO` & Favicon/PWA ZIP packs, baseline `TIFF`, 24-bit `BMP`, and lazy-cached `HEIC` decode / `AVIF` encode / lossless `OxiPNG`.
+- **Video & Audio Timeline:** Dual-handle filmstrip trim timeline (`Space`, `J`/`K`/`L`, `I`/`O`, `S`), multi-resolution ZIP ladders (`1080p`, `720p`, `480p`), frame capture PNG export, audio track replacement, `-16 LUFS` EBU R128 loudness normalization, and ID3 tagging.
 
 ### 2. Design Lab
 | Tool | Capabilities |
@@ -141,7 +141,7 @@ Open `http://localhost:3000` in your browser.
 | `npm run dev` | Copies self-hosted FFmpeg WASM cores and starts Vite on port `3000` with `COOP`/`COEP` headers. |
 | `npm run build` | Syncs WASM binaries into `public/wasm/` and compiles the production bundle into `dist/`. |
 | `npm run preview` | Serves the production `dist/` build locally with Cross-Origin Isolation headers. |
-| `npm run test` | Runs the Vitest unit test suite (15 test files / 115 tests across all processing engines, encoders, and presets). |
+| `npm run test` | Runs the Vitest unit test suite (17 test files / 130 tests across all processing engines, encoders, batch rename rules, and presets). |
 | `npm run lint` | Runs strict TypeScript type-checking (`tsc --noEmit`). |
 | `npm run copy-wasm` | Syncs `@ffmpeg/core` and `@ffmpeg/core-mt` assets into `public/wasm/`. |
 | `npm run clean` | Cleans build outputs (`dist/`). |
@@ -175,7 +175,7 @@ Ready-to-deploy templates are included in the repository:
 | **Video, Audio & Image Engines** | `mediabunny` (WebCodecs), `@ffmpeg/ffmpeg`, `@ffmpeg/core` & `@ffmpeg/core-mt` (`0.12.6`), `libheif-js`, `@jsquash/avif`, `@jsquash/oxipng`, Web Audio API, `OffscreenCanvas` Worker Pool |
 | **Document, Vector & Metadata** | `pdf-lib`, `pdfjs-dist`, `exifr`, `qrcode`, pure TS Fritsch-Carlson spline & `.cube` 3D LUT engine, contour SVG tracer, Radix-2 FFT STFT analyzer |
 | **Storage & Offline PWA** | Browser `IndexedDB`, `localStorage`, Cache Storage (`stator-wasm-codecs-v1`), `JSZip`, Workbox (`vite-plugin-pwa`) |
-| **Quality Assurance** | Vitest (`15 suites / 115 unit tests`), Playwright E2E, strict `tsc --noEmit` |
+| **Quality Assurance** | Vitest (`17 suites / 130 unit tests`), Playwright E2E, strict `tsc --noEmit` |
 
 ### Project Structure
 
@@ -189,17 +189,18 @@ Stator/
 ├── scripts/
 │   └── copy-wasm.mjs                 # Syncs FFmpeg WASM binaries into public/wasm/
 ├── src/
-│   ├── __tests__/                    # Vitest unit test suites (115 tests across 15 files)
+│   ├── __tests__/                    # Vitest unit test suites (130 tests across 17 files)
 │   ├── components/
-│   │   ├── layout/                   # Slim Pro Sidebar Rail, TopBar, StudioModeStrip, SharedMediaTray
-│   │   ├── studio/                   # StatorStudio, StudioInspector, CropOverlayCanvas, AudioWaveformBar, ExportCenterModal
+│   │   ├── landing/                  # Streamlined Launch Page, StudioShowcaseReel & LandingSections
+│   │   ├── layout/                   # Primary Pro Sidebar Rail, TopBar, StudioModeStrip, SharedMediaTray
+│   │   ├── studio/                   # StatorStudio, StudioInspector, BatchContactSheet, BatchRenamePanel, CropOverlayCanvas, AudioWaveformBar, ExportCenterModal
 │   │   ├── design-lab/               # BgRemoverTab, MarkupStudioTab, ColorGradeTab, VectorQrTab, MockupStudioTab, CollageStitcherTab, SvgStudioTab, ColorPaletteTab
 │   │   ├── motion-lab/               # ClipMergerTab, SrtEditorTab, TimedTextTab, StoryboardTab, PipSplitTab, WaveformVideoTab
 │   │   ├── audio-lab/                # VoiceRecorderTab, SpectrogramEqTab, PitchLoopTab
 │   │   ├── pdf-dev-lab/              # PdfToolkitTab, ExifPrivacyTab, ImageDiffTab, DevAssetsTab, StreamAnalyzerTab
 │   │   ├── gif-studio/               # Maker, Optimizer, Splitter, Sprite & Capture tabs
 │   │   ├── inspector/                # BeforeAfterSlider, AdvancedPresetsModal
-│   │   ├── ui/                       # Accessible primitives, MotionPrimitives, LoadingScreen
+│   │   ├── ui/                       # Accessible Primitives, MotionPrimitives, LabDropZone
 │   │   ├── DesignLabPanel.tsx        # Unified Design Lab shell
 │   │   ├── MotionLabPanel.tsx        # Unified Motion Lab shell
 │   │   ├── AudioLabPanel.tsx         # Unified Audio Workshop shell

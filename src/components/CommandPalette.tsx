@@ -63,6 +63,7 @@ import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.ts';
 import {
   LegalRoute,
   STATOR_ISSUES_URL,
+  STATOR_VERSION,
   STATOR_LICENSE_URL,
   STATOR_RELEASES_URL,
   STATOR_REPO_URL,
@@ -564,9 +565,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
       {
         id: 'github-releases',
-        label: 'View Stator Releases (v1.0.0)',
+        label: `View Stator Releases (v${STATOR_VERSION})`,
         section: 'Open Source & Legal',
-        keywords: 'release changelog version v1.0.0 github',
+        keywords: `release changelog version v${STATOR_VERSION} github`,
         icon: <Tag className="w-4 h-4" />,
         href: STATOR_RELEASES_URL,
         onSelect: () => {},

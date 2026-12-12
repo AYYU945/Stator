@@ -10,6 +10,7 @@ import {
   STATOR_RELEASES_URL,
   STATOR_REPO_URL,
   STATOR_THIRD_PARTY_NOTICES_URL,
+  STATOR_VERSION,
 } from '../lib/links.ts';
 
 export interface CopyrightNoticeProps {
@@ -45,7 +46,7 @@ export const CopyrightNotice: React.FC<CopyrightNoticeProps> = ({ onBack, onNavi
             rel="noopener noreferrer"
             className="hover:text-[var(--stator-fg)] transition-colors"
           >
-            v1.0.0
+            v{STATOR_VERSION}
           </a>
         </div>
       </div>
