@@ -1,103 +1,171 @@
 # Stator
 
-**An all-in-one, local-first creative and media studio that runs 100% inside your browser.**
+**Local media studio. Zero uploads.**
 
-[![Version](https://img.shields.io/badge/release-v1.3.0-292A2D?style=flat-square)](https://github.com/AYYU945/Stator/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-292A2D?style=flat-square)](./LICENSE)
-[![Privacy](https://img.shields.io/badge/network_egress-zero_bytes-292A2D?style=flat-square)](#privacy--zero-network-architecture)
-[![Runtime](https://img.shields.io/badge/processing-WebCodecs_%2B_Local_WASM-292A2D?style=flat-square)](#architecture)
+[![Release](https://img.shields.io/badge/release-v1.3.0-18181B?style=flat-square)](https://github.com/AYYU945/Stator/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-18181B?style=flat-square)](./LICENSE)
+[![Network Egress](https://img.shields.io/badge/network_egress-0_bytes-18181B?style=flat-square)](#privacy--zero-egress-architecture)
+[![Runtime](https://img.shields.io/badge/runtime-WebCodecs_%2B_Local_WASM-18181B?style=flat-square)](#architecture)
+[![Tests](https://img.shields.io/badge/vitest-130_passing-18181B?style=flat-square)](#available-scripts)
 
-Stator is a unified desktop-class media workstation built for engineers, designers, and creators who refuse to upload private files to third-party servers. Convert, compress, grade, annotate, vectorize, merge, master, inspect, and sign video, audio, images, animated GIFs, SVGs, and PDFs directly in browser memory via WebCodecs (`mediabunny`), self-hosted FFmpeg WebAssembly (`@ffmpeg/core` / `@ffmpeg/core-mt`), lazy-loaded WASM image codecs (`libheif-js`, `@jsquash/avif`, `@jsquash/oxipng`), Web Audio API, `pdf-lib`, and `OffscreenCanvas` workers.
+Stator is an open-source, local-first creative workstation and media engineering suite that runs 100% inside the browser. Convert, compress, trim, color-grade, annotate, vectorize, master, inspect, and sign video, audio, images, animated GIFs, SVGs, and PDFs directly in browser memory via hardware WebCodecs (`mediabunny`), self-hosted FFmpeg WebAssembly (`@ffmpeg/core` / `@ffmpeg/core-mt`), lazy-loaded WASM image codecs (`libheif-js`, `@jsquash/avif`, `@jsquash/oxipng`), Web Audio `OfflineAudioContext`, `pdf-lib`, and `OffscreenCanvas` workers.
 
-**No backend server. No account system. No telemetry. No remote CDN requests. Every byte stays on your device.**
+**No backend server. No accounts. No telemetry. No remote CDN requests. Every byte stays on your device.**
 
-[Overview](#unified-studio-experience) · [Capability Matrix](#capability-matrix) · [Supported Formats](#supported-formats) · [Privacy Architecture](#privacy--zero-network-architecture) · [Keyboard Shortcuts](#keyboard-shortcuts) · [Quick Start](#quick-start) · [Deployment](#deployment--cross-origin-isolation) · [Architecture](#architecture) · [License](#license--attribution)
+[Installation](#installation) · [Workspaces](#workspaces--tools) · [Formats](#supported-formats) · [Privacy](#privacy--zero-egress-architecture) · [Shortcuts](#keyboard-shortcuts) · [Deployment](#deployment--cross-origin-isolation) · [Architecture](#architecture) · [License](#license--attribution)
 
----
-
-## Unified Studio Experience
-
-Stator brings every creative utility into a single keyboard-first shell designed around a **Monochrome Luxe** aesthetic (`Soft Ivory` Light / `Graphite Black` Dark, machined surface elevation with directional specular hairlines, Darkroom canvas stage, tabular monospace telemetry, and full reduced-motion parity):
-
-- **Shared Media Tray & Universal Drop Zones:** Drop files, nested folders, or paste from the clipboard (`Cmd/Ctrl + V`) anywhere—including directly onto the Launch Page hero—to stage assets synced across Core Studio, GIF Studio, Design Lab, Motion Lab, Audio Workshop, and PDF & Dev Lab, with validated drag-and-drop intake (`LabDropZone`) inside every file-accepting Lab tab.
-- **Precision Spring Motion & Tactile Micro-Interactions:** Built with frequency-aware, interruptible `motion/react` physics featuring tactile button presses, shared `layoutId` workspace and tab indicators, spring-interpolated tabular counters (`MB`, `%`, `PSNR`/`SSIM`), zero-layout-shift morphing icons, animated layout sorting, drag-to-reorder queues, inline two-step destructive confirmations, animated undo toasts, and synchronized OS `prefers-reduced-motion` + in-app Reduced Motion parity (`<MotionConfig>`).
-- **Keyboard-First Command Palette (`Cmd/Ctrl + K`) & Hardware Telemetry:** Instant launcher access to every workspace, specialized lab tool, context-aware active file actions, export dialog, and theme toggle, paired with machined `<Kbd>` keycaps and live local-engine telemetry.
-- **3D Spatial Launch Page & Live Capability Probe:** Pure CSS 3D architectural stage (`HeroSpatialStage`), interactive 6-workspace `ExplodedWorkspaceStack`, live micro-demos, and real-time `probeBrowserCapabilities()` runtime verification—zero WebGL/Three.js overhead and zero external assets.
-- **Saved Projects & Smart Pipelines:** Persist multi-file workspaces with inline-validated renames, undo/redo snapshots in `IndexedDB`, or chain multi-step resize, grade, watermark, and transcode recipes into single-pass encodes across entire batches.
+<!--
+Optional theme-aware hero preview (uncomment once you add screenshots to docs/):
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/stator-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="./docs/stator-light.png">
+  <img alt="Stator Studio Workspace" src="./docs/stator-dark.png" width="100%">
+</picture>
+-->
 
 ---
 
-## Capability Matrix
+## Core Design Principles
 
-### 1. Core Studio (Converter, Compressor, Video, Image & Audio)
-- **Universal Media Transcoder & Smart Compressor:** Adaptive target-MB compression with inline clamp validation and smart downscaling, **Batch Contact Sheet** visual grid + drag-to-reorder queue table view, live animated savings telemetry, **live filename rename rules** (tokens, prefix/suffix, find & replace), folder-preserving ZIP exports, and interactive `BeforeAfterSlider` inspection.
-- **Image Studio:** Live `CropOverlayCanvas`, **direct canvas watermark drag & resize**, **auto-trim whitespace**, rotation/flip, tonal grading, text/logo/tiled watermarks, `.ICO` & Favicon/PWA ZIP packs, baseline `TIFF`, 24-bit `BMP`, and lazy-cached `HEIC` decode / `AVIF` encode / lossless `OxiPNG`.
-- **Video & Audio Timeline:** Dual-handle filmstrip trim timeline (`Space`, `J`/`K`/`L`, `I`/`O`, `S`), multi-resolution ZIP ladders (`1080p`, `720p`, `480p`), frame capture PNG export, audio track replacement, `-16 LUFS` EBU R128 loudness normalization, and ID3 tagging.
+| Pillar | Implementation |
+| --- | --- |
+| **Verifiable Zero Egress** | Production builds enforce a strict CSP (`connect-src 'self' blob:`, `object-src 'none'`) with self-hosted variable fonts, icons, and WASM binaries. Verify `0 B` uploaded in browser DevTools. |
+| **6-Workspace Shared Media Tray** | Drop files, nested folders (preserving paths for ZIP exports), or paste from clipboard (`Cmd/Ctrl + V`) once. Assets stay synced across all 6 workspaces and every file-accepting Lab tab. |
+| **Single-Pass Media Pipelines** | Multi-step automation recipes compile into a single `PresetSettings` encode pass to avoid generational quality loss from chained re-encodes. |
+| **Precision Monochrome UI** | Unified `Soft Ivory` (Light) and `Graphite Black` (Dark) workstation with frequency-aware `motion/react` spring physics, drag-to-reorder queues, inline two-step confirmations, undo toasts, and full OS + in-app reduced-motion parity. |
+| **100% Offline PWA** | Workbox service worker and dedicated runtime caches (`stator-wasm-codecs-v1`, `stator-wasm-binaries-v1`) allow full offline processing once loaded or installed. |
 
-### 2. Design Lab
+---
+
+## Installation
+
+Stator requires **no backend services, databases, or API keys**. Install it directly as an offline PWA or run it locally from source.
+
+### Option 1: Install as an Offline App (PWA)
+
+Open your hosted Stator instance in any modern Chromium or WebKit browser:
+
+- **Desktop (Chrome, Edge, Brave, Arc):** Click the **Install** icon in the address bar, or open the browser menu -> **Cast, save, and share** -> **Install Stator**.
+- **Android (Chrome / Edge):** Tap the browser menu -> **Add to Home screen** -> **Install**.
+- **iOS / iPadOS (Safari):** Tap **Share** -> **Add to Home Screen**.
+
+Once loaded, Workbox caches the application shell, typography, and WASM codecs for offline use.
+
+### Option 2: Install & Run Locally from Source
+
+#### Prerequisites
+- **Node.js** `18.x` or higher (`20+` recommended)
+- **npm** `9+`
+- **Git**
+
+#### 1. Clone and install dependencies
+```bash
+git clone [https://github.com/AYYU945/Stator.git](https://github.com/AYYU945/Stator.git)
+cd Stator
+npm install
+```
+
+#### 2. Start the development server
+```bash
+npm run dev
+```
+Syncs self-hosted FFmpeg WASM cores into `public/wasm/` and starts Vite at `http://localhost:3000` with `COOP`/`COEP` headers enabled for multi-threaded WASM.
+
+#### 3. Run a local production build
+```bash
+npm run build
+npm run preview
+```
+Builds `dist/` with strict CSP (`connect-src 'self' blob:`) and Workbox PWA assets, then serves the production bundle locally with Cross-Origin Isolation headers.
+
+### Available Scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Syncs WASM binaries and starts Vite dev server on port `3000` with `COOP`/`COEP` headers. |
+| `npm run build` | Syncs WASM binaries into `public/wasm/` and compiles the production bundle into `dist/`. |
+| `npm run preview` | Serves the compiled `dist/` bundle locally with Cross-Origin Isolation headers. |
+| `npm run test` | Runs the Vitest unit test suite (17 test files / 130 tests covering engines, encoders, presets, and rename rules). |
+| `npm run lint` | Runs strict TypeScript type-checking (`tsc --noEmit`). |
+| `npm run copy-wasm` | Copies `@ffmpeg/core` and `@ffmpeg/core-mt` assets into `public/wasm/`. |
+| `npm run clean` | Removes build artifacts (`dist/`). |
+
+---
+
+## Workspaces & Tools
+
+### 1. Core Studio
+Universal darkroom transcoder, adaptive compressor, video/audio editor, and batch queue.
+- **Smart Compression & Batch Queue:** Adaptive compression modes (`Smaller`, `Balanced`, `Highest`, `Target Size MB` with feasibility validation, `Custom`), toggleable **Queue Table** and **Batch Contact Sheet** views, drag-to-reorder queues, live animated savings counters, folder-preserving ZIP exports, and token-based batch filename renaming (`{name}`, `{format}`, `{width}x{height}`, `{index}`, `{date}`, `{quality}`, prefix/suffix, find & replace, case transforms).
+- **Darkroom Image Stage:** Split-curtain `BeforeAfterSlider`, live `CropOverlayCanvas`, rotation (`90deg` steps + custom angle), flips, auto-trim whitespace/black bars, direct-on-canvas draggable text/logo/tiled watermarks, pixel effects, chroma/smart background removal, blur/pixelate redaction boxes, `.ICO` / Favicon PWA ZIP packs, baseline `TIFF`, 24-bit `BMP`, and lazy-cached `HEIC` / `AVIF` / `OxiPNG`.
+- **Video & Audio Timeline:** Dual-handle trim timeline, frame capture PNG export, multi-resolution ladder ZIPs (`1080p`, `720p`, `480p`), clip merge, audio track replacement, `-16 LUFS` EBU R128 loudness normalization, high-pass noise reduction, EQ presets, subtitle burn-in, and ID3 tagging.
+
+### 2. Design Lab (8 Tools)
+
 | Tool | Capabilities |
 | --- | --- |
-| **BG Remover** | Multi-seed edge-aware Flood Fill + Foreground Cutout engine (`bgRemoverEngine`) with hair/soft-edge feathering, color-spill despill, adaptive tolerance, and manual Erase/Restore refine brush. |
-| **Markup Studio** | Vector screenshot annotation canvas with arrows, shapes, auto-incrementing numbered step badges, highlighter, callout text, pixelate/blur privacy redaction, interactive zoom loupe, drag-to-reposition, undo/redo, and Retina PNG export. |
-| **Color Grade** | Non-destructive Lightroom-style grading with Fritsch-Carlson monotonic cubic spline **RGB & Master Tone Curves**, live 256-bin RGB/Luminance histogram, shadows/highlights split toning, 6 film looks, and **`.cube` 3D LUT** import/export. |
-| **Trace & QR** | **Bitmap-to-SVG Vector Tracer** (k-means color quantization, contour tracing, RDP/Chaikin path smoothing) + **Styled QR Code Studio** (ISO/IEC 18004 URL, Wi-Fi, and vCard modes, square/rounded/dot modules, custom colors, center logo knockout, SVG & PNG export). |
-| **Mockup Studio** | Device and window frames (`macOS`, browser chrome, phone bezels) with customizable studio backdrops, shadows, padding, and Retina export. |
+| **BG Remover** | Multi-seed edge-aware Flood Fill + Sobel edge-barrier foreground cutout (`bgRemoverEngine`) with hair/soft-edge feathering, color-spill despill, adaptive tolerance, and manual Erase/Restore brush. |
+| **Markup Studio** | Vector screenshot annotation canvas with arrows, shapes, auto-incrementing step badges, highlighter, callout text, blur/pixelate privacy redaction, zoom loupe, undo/redo, and Retina PNG export. |
+| **Color Grade** | Non-destructive grading with Fritsch-Carlson monotonic cubic spline RGB & Master Tone Curves, live 256-bin RGB/Luminance histogram, split toning, 6 film looks, and `.cube` 3D LUT import/export. |
+| **Trace & QR** | Bitmap-to-SVG contour tracer (k-means quantization + RDP/Chaikin path smoothing) and ISO/IEC 18004 styled QR generator (URL, Wi-Fi, vCard, custom modules/colors, center logo knockout, SVG/PNG export). |
+| **Mockup Studio** | Device and window frames (`macOS`, browser chrome, phone bezels) with studio backdrops, shadows, padding, and Retina export. |
 | **Collage Stitcher** | Multi-image Grid, Bento, Horizontal Strip, and Vertical Strip layouts with drag-to-reorder slots, gap, corner radius, aspect ratio, and background controls. |
-| **SVG Studio** | Local SVG optimizer/minifier, React JSX component generator, and multi-scale `@1x`/`@2x`/`@3x` PNG/WebP ZIP rasterizer. |
-| **Color Palette** | Dominant color extraction with Hex, RGB, OKLCH readouts, WCAG AA/AAA contrast matrices, and one-click CSS/Tailwind token export. |
+| **SVG Studio** | Client-side SVG optimizer/minifier, React JSX component generator, and `@1x`/`@2x`/`@3x` PNG/WebP ZIP rasterizer. |
+| **Color Palette** | Dominant color extraction (Hex, RGB, OKLCH), WCAG AA/AAA contrast matrices, and one-click CSS/Tailwind token export. |
 
-### 3. Motion Lab
+### 3. Motion Lab (6 Workflows)
+
 | Tool | Capabilities |
 | --- | --- |
-| **Clip Merger** | Multi-clip drag-to-reorder video timeline with per-clip In/Out segment trimming, hard-cut concatenation or FFmpeg `xfade` crossfade transitions, resolution normalization, and single-file MP4/WebM export. |
-| **SRT Editor** | Interactive `.SRT` / `.VTT` cue table with live video synchronization, click-to-seek, global millisecond timing shift (`±ms`), split/merge/add cues, clean `.SRT`/`.VTT` export, and FFmpeg hard-burn onto video. |
-| **Timed Captions** | Styled kinetic text and caption overlays burned directly into Video, GIF, or Image outputs with font, stroke, box, and timing controls. |
-| **Storyboard** | Automatic video contact-sheet and thumbnail grid generator with optional burned-in timecode stamps and high-res PNG/JPEG export. |
-| **PiP & Split-Screen** | Dual-video Picture-in-Picture and Side-by-Side / Stacked split-screen composer with live layout preview and audio track mixing. |
-| **Waveform MP4** | Audio-to-video audiogram generator rendering animated frequency bars or oscilloscope waveforms over custom artwork for podcasts and clips. |
+| **Clip Merger** | Multi-clip drag-to-reorder timeline with per-clip In/Out trimming, hard cuts or FFmpeg `xfade` crossfades, resolution normalization, and single-file MP4/WebM export. |
+| **SRT Editor** | Interactive `.SRT`/`.VTT` cue table synced to video playback with click-to-seek, global millisecond shift (`+/-ms`), cue split/merge/add, export, and FFmpeg hard-burn. |
+| **Timed Captions** | Styled kinetic text overlays burned directly into Video, GIF, or Image outputs with font, stroke, box, and timing controls. |
+| **Storyboard** | Automatic video contact-sheet thumbnail grid generator with optional burned-in timecodes and high-res PNG/JPEG export. |
+| **PiP & Split-Screen** | Dual-video Picture-in-Picture and Side-by-Side / Stacked composer with live layout preview and audio track mixing. |
+| **Waveform MP4** | Audio-to-video audiogram generator rendering animated frequency bars or oscilloscopes over custom artwork. |
 
-### 4. Audio Workshop
+### 4. Audio Workshop (3 Tools)
+
 | Tool | Capabilities |
 | --- | --- |
-| **Voice Recorder** | Zero-upload browser microphone & voiceover capture with live level meter, pause/resume, and direct WAV/MP3 export into the Shared Media Tray. |
-| **EQ & Spectrogram** | Radix-2 FFT **STFT Frequency Spectrogram**, autocorrelation **BPM Tempo Detector**, **10-Band Parametric Equalizer** (`32 Hz` – `16 kHz`) with presets + high-pass + dynamic compressor (`OfflineAudioContext` WAV mastering), and **Silence Chapter Splitter** with batch ZIP WAV export. |
-| **Pitch & Loop** | Pitch semitone shifter, tempo/speed scaling (Nightcore / Lo-Fi presets), seamless crossfade loop builder, and iPhone `.M4R` ringtone exporter. |
+| **Voice Recorder** | Zero-upload browser microphone capture with live level meter, pause/resume, and direct WAV/MP3 export into the Shared Media Tray. |
+| **EQ & Spectrogram** | Radix-2 FFT frequency spectrogram, autocorrelation BPM tempo detector, 10-band Parametric EQ (`32 Hz` to `16 kHz`) + high-pass + dynamic compressor (`OfflineAudioContext`), and Silence Chapter Splitter with batch ZIP WAV export. |
+| **Pitch & Loop** | Semitone pitch shifter, tempo/speed scaling (Nightcore / Lo-Fi presets), seamless crossfade loop builder, and iPhone `.M4R` ringtone exporter. |
 
-### 5. PDF & Developer Lab
+### 5. PDF & Developer Lab (5 Tools)
+
 | Tool | Capabilities |
 | --- | --- |
-| **PDF Toolkit** | Local PDF **Merge**, **Split/Extract/Rotate**, **PDF → Images** (`pdfjs-dist` rasterizer), **Sign & Watermark** (freehand signature canvas pad, date/text stamps, diagonal/tiled watermarks), and **Images → PDF** composer (`A4`, `Letter`, `Fit-to-Image`, margins & orientation). |
-| **EXIF & Privacy** | Deep EXIF, IPTC, XMP, Camera, and GPS coordinate inspector (`exifr`), verified **Privacy Scrubber** (re-encodes pixels cleanly with 0 residual EXIF/GPS tags), and pure client-side **PNG `tEXt` metadata injector** with CRC-32 checksums. |
-| **Image Diff** | Pixel-by-pixel visual regression QA checker featuring **Diff Heatmap**, **Split Curtain**, and **Onion-Skin** overlays alongside live **PSNR (dB)**, **MSE**, **Changed Pixels %**, and **Max Channel Delta** telemetry. |
-| **Dev Assets** | Base64 Data URI generator, ultra-compact **LQIP** blurred placeholder builder, and responsive multi-width `srcset` + `<picture>` HTML + ZIP asset bundler. |
-| **Stream Analyzer** | Deep FFmpeg container/codec/bitrate stream probe paired with broadcast **EBU R128 Loudness (LUFS)** and true-peak dynamics inspection. |
+| **PDF Toolkit** | Local PDF Merge, Split/Extract/Rotate, PDF-to-Images (`pdfjs-dist`), Sign & Watermark (freehand signature pad, date/text stamps, tiled watermarks), and Images-to-PDF composer (`A4`, `Letter`, `Fit-to-Image`). |
+| **EXIF & Privacy** | Deep EXIF, IPTC, XMP, Camera, and GPS inspector (`exifr`), verified 0-tag Privacy Scrubber, and pure client-side PNG `tEXt` metadata injector with CRC-32 checksums. |
+| **Image Diff** | Pixel-by-pixel regression QA checker with Diff Heatmap, Split Curtain, and Onion-Skin modes alongside live `PSNR (dB)`, `MSE`, `Changed Pixels %`, and `Max Channel Delta`. |
+| **Dev Assets** | Base64 Data URI generator, compact LQIP blurred placeholder builder, and responsive multi-width `srcset` + `<picture>` HTML + ZIP asset bundler. |
+| **Stream Analyzer** | Deep FFmpeg container/codec/bitrate probe paired with broadcast EBU R128 Loudness (`LUFS`) and true-peak dynamics inspection. |
 
 ### 6. GIF Studio, Quality Lab & Smart Pipelines
-- **GIF & Animation Studio:** Drag-to-reorder frame sequencer, ZIP/video-to-GIF compiler (`palettegen` + `paletteuse`), Animated WebP/APNG/AVIF export, optimizer, frame splitter, sprite sheet generator, screen recorder, repair tools, and shareable `#preset=` Creator Recipes.
-- **Quality Lab:** Side-by-side encoder benchmarking with real-time animated SSIM/PSNR fidelity metrics and file-size savings comparison.
-- **Smart Pipelines:** Reusable drag-to-reorder visual automation recipes compiled into a single-pass encode and executed locally across batched files.
+- **GIF & Animation Studio:** Drag-to-reorder frame Maker (crossfades, per-frame `ms` duration, boomerang/reverse, sprite sheet export), Video to Anim (`palettegen` + `paletteuse`), Frame Splitter, Optimizer, Sprite Sheet, Screen Recorder, Repair Tool, and shareable `#preset=` Creator Recipes.
+- **Quality Lab:** Side-by-side codec and quality benchmarking with real-time animated `PSNR`/`SSIM` telemetry, pixel diff inspection, and winning preset handoff to Core Studio.
+- **Smart Pipelines:** Visual drag-to-reorder automation builder compiling multi-step edits into a single-pass encode, complete with JSON import/export and shareable recipe links.
 
 ---
 
 ## Supported Formats
 
-| Category | Supported Inputs | Export Targets | Implementation Notes |
+| Category | Inputs | Export Targets | Engine Notes |
 | --- | --- | --- | --- |
-| **Images** | `PNG`, `JPEG`, `WEBP`, `AVIF`, `HEIC`/`HEIF`, `GIF`, `BMP`, `ICO`, `SVG` | `WEBP`, `PNG` (OxiPNG), `JPEG`, `AVIF`, `SVG`, `ICO`, `TIFF`, `BMP`, `GIF`, `PDF`, PWA ZIP | `HEIC`, `AVIF`, and `OxiPNG` WASM codecs lazy-load locally on first use and cache offline (`stator-wasm-codecs-v1`). |
-| **Video** | `MP4`, `MOV`, `MKV`, `WEBM`, `AVI`, `M4V`, `FLV`, `TS`, `OGV` | `MP4`, `WEBM`, `MOV`, `MKV`, `AVI`, `GIF`, Multi-Res ZIP | Uses hardware-accelerated WebCodecs (`mediabunny`) when compatible; seamlessly falls back to multi-threaded or single-threaded FFmpeg WASM. |
-| **Audio** | `MP3`, `WAV`, `AAC`, `OGG`, `FLAC`, `M4A`, `OPUS`, `WMA` | `MP3`, `WAV`, `AAC`, `OGG`, `FLAC`, `M4R`, Chapter ZIP | Web Audio `OfflineAudioContext` for 10-band EQ & FFT spectrogram; FFmpeg WASM for transcoding and EBU R128 loudness. |
-| **Documents & Text** | `PDF`, `SRT`, `VTT`, `.CUBE` (3D LUT) | `PDF`, `PNG`/`JPEG` ZIP, `SRT`, `VTT`, `.CUBE`, `JSON` | Powered by `pdf-lib` and `pdfjs-dist` running strictly in browser memory. |
+| **Images** | `PNG`, `JPEG`, `WEBP`, `AVIF`, `HEIC`/`HEIF`, `GIF`, `BMP`, `ICO`, `SVG` | `WEBP`, `PNG` (OxiPNG), `JPEG`, `AVIF`, `SVG`, `ICO`, `TIFF`, `BMP`, `GIF`, `APNG`, `PDF`, PWA ZIP | `HEIC`, `AVIF`, and `OxiPNG` WASM codecs lazy-load locally on first use and cache offline (`stator-wasm-codecs-v1`). |
+| **Video** | `MP4`, `MOV`, `MKV`, `WEBM`, `AVI`, `M4V`, `FLV`, `TS`, `OGV` | `MP4`, `WEBM`, `MOV`, `MKV`, `AVI`, `GIF`, `APNG`, `WEBP`, `AVIF`, `MP3`, `WAV`, Multi-Res ZIP | Uses hardware WebCodecs (`mediabunny`) when supported, with automatic multi-threaded or single-threaded FFmpeg WASM fallback. |
+| **Audio** | `MP3`, `WAV`, `AAC`, `OGG`, `FLAC`, `M4A`, `OPUS`, `WMA` | `MP3`, `WAV`, `AAC`, `OGG`, `FLAC`, `M4R`, Chapter ZIP | Web Audio `OfflineAudioContext` for 10-band EQ and FFT analysis; FFmpeg WASM for transcoding and EBU R128 loudness. |
+| **Docs & Meta** | `PDF`, `SRT`, `VTT`, `.CUBE` (3D LUT) | `PDF`, `PNG`/`JPEG` ZIP, `SRT`, `VTT`, `.CUBE`, `JSON` | Processed strictly in browser memory via `pdf-lib`, `pdfjs-dist`, and custom TypeScript engines. |
 
 ---
 
-## Privacy & Zero-Network Architecture
+## Privacy & Zero-Egress Architecture
 
-Stator is engineered with strict client-side isolation:
-
-- **Strict Content Security Policy:** Production builds enforce `connect-src 'self' blob:` with zero third-party analytics, font CDNs, or external API endpoints.
-- **Self-Hosted Assets & Codecs:** Typography (`@fontsource-variable/plus-jakarta-sans`, `@fontsource-variable/jetbrains-mono`) and WebAssembly cores (`/wasm/`) ship locally inside the bundle and cache for offline PWA usage via Workbox.
-- **Ephemeral Privacy Mode:** Toggle Ephemeral Mode in Settings to process sensitive media strictly in volatile RAM without persisting snapshots or conversion history to `IndexedDB`.
-- **Two-Step Storage Purge:** Manage or completely wipe the local `250 MB` LRU conversion history cache with inline two-step confirmation at any time.
+- **Strict Content Security Policy:** Production builds enforce `connect-src 'self' blob:` and `object-src 'none'`. Zero analytics scripts, font CDNs, or external API calls leave the device.
+- **Self-Hosted Dependencies:** Variable typography (`@fontsource-variable/plus-jakarta-sans`, `@fontsource-variable/jetbrains-mono`), icons, and WebAssembly binaries (`/wasm/`) are bundled locally and cached via Workbox.
+- **Ephemeral Privacy Mode (RAM-Only):** Toggle Ephemeral Mode in Settings to run strictly in volatile memory without writing snapshots, project states, or history caches to `IndexedDB`.
+- **Bounded Cache & Two-Step Purge:** Standard mode maintains a bounded `250 MB` LRU conversion cache in `IndexedDB` and `localStorage` with an inline two-step confirmation for full storage purge.
 
 ---
 
@@ -105,38 +173,53 @@ Stator is engineered with strict client-side isolation:
 
 | Shortcut | Action |
 | --- | --- |
-| `Cmd / Ctrl + K` | Open Global Command Palette |
-| `Cmd / Ctrl + V` | Paste image or media directly from clipboard into the Shared Media Tray |
-| `\` (Hold) | Hold-to-compare original image in Darkroom Canvas |
-| `+` / `-` / `0` | Zoom in, zoom out, or reset Darkroom Canvas view |
-| `Space + Drag` | Pan Darkroom Canvas |
-| `Space` | Play / Pause media preview in Video & Audio Studio |
-| `J` / `K` / `L` | Shuttle Reverse / Pause / Forward in Video Studio |
-| `I` / `O` | Set Trim In / Out points at current playhead |
-| `S` | Split clip at current playhead |
-| `Cmd / Ctrl + Z` / `Shift + Z` | Undo / Redo project or canvas annotations |
-| `←` / `→` | Scrub interactive `BeforeAfterSlider` or step frames |
+| <kbd>Cmd</kbd> / <kbd>Ctrl</kbd> + <kbd>K</kbd> | Open Global Command Palette |
+| <kbd>Cmd</kbd> / <kbd>Ctrl</kbd> + <kbd>V</kbd> | Paste image or media from clipboard into Shared Media Tray |
+| <kbd>\</kbd> (Hold) | Hold-to-compare original in Darkroom Canvas |
+| <kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> | Zoom in, zoom out, or reset Darkroom Canvas |
+| <kbd>Space</kbd> + Drag | Pan Darkroom Canvas |
+| <kbd>Space</kbd> / <kbd>K</kbd> | Play or pause Video & Audio Timeline |
+| <kbd>J</kbd> / <kbd>L</kbd> | Shuttle timeline reverse / forward (`2s`) |
+| <kbd>I</kbd> / <kbd>O</kbd> | Set timeline Trim In / Out points |
+| <kbd>S</kbd> | Split clip at playhead |
+| <kbd>Cmd</kbd> / <kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Shift</kbd> + <kbd>Z</kbd> | Undo / Redo project or canvas edits |
+| <kbd>←</kbd> / <kbd>→</kbd> | Scrub `BeforeAfterSlider` or step frames |
 
 ---
 
-## Quick Start
+## Deployment & Cross-Origin Isolation
 
-Stator requires **no backend services, databases, or API keys**.
+Multi-threaded FFmpeg WebAssembly (`@ffmpeg/core-mt`) relies on `SharedArrayBuffer`, which requires Cross-Origin Isolation (`window.crossOriginIsolated === true`). Configure your static host to send:
 
-### Prerequisites
-- **Node.js** `18.x` or higher
-- **npm**
-
-### Local Development
-
-```bash
-git clone [https://github.com/AYYU945/Stator.git](https://github.com/AYYU945/Stator.git)
-cd Stator
-npm install
-npm run dev
-Open http://localhost:3000 in your browser.Available ScriptsCommandDescriptionnpm run devCopies self-hosted FFmpeg WASM cores and starts Vite on port 3000 with COOP/COEP headers.npm run buildSyncs WASM binaries into public/wasm/ and compiles the production bundle into dist/.npm run previewServes the production dist/ build locally with Cross-Origin Isolation headers.npm run testRuns the Vitest unit test suite (17 test files / 130 tests across all processing engines, encoders, batch rename rules, and presets).npm run lintRuns strict TypeScript type-checking (tsc --noEmit).npm run copy-wasmSyncs @ffmpeg/core and @ffmpeg/core-mt assets into public/wasm/.npm run cleanCleans build outputs (dist/).Deployment & Cross-Origin IsolationMulti-threaded FFmpeg WebAssembly (@ffmpeg/core-mt) uses SharedArrayBuffer, which requires Cross-Origin Isolation (window.crossOriginIsolated === true). Configure your static host to serve:HTTPCross-Origin-Opener-Policy: same-origin
+```http
+Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
-Ready-to-deploy templates are included in the repository:Vercel: vercel.jsonCloudflare Pages / Netlify: public/_headers & public/_redirectsAutomatic Fallback: In environments without Cross-Origin Isolation, Stator automatically falls back to single-threaded @ffmpeg/core so every conversion continues uninterrupted.ArchitectureTechnology StackLayerTechnologiesUI & MotionReact 19, TypeScript, Vite, Tailwind CSS v4, Motion (motion/react), Lucide ReactVideo, Audio & Image Enginesmediabunny (WebCodecs), @ffmpeg/ffmpeg, @ffmpeg/core & @ffmpeg/core-mt (0.12.6), libheif-js, @jsquash/avif, @jsquash/oxipng, Web Audio API, OffscreenCanvas Worker PoolDocument, Vector & Metadatapdf-lib, pdfjs-dist, exifr, qrcode, pure TS Fritsch-Carlson spline & .cube 3D LUT engine, contour SVG tracer, Radix-2 FFT STFT analyzerStorage & Offline PWABrowser IndexedDB, localStorage, Cache Storage (stator-wasm-codecs-v1), JSZip, Workbox (vite-plugin-pwa)Quality AssuranceVitest (17 suites / 130 unit tests), Playwright E2E, strict tsc --noEmitProject StructurePlaintextStator/
+```
+
+Pre-configured deployment templates are included in the repository:
+- **Vercel:** [`vercel.json`](./vercel.json)
+- **Cloudflare Pages / Netlify:** [`public/_headers`](./public/_headers) and [`public/_redirects`](./public/_redirects)
+
+> **Automatic Fallback:** On hosts without Cross-Origin Isolation headers, Stator automatically falls back to single-threaded `@ffmpeg/core` and hardware WebCodecs so all workflows continue uninterrupted.
+
+---
+
+## Architecture
+
+### Tech Stack
+
+| Layer | Technologies |
+| --- | --- |
+| **UI, Motion & State** | React 19, TypeScript, Vite 8, Tailwind CSS v4, Motion (`motion/react`), Lucide React |
+| **Video & Audio Engines** | `mediabunny` (WebCodecs), `@ffmpeg/ffmpeg`, `@ffmpeg/core` & `@ffmpeg/core-mt` (`0.12.6`), Web Audio `OfflineAudioContext` |
+| **Image & Vector Engines** | `OffscreenCanvas` worker pool (`imageWorkerPool`), `libheif-js`, `@jsquash/avif`, `@jsquash/oxipng`, Fritsch-Carlson spline & `.cube` LUT engine, contour SVG tracer, Flood Fill + Sobel BG remover |
+| **Documents & Metadata** | `pdf-lib`, `pdfjs-dist`, `exifr`, `qrcode`, `JSZip`, custom PNG `tEXt` & CRC-32 writer |
+| **PWA & Verification** | Workbox (`vite-plugin-pwa`), Vitest (`17 suites / 130 unit tests`), strict `tsc --noEmit`, Playwright E2E |
+
+### Project Structure
+
+```text
+Stator/
 ├── public/
 │   ├── _headers                      # Cloudflare Pages / Netlify COOP & COEP headers
 │   ├── _redirects                    # SPA routing fallback
@@ -145,57 +228,48 @@ Ready-to-deploy templates are included in the repository:Vercel: vercel.jsonClou
 ├── scripts/
 │   └── copy-wasm.mjs                 # Syncs FFmpeg WASM binaries into public/wasm/
 ├── src/
-│   ├── __tests__/                    # Vitest unit test suites (130 tests across 17 files)
+│   ├── __tests__/                    # Vitest unit test suites (17 files / 130 tests)
 │   ├── components/
-│   │   ├── landing/                  # LandingPage, HeroSpatialStage, ExplodedWorkspaceStack, StudioShowcaseReel & LandingSections
-│   │   ├── layout/                   # Primary Pro Sidebar Rail & TopBar
+│   │   ├── landing/                  # LandingPage, HeroSpatialStage, ExplodedWorkspaceStack, StudioShowcaseReel, LandingSections
+│   │   ├── layout/                   # Sidebar rail & TopBar
 │   │   ├── studio/                   # StatorStudio, StudioInspector, UnifiedStudioBar, SharedMediaTray, BatchContactSheet, BatchRenamePanel, CropOverlayCanvas, AudioWaveformBar, ExportCenterModal
-│   │   ├── design-lab/               # BgRemoverTab, MarkupStudioTab, ColorGradeTab, VectorQrTab, MockupStudioTab, CollageStitcherTab, SvgStudioTab, ColorPaletteTab
-│   │   ├── motion-lab/               # ClipMergerTab, SrtEditorTab, TimedTextTab, StoryboardTab, PipSplitTab, WaveformVideoTab
-│   │   ├── audio-lab/                # VoiceRecorderTab, SpectrogramEqTab, PitchLoopTab
-│   │   ├── pdf-dev-lab/              # PdfToolkitTab, ExifPrivacyTab, ImageDiffTab, DevAssetsTab, StreamAnalyzerTab
-│   │   ├── gif-studio/               # Maker, Optimizer, Splitter, Sprite & Capture tabs
+│   │   ├── design-lab/               # 8 Design Lab tools (BG Remover, Markup, Color Grade, Trace & QR, Mockup, Collage, SVG, Palette)
+│   │   ├── motion-lab/               # 6 Motion Lab workflows (Clip Merger, SRT Editor, Timed Captions, Storyboard, PiP/Split, Waveform MP4)
+│   │   ├── audio-lab/                # 3 Audio Workshop tools (Voice Recorder, EQ & Spectrogram, Pitch & Loop)
+│   │   ├── pdf-dev-lab/              # 5 PDF & Dev tools (PDF Toolkit, EXIF & Privacy, Image Diff, Dev Assets, Stream Analyzer)
+│   │   ├── gif-studio/               # Maker, Optimizer, Splitter, Sprite & Screen Capture tabs
 │   │   ├── inspector/                # BeforeAfterSlider, AdvancedPresetsModal
-│   │   ├── ui/                       # Accessible Primitives, MotionPrimitives, LabDropZone
-│   │   ├── DesignLabPanel.tsx        # Unified Design Lab shell
-│   │   ├── MotionLabPanel.tsx        # Unified Motion Lab shell
-│   │   ├── AudioLabPanel.tsx         # Unified Audio Workshop shell
-│   │   ├── PdfDevLabPanel.tsx        # Unified PDF & Developer Lab shell
-│   │   ├── GifStudioPanel.tsx        # GIF & Animation Studio shell
-│   │   ├── QualityLabView.tsx        # SSIM/PSNR codec benchmark lab
-│   │   ├── SmartPipelinesView.tsx    # Multi-step recipe automation builder
+│   │   ├── ui/                       # Primitives, MotionPrimitives, LabDropZone
 │   │   ├── CommandPalette.tsx        # Cmd/Ctrl+K global launcher
-│   │   └── ...                       # HomeDashboard, ProjectsView, HistoryWorkspaceView, SettingsView, GuideWorkspaceView
-│   ├── hooks/                        # Queue, shared media, project workspace & undo/redo hooks
-│   ├── lib/                          # Motion tokens, sharedMediaContext, presets, pipelines, theme & settings stores
+│   │   ├── QualityLabView.tsx        # PSNR/SSIM encoder benchmark lab
+│   │   ├── SmartPipelinesView.tsx    # Single-pass recipe automation builder
+│   │   └── ...                       # Workspace shells, HomeDashboard, Projects, History, Settings, Guide
+│   ├── hooks/                        # Conversion queue, project workspace & undo/redo hooks
+│   ├── lib/                          # Motion config, sharedMediaContext, presets, pipelines, theme & settings stores
 │   ├── types/                        # TypeScript domain contracts
-│   ├── utils/                        # Core engines (markupEngine, colorGradeEngine, vectorQrEngine, videoMergerSrtEngine, audioMasteringEngine, qaPrivacyPdfEngine, bgRemoverEngine, ffmpegManager, webCodecsEngine, wasmImageCodecs, ...)
-│   ├── workers/                      # OffscreenCanvas background image processing workers
-│   ├── App.tsx                       # Root application shell, MotionConfig & legal routing
+│   ├── utils/                        # Core media, audio, vector, PDF, QA & codec engines
+│   ├── workers/                      # OffscreenCanvas background image workers
+│   ├── App.tsx                       # Root shell, MotionConfig reduced-motion sync & legal routes
 │   └── main.tsx
 ├── vercel.json                       # Vercel headers & SPA rewrites
-├── vite.config.ts                    # Dev/preview headers, CSP & PWA manifest configuration
+├── vite.config.ts                    # Dev/preview COOP/COEP headers, CSP & PWA manifest
 └── package.json
-Documentation & CommunityRelease Notes: CHANGELOG.mdContributing Guide: CONTRIBUTING.mdCode of Conduct: CODE_OF_CONDUCT.mdSecurity Policy: SECURITY.mdIssues & Feature Requests: GitHub IssuesLicense & AttributionStator Codebase: Licensed under the MIT License.Third-Party Codecs & Libraries: Self-hosted WebAssembly binaries and bundled open-source libraries retain their respective licenses (@ffmpeg/core & @ffmpeg/core-mt GPL-2.0-or-later, libheif-js LGPL-3.0, mediabunny MPL-2.0, @jsquash/avif & @jsquash/oxipng Apache-2.0 / BSD-2-Clause / MIT, pdfjs-dist Apache-2.0, pdf-lib & qrcode MIT, self-hosted OFL-1.1 fonts). Complete notices are documented in THIRD_PARTY_NOTICES.md and shipped in dist/THIRD_PARTY_NOTICES.md.Maintainer: AYYU945 · github.com/AYYU945/Stator
+```
+
 ---
 
-### Matching `CHANGELOG.md` Entry
+## Documentation & Community
 
-Prepend this to your existing `CHANGELOG.md` right above `[1.2.0]`:
+- **Release Notes:** [`CHANGELOG.md`](./CHANGELOG.md)
+- **Contributing Guide:** [`CONTRIBUTING.md`](./CONTRIBUTING.md)
+- **Code of Conduct:** [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md)
+- **Security Policy:** [`SECURITY.md`](./SECURITY.md)
+- **Issues & Feature Requests:** [GitHub Issues](https://github.com/AYYU945/Stator/issues/new/choose)
 
-```markdown
-## [1.3.0] - 2026-12-15
+---
 
-### Added
-- **3D Spatial Launch Page:** Introduced `HeroSpatialStage` (scroll-linked CSS 3D perspective stage around `StudioShowcaseReel`) and interactive `ExplodedWorkspaceStack` illustrating the 6-workspace Shared Media Tray architecture with zero external assets or WebGL overhead.
-- **Shared Spring Motion System:** Added `src/lib/motion.ts` and `MotionPrimitives` (`AnimatedNumber`, `MorphIcon`, `TwoStepConfirmButton`, `UndoToast`) synced with OS `prefers-reduced-motion` and the in-app Reduced Motion toggle via `<MotionConfig>` and `useStatorReducedMotion()`.
-- **Drag-to-Reorder Workflows:** Enabled spring-driven pointer reordering across Batch Queue, Collage Stitcher, Clip Merger, GIF Maker frames, and Smart Pipelines.
-- **Keyboard & Optical Materiality Polish:** Upgraded monochrome surface elevation with directional specular hairlines, machined `<Kbd>` keycaps, context-aware Command Palette actions, and direct hero drop/paste intake.
+## License & Attribution
 
-### Changed
-- Upgraded all workspace rails and Lab tabs (Design Lab, Motion Lab, Audio Workshop, PDF & Dev Lab, GIF Studio) with shared `layoutId` spring indicators and tactile press feedback.
-- Replaced destructive one-click storage/tray wipes with inline two-step confirmation buttons and animated undo toasts.
-- Updated `README.md` project structure and keyboard shortcut documentation.
-
-### Verified
-- All 17 Vitest suites (130 unit tests), `tsc --noEmit`, production build, and Light/Dark/Mobile Chromium visual 
+- **Stator Codebase:** Licensed under the **[MIT License](./LICENSE)**.
+- **Third-Party Codecs & Libraries:** Self-hosted WebAssembly binaries and bundled libraries retain their respective licenses (`@ffmpeg/core` & `@ffmpeg/core-mt` GPL-2.0-or-later, `libheif-js` LGPL-3.0, `mediabunny` MPL-2.0, `@jsquash/avif` & `@jsquash/oxipng` Apache-2.0 / BSD-2-Clause / MIT, `pdfjs-dist` Apache-2.0, `pdf-lib` & `qrcode` MIT, self-hosted `OFL-1.1` fonts). Full notices are documented in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) and bundled in `dist/THIRD_PARTY_NOTICES.md`.
+- **Maintainer:** [AYYU945](https://github.com/AYYU945) · [github.com/AYYU945/Stator](https://github.com/AYYU945/Stator)
