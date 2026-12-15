@@ -11,39 +11,45 @@
   color-scheme: light dark;
   --stator-font-scale: 1;
 
-  /* Light — Soft Ivory (Monochrome Luxe) */
-  --stator-bg: #FAF9F7;
+  /* Light — Soft Ivory (Monochrome Luxe, 4-Step Luminance Elevation) */
+  --stator-canvas: #F3F2EE;
+  --stator-shell: #FAF9F6;
+  --stator-bg: #F3F2EE;
   --stator-surface: #FFFFFF;
-  --stator-surface-2: #F0EFEC;
-  --stator-stage: #101112;
-  --stator-stage-border: #292A2D;
-  --stator-border: #E6E4E0;
-  --stator-border-strong: #C9C7C1;
-  --stator-border-control: #8A8882;
-  --stator-fg: #292A2D;
-  --stator-fg-muted: #595B60;
-  --stator-fg-subtle: #686A70;
+  --stator-surface-2: #ECEAE4;
+  --stator-stage: #0E0E11;
+  --stator-stage-border: rgba(255, 255, 255, 0.08);
+  --stator-border: rgba(0, 0, 0, 0.08);
+  --stator-border-strong: rgba(0, 0, 0, 0.14);
+  --stator-border-control: rgba(0, 0, 0, 0.22);
+  --stator-fg: #18181B;
+  --stator-fg-muted: #52525B;
+  --stator-fg-subtle: #66666E;
 
-  /* Refined Hairline Depth & Specular Elevation (Light) */
-  --stator-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --stator-shadow-xs: 0 1px 2px rgba(20, 21, 23, 0.045), 0 0 0 1px rgba(20, 21, 23, 0.02);
-  --stator-shadow-sm: 0 2px 6px -1px rgba(20, 21, 23, 0.06), 0 1px 2px rgba(20, 21, 23, 0.04);
-  --stator-shadow-md: 0 8px 20px -6px rgba(20, 21, 23, 0.09), 0 2px 6px -2px rgba(20, 21, 23, 0.05);
-  --stator-shadow-modal: 0 24px 56px -12px rgba(16, 17, 18, 0.22), 0 4px 14px -4px rgba(16, 17, 18, 0.08);
-  --stator-slider-track: #DFDDD8;
-  --stator-slider-fill: #292A2D;
-  --stator-scrollbar-thumb: rgba(41, 42, 45, 0.18);
-  --stator-scrollbar-thumb-hover: rgba(41, 42, 45, 0.34);
+  /* Refined Hairline Depth, Specular Edge & Contact Shadows (Light) */
+  --stator-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --stator-shadow-xs: 0 1px 2px rgba(17, 17, 19, 0.05), 0 0 0 1px rgba(17, 17, 19, 0.025);
+  --stator-shadow-sm: 0 2px 6px -1px rgba(17, 17, 19, 0.07), 0 1px 2px rgba(17, 17, 19, 0.045);
+  --stator-shadow-md: 0 10px 24px -6px rgba(17, 17, 19, 0.10), 0 2px 6px -2px rgba(17, 17, 19, 0.05);
+  --stator-shadow-modal: 0 24px 56px -12px rgba(14, 14, 17, 0.24), 0 4px 14px -4px rgba(14, 14, 17, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --stator-kbd-bg: #FFFFFF;
+  --stator-kbd-border: rgba(0, 0, 0, 0.14);
+  --stator-kbd-rim: rgba(0, 0, 0, 0.20);
+  --stator-kbd-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 0 rgba(0, 0, 0, 0.08);
+  --stator-slider-track: #DDDAD2;
+  --stator-slider-fill: #18181B;
+  --stator-scrollbar-thumb: rgba(24, 24, 27, 0.18);
+  --stator-scrollbar-thumb-hover: rgba(24, 24, 27, 0.34);
 
   /* Monochrome CTA & Selection Tokens */
-  --stator-cta-bg: #292A2D;
-  --stator-cta-hover: #18191B;
+  --stator-cta-bg: #18181B;
+  --stator-cta-hover: #09090B;
   --stator-cta-fg: #FFFFFF;
-  --stator-focus: #292A2D;
-  --stator-accent: #292A2D;
-  --stator-accent-hover: #18191B;
-  --stator-accent-fg: #292A2D;
-  --stator-accent-soft: #F0EFEC;
+  --stator-focus: #18181B;
+  --stator-accent: #18181B;
+  --stator-accent-hover: #09090B;
+  --stator-accent-fg: #18181B;
+  --stator-accent-soft: #ECEAE4;
 
   /* Restrained Semantic Status (strictly paired with icons/labels) */
   --stator-success: #2F6846;
@@ -55,39 +61,45 @@
 }
 
 html.dark {
-  /* Dark — Graphite Black (Monochrome Luxe) */
-  --stator-bg: #101112;
-  --stator-surface: #1B1C1F;
-  --stator-surface-2: #292A2D;
-  --stator-stage: #0A0B0C;
-  --stator-stage-border: #313338;
-  --stator-border: #313338;
-  --stator-border-strong: #46484F;
-  --stator-border-control: #787B85;
-  --stator-fg: #F4F3F0;
-  --stator-fg-muted: #C2C3C7;
-  --stator-fg-subtle: #9E9FA5;
+  /* Dark — Graphite Black (Monochrome Luxe, 4-Step Luminance Elevation) */
+  --stator-canvas: #09090B;
+  --stator-shell: #0E0E11;
+  --stator-bg: #09090B;
+  --stator-surface: #151519;
+  --stator-surface-2: #1D1D23;
+  --stator-stage: #09090B;
+  --stator-stage-border: rgba(255, 255, 255, 0.07);
+  --stator-border: rgba(255, 255, 255, 0.07);
+  --stator-border-strong: rgba(255, 255, 255, 0.13);
+  --stator-border-control: rgba(255, 255, 255, 0.20);
+  --stator-fg: #F4F4F5;
+  --stator-fg-muted: #B8B8C0;
+  --stator-fg-subtle: #9696A0;
 
-  /* Refined Hairline Depth & Specular Elevation (Dark) */
-  --stator-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.065);
-  --stator-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --stator-shadow-sm: 0 4px 12px -2px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --stator-shadow-md: 0 12px 28px -8px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.075);
-  --stator-shadow-modal: 0 28px 64px -14px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  --stator-slider-track: #35373D;
-  --stator-slider-fill: #EEEDE9;
-  --stator-scrollbar-thumb: rgba(244, 243, 240, 0.16);
-  --stator-scrollbar-thumb-hover: rgba(244, 243, 240, 0.30);
+  /* Refined Hairline Depth, Top-Edge Specular Highlights & Shadows (Dark) */
+  --stator-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --stator-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --stator-shadow-sm: 0 4px 12px -2px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --stator-shadow-md: 0 12px 28px -8px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --stator-shadow-modal: 0 28px 64px -14px rgba(0, 0, 0, 0.80), 0 0 0 1px rgba(255, 255, 255, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --stator-kbd-bg: #18181D;
+  --stator-kbd-border: rgba(255, 255, 255, 0.13);
+  --stator-kbd-rim: rgba(0, 0, 0, 0.72);
+  --stator-kbd-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 1px 1px rgba(0, 0, 0, 0.48);
+  --stator-slider-track: #27272F;
+  --stator-slider-fill: #F4F4F5;
+  --stator-scrollbar-thumb: rgba(244, 244, 245, 0.16);
+  --stator-scrollbar-thumb-hover: rgba(244, 244, 245, 0.30);
 
   /* Monochrome CTA & Selection Tokens */
-  --stator-cta-bg: #EEEDE9;
+  --stator-cta-bg: #F4F4F5;
   --stator-cta-hover: #FFFFFF;
-  --stator-cta-fg: #191A1D;
-  --stator-focus: #EEEDE9;
-  --stator-accent: #EEEDE9;
+  --stator-cta-fg: #09090B;
+  --stator-focus: #F4F4F5;
+  --stator-accent: #F4F4F5;
   --stator-accent-hover: #FFFFFF;
-  --stator-accent-fg: #F4F3F0;
-  --stator-accent-soft: #292A2D;
+  --stator-accent-fg: #F4F4F5;
+  --stator-accent-soft: #1D1D23;
 
   /* Restrained Semantic Status (strictly paired with icons/labels) */
   --stator-success: #70B589;
@@ -145,15 +157,20 @@ html.theme-transition footer {
     border-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Quiet editorial custom scrollbars */
+/* Native-grade 6px monochrome scrollbars (transparent track, neutral thumb) */
 * {
   scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+*:hover,
+*:focus-within {
   scrollbar-color: var(--stator-scrollbar-thumb) transparent;
 }
 
 *::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 *::-webkit-scrollbar-track {
@@ -161,10 +178,16 @@ html.theme-transition footer {
 }
 
 *::-webkit-scrollbar-thumb {
-  background-color: var(--stator-scrollbar-thumb);
+  background-color: transparent;
   border-radius: 999px;
-  border: 2px solid transparent;
+  border: 1.5px solid transparent;
   background-clip: content-box;
+  transition: background-color 160ms ease;
+}
+
+*:hover::-webkit-scrollbar-thumb,
+*:focus-within::-webkit-scrollbar-thumb {
+  background-color: var(--stator-scrollbar-thumb);
 }
 
 *::-webkit-scrollbar-thumb:hover {
@@ -182,6 +205,135 @@ html.theme-transition footer {
 
 .stator-modal-sheet {
   box-shadow: var(--stator-shadow-modal);
+}
+
+/* Directional 1px Top-Edge Specular Hairline Card */
+.specular-card {
+  position: relative;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), var(--stator-shadow-xs);
+}
+
+.specular-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  pointer-events: none;
+  z-index: 2;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    transparent 5%,
+    rgba(255, 255, 255, 0.95) 50%,
+    transparent 95%
+  );
+}
+
+html.dark .specular-card {
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: var(--stator-shadow-xs);
+}
+
+html.dark .specular-card::before {
+  background: linear-gradient(
+    90deg,
+    transparent 5%,
+    rgba(255, 255, 255, 0.16) 50%,
+    transparent 95%
+  );
+}
+
+/* Machined Monochrome Primary CTA Finish */
+.stator-btn-primary {
+  background: linear-gradient(180deg, #1E1E24 0%, #111114 100%);
+  color: #FAF9F6;
+  border-color: rgba(0, 0, 0, 0.32);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.stator-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #27272E 0%, #17171B 100%);
+}
+
+html.dark .stator-btn-primary {
+  background: linear-gradient(180deg, #FFFFFF 0%, #F5F4F0 46%, #EAE8E1 100%);
+  color: #09090B;
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 1px 3px rgba(0, 0, 0, 0.50);
+}
+
+html.dark .stator-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #FFFFFF 0%, #FAFAF8 50%, #F1EFE9 100%);
+}
+
+/* Recessed Darkroom Well for Inputs, Search Bars, and Slider Tracks */
+.stator-well {
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+html.dark .stator-well {
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* Anodized Micro-Grain Overlay (inline SVG fractalNoise at 0.025 opacity, zero network calls) */
+.stator-micro-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+  opacity: 0.025;
+}
+
+/* Masked Architectural Void Grid (dissolves radially with zero hard edges) */
+.stator-masked-grid {
+  background-image:
+    linear-gradient(to right, rgba(0, 0, 0, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.045) 1px, transparent 1px);
+  background-size: 48px 48px;
+  -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 35%, black 30%, transparent 100%);
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 35%, black 30%, transparent 100%);
+}
+
+html.dark .stator-masked-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+}
+
+/* Subtle Vertical Monochrome Display Ink Gradient for Hero Headlines */
+.stator-display-ink,
+.stator-display-ink span {
+  background-image: linear-gradient(180deg, #09090B 0%, #3F3F46 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html.dark .stator-display-ink,
+html.dark .stator-display-ink span {
+  background-image: linear-gradient(180deg, #FFFFFF 0%, #A1A1AA 100%);
+}
+
+/* Machined physical keycap styling */
+.stator-kbd {
+  background-color: var(--stator-kbd-bg);
+  border: 1px solid var(--stator-kbd-border);
+  border-bottom-width: 2px;
+  border-bottom-color: var(--stator-kbd-rim);
+  box-shadow: var(--stator-kbd-shadow);
+}
+
+.stator-kbd-darkstage {
+  background-color: #18181D;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-bottom-width: 2px;
+  border-bottom-color: rgba(0, 0, 0, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 1px 1px rgba(0, 0, 0, 0.45);
 }
 
 .stator-card-interactive {
@@ -243,7 +395,7 @@ html.theme-transition footer {
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
 
-/* Precision monochrome range slider with optional --slider-pct active fill */
+/* Precision monochrome range slider with optional --slider-pct active fill & recessed well */
 input[type="range"].stator-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -256,8 +408,13 @@ input[type="range"].stator-slider {
     var(--stator-slider-track) var(--slider-pct, 0%),
     var(--stator-slider-track) 100%
   );
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
   cursor: pointer;
   transition: background-color 160ms ease;
+}
+
+html.dark input[type="range"].stator-slider {
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.50);
 }
 
 input[type="range"].stator-slider::-webkit-slider-thumb {
@@ -370,11 +527,9 @@ html.dark .stator-progress-shimmer::after {
   transform-origin: left center;
 }
 
-/* 2. Frosted Sticky Navbar Elevation */
+/* 2. Solid Luminance-Stepped Sticky Navbar Elevation */
 .stator-navbar-scrolled {
-  background-color: color-mix(in srgb, var(--stator-surface) 90%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background-color: var(--stator-shell);
   box-shadow: var(--stator-shadow-xs);
 }
 
@@ -509,6 +664,111 @@ html[data-focus-ring="high"] [data-stator-file-label]:focus-within {
   }
 }
 
+/* ============================================================================
+   Flagship Monochrome Luxe 3D Spatial & Architectural Utilities
+   ============================================================================ */
+
+.stator-stage-perspective {
+  perspective: 1400px;
+  perspective-origin: 50% 44%;
+}
+
+.stator-preserve-3d {
+  transform-style: preserve-3d;
+}
+
+/* Machined monochrome hardware chassis bezel with 1px top specular highlight and neutral ground shadow */
+.stator-bezel-frame {
+  position: relative;
+  border-radius: 14px;
+  padding: 5px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(232, 230, 225, 0.85) 100%
+  );
+  border: 1px solid var(--stator-border-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(20, 21, 23, 0.08),
+    0 1px 2px rgba(16, 17, 18, 0.06),
+    0 14px 30px -10px rgba(16, 17, 18, 0.14),
+    0 34px 68px -22px rgba(16, 17, 18, 0.22);
+}
+
+html.dark .stator-bezel-frame {
+  background: linear-gradient(
+    180deg,
+    #2B2D32 0%,
+    #18191C 100%
+  );
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.65),
+    0 2px 4px rgba(0, 0, 0, 0.45),
+    0 18px 38px -12px rgba(0, 0, 0, 0.62),
+    0 40px 80px -24px rgba(0, 0, 0, 0.78);
+}
+
+.stator-bezel-inner {
+  border-radius: 10px;
+  border: 1px solid rgba(41, 42, 45, 0.24);
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Floating 3D real-data callout plane */
+.stator-callout-plane {
+  background-color: color-mix(in srgb, var(--stator-surface) 94%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--stator-border-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 8px 22px -6px rgba(16, 17, 18, 0.18),
+    0 2px 6px -1px rgba(16, 17, 18, 0.08);
+}
+
+html.dark .stator-callout-plane {
+  background-color: color-mix(in srgb, #18191C 92%, transparent);
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 12px 28px -6px rgba(0, 0, 0, 0.68),
+    0 2px 6px -1px rgba(0, 0, 0, 0.42);
+}
+
+/* Static Z-depth Bento card (translateY(-2px) + sharpened 1px top specular border, NO cursor spotlight) */
+.stator-bento-card {
+  border: 1px solid var(--stator-border);
+  box-shadow: var(--stator-shadow-xs), var(--stator-inner-highlight);
+  transition:
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stator-bento-card:hover,
+.stator-bento-card:focus-within {
+  transform: translateY(-2px);
+  border-color: var(--stator-border-control);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 10px 24px -8px rgba(16, 17, 18, 0.12),
+    0 2px 6px -2px rgba(16, 17, 18, 0.06);
+}
+
+html.dark .stator-bento-card:hover,
+html.dark .stator-bento-card:focus-within {
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 14px 30px -10px rgba(0, 0, 0, 0.65),
+    0 2px 8px -2px rgba(0, 0, 0, 0.45);
+}
+
 /* Reduced-Motion Guards (in-app Settings toggle + OS preference) */
 html[data-motion="reduced"] {
   scroll-behavior: auto !important;
@@ -524,8 +784,16 @@ html[data-motion="reduced"] .stator-border-flow-active {
   animation: none !important;
 }
 
+html[data-motion="reduced"] .stator-stage-perspective,
+html[data-motion="reduced"] .stator-preserve-3d {
+  perspective: none !important;
+  transform-style: flat !important;
+}
+
 html[data-motion="reduced"] .stator-card-interactive:hover,
-html[data-motion="reduced"] .stator-card-interactive:active {
+html[data-motion="reduced"] .stator-card-interactive:active,
+html[data-motion="reduced"] .stator-bento-card:hover,
+html[data-motion="reduced"] .stator-bento-card:focus-within {
   transform: none !important;
 }
 
@@ -548,6 +816,17 @@ html[data-motion="reduced"] *::after {
   }
   .stator-border-flow-active {
     animation: none !important;
+  }
+  .stator-stage-perspective,
+  .stator-preserve-3d {
+    perspective: none !important;
+    transform-style: flat !important;
+  }
+  .stator-card-interactive:hover,
+  .stator-card-interactive:active,
+  .stator-bento-card:hover,
+  .stator-bento-card:focus-within {
+    transform: none !important;
   }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

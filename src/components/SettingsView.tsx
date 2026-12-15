@@ -32,7 +32,12 @@ import {
 } from '../lib/links.ts';
 import { STATOR_TRANSITION } from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
-import { PrecisionSlider, SegmentedControl, ToggleSwitch } from './ui/Primitives.tsx';
+import {
+  PrecisionSlider,
+  SegmentedControl,
+  ToggleSwitch,
+  TwoStepConfirmButton,
+} from './ui/Primitives.tsx';
 
 export interface SettingsViewProps {
   settings: StatorSettings;
@@ -65,7 +70,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     cachedAssetBytes: number;
     cachedAssetCount: number;
   } | null>(null);
-  const [confirmWipe, setConfirmWipe] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const saveTimerRef = React.useRef<number | null>(null);
 
@@ -467,57 +471,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Request Persistent Storage
             </button>
 
-            <AnimatePresence mode="wait" initial={false}>
-              {confirmWipe ? (
-                <motion.div
-                  key="wipe-confirm"
-                  initial={{ opacity: 0, scale: 0.96 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.96 }}
-                  transition={STATOR_TRANSITION.micro}
-                  className="flex items-center gap-1.5"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playUiSound('subtleError');
-                      onWipeAllData();
-                      setConfirmWipe(false);
-                      getProjectStorageFootprint().then(setFootprint);
-                    }}
-                    className="h-8 px-3 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium cursor-pointer transition-colors"
-                  >
-                    Confirm Full Wipe
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playUiSound('tick');
-                      setConfirmWipe(false);
-                    }}
-                    className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface-2)] text-xs text-[var(--stator-fg)] cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </motion.div>
-              ) : (
-                <motion.button
-                  key="wipe-trigger"
-                  initial={{ opacity: 0, scale: 0.96 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.96 }}
-                  transition={STATOR_TRANSITION.micro}
-                  type="button"
-                  onClick={() => {
-                    playUiSound('tick');
-                    setConfirmWipe(true);
-                  }}
-                  className="h-8 px-3 rounded-lg bg-[var(--stator-danger-soft)] border border-[var(--stator-danger)]/35 text-xs font-medium text-[var(--stator-danger)] cursor-pointer"
-                >
-                  Wipe All Local Data
-                </motion.button>
-              )}
-            </AnimatePresence>
+            <TwoStepConfirmButton
+              defaultLabel="Full Storage Purge"
+              confirmLabel="Confirm Full Purge"
+              size="sm"
+              onConfirm={() => {
+                onWipeAllData();
+                getProjectStorageFootprint().then(setFootprint);
+              }}
+            />
           </div>
         </div>
       </section>
@@ -572,7 +534,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Subtle UI Sounds <span className="font-mono text-[10px] text-[var(--stator-fg-subtle)] ml-1">(Muted by default)</span>
               </p>
               <p className="text-[11px] text-[var(--stator-fg-subtle)]">
-                Synthesize soft local Web Audio clicks on toggles, detents, and completed conversions — zero external audio files.
+                Synthesize soft local Web Audio clicks on toggles, detents, and completed conversions with zero external audio files.
               </p>
             </div>
           </div>

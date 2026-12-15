@@ -1,6 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
+import {
+  AnimatePresence,
+  LayoutGroup,
+  motion,
+  useMotionValue,
+  useSpring,
+  useTransform,
+} from 'motion/react';
+import { AlertTriangle, Check, RotateCcw, X } from 'lucide-react';
+import {
+  REDUCED_FADE,
+  STATOR_SPRING,
+  useStatorReducedMotion,
+} from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -12,9 +24,11 @@ export const Button: React.FC<ButtonProps> = ({
   variant = 'secondary',
   size = 'md',
   className = '',
+  disabled,
   children,
   ...rest
 }) => {
+  const reduced = useStatorReducedMotion();
   const sizeClass =
     size === 'xs'
       ? 'min-h-[30px] px-2.5 py-1 text-xs gap-1'
@@ -24,7 +38,7 @@ export const Button: React.FC<ButtonProps> = ({
 
   const variantClass =
     variant === 'primary'
-      ? 'bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] border border-transparent stator-surface-elevated'
+      ? 'stator-btn-primary border'
       : variant === 'danger'
       ? 'bg-[var(--stator-danger-soft)] hover:bg-[var(--stator-danger)] hover:text-white text-[var(--stator-danger)] border border-[var(--stator-danger)]/30'
       : variant === 'ghost'
@@ -32,12 +46,15 @@ export const Button: React.FC<ButtonProps> = ({
       : 'bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg)] border border-[var(--stator-border-control)] hover:border-[var(--stator-fg-muted)] stator-surface-elevated';
 
   return (
-    <button
-      {...rest}
-      className={`inline-flex items-center justify-center rounded-lg font-medium whitespace-nowrap shrink-0 transition-all duration-150 ease-out active:scale-[0.985] disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer ${sizeClass} ${variantClass} ${className}`}
+    <motion.button
+      {...(rest as any)}
+      disabled={disabled}
+      whileTap={disabled || reduced ? undefined : { scale: 0.97 }}
+      transition={STATOR_SPRING.tap}
+      className={`inline-flex items-center justify-center rounded-lg font-medium whitespace-nowrap shrink-0 transition-colors duration-150 ease-out disabled:opacity-45 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer ${sizeClass} ${variantClass} ${className}`}
     >
       {children}
-    </button>
+    </motion.button>
   );
 };
 
@@ -58,6 +75,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   silent = false,
   disabled = false,
 }) => {
+  const reduced = useStatorReducedMotion();
   return (
     <motion.button
       type="button"
@@ -66,7 +84,8 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
       aria-label={ariaLabel}
       title={title}
       disabled={disabled}
-      whileTap={disabled ? undefined : { scale: 0.94 }}
+      whileTap={disabled || reduced ? undefined : { scale: 0.96 }}
+      transition={STATOR_SPRING.tap}
       onClick={() => {
         if (disabled) return;
         if (!silent) playUiSound('tick');
@@ -80,7 +99,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
     >
       <motion.span
         layout
-        transition={STATOR_SPRING.switchKnob}
+        transition={reduced ? REDUCED_FADE : STATOR_SPRING.switchKnob}
         aria-hidden="true"
         className={`w-4 h-4 rounded-full shadow-xs block ${
           checked ? 'bg-[var(--stator-cta-fg)]' : 'bg-[var(--stator-fg-muted)]'
@@ -102,8 +121,8 @@ export const Surface: React.FC<SurfaceProps> = ({
   elevated = true,
 }) => (
   <div
-    className={`bg-[var(--stator-surface)] border border-[var(--stator-border)] rounded-xl ${
-      elevated ? 'stator-surface-elevated' : ''
+    className={`bg-[var(--stator-surface)] rounded-xl ${
+      elevated ? 'specular-card' : 'border border-[var(--stator-border)]'
     } ${className}`}
   >
     {children}
@@ -143,7 +162,7 @@ export interface AccordionPanelProps {
 }
 
 /**
- * Smooth grid-template-rows + opacity disclosure container (220ms).
+ * Fluid, interruptible expanding panel with critically damped height/opacity transition.
  * Keeps overflow-hidden strictly during collapse/expand so focus rings stay crisp once settled.
  */
 export const AccordionPanel: React.FC<AccordionPanelProps> = ({
@@ -151,7 +170,7 @@ export const AccordionPanel: React.FC<AccordionPanelProps> = ({
   children,
   className = '',
 }) => {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useStatorReducedMotion();
   const [settledOpen, setSettledOpen] = useState(open);
 
   useEffect(() => {
@@ -169,34 +188,318 @@ export const AccordionPanel: React.FC<AccordionPanelProps> = ({
           initial={
             prefersReduced
               ? { opacity: 0 }
-              : { gridTemplateRows: '0fr', opacity: 0 }
+              : { height: 0, opacity: 0 }
           }
           animate={
             prefersReduced
               ? { opacity: 1 }
-              : { gridTemplateRows: '1fr', opacity: 1 }
+              : { height: 'auto', opacity: 1 }
           }
           exit={
             prefersReduced
               ? { opacity: 0 }
-              : { gridTemplateRows: '0fr', opacity: 0 }
+              : { height: 0, opacity: 0 }
           }
           transition={
             prefersReduced
-              ? { duration: 0.06, ease: 'linear' }
-              : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+              ? REDUCED_FADE
+              : STATOR_SPRING.panel
           }
           onAnimationComplete={() => {
             if (open) setSettledOpen(true);
           }}
-          className={`grid ${className}`}
+          className={`${settledOpen ? 'overflow-visible' : 'overflow-hidden'} ${className}`}
         >
-          <div className={settledOpen ? 'min-h-0 overflow-visible' : 'min-h-0 overflow-hidden'}>
-            {children}
-          </div>
+          {children}
         </motion.div>
       )}
     </AnimatePresence>
+  );
+};
+
+export interface MorphIconProps {
+  /** Changing this key smoothly swaps the rendered icon with zero layout shift */
+  iconKey: string;
+  icon?: React.ReactNode;
+  children?: React.ReactNode;
+  className?: string;
+}
+
+/**
+ * Zero-layout-shift icon swapper using AnimatePresence mode="popLayout" with subtle scale + opacity morph.
+ */
+export const MorphIcon: React.FC<MorphIconProps> = ({
+  iconKey,
+  icon,
+  children,
+  className = 'w-4 h-4',
+}) => {
+  const reduced = useStatorReducedMotion();
+  return (
+    <span
+      className={`relative inline-flex items-center justify-center shrink-0 ${className}`}
+      aria-hidden="true"
+    >
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span
+          key={iconKey}
+          initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.72 }}
+          animate={reduced ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+          exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.72 }}
+          transition={reduced ? REDUCED_FADE : STATOR_SPRING.tap}
+          className="inline-flex items-center justify-center"
+        >
+          {icon ?? children}
+        </motion.span>
+      </AnimatePresence>
+    </span>
+  );
+};
+
+export interface TwoStepConfirmButtonProps {
+  defaultLabel: string;
+  confirmLabel?: string;
+  onConfirm: () => void | Promise<void>;
+  timeoutMs?: number;
+  variant?: 'danger' | 'secondary' | 'ghost';
+  size?: 'xs' | 'sm' | 'md';
+  icon?: React.ReactNode;
+  confirmIcon?: React.ReactNode;
+  disabled?: boolean;
+  ariaLabel?: string;
+  className?: string;
+  fullWidth?: boolean;
+}
+
+/**
+ * Inline two-step directional confirmation button for destructive actions.
+ * Transitions smoothly from default state to a high-contrast confirm state with auto-reset timeout and Escape cancel.
+ */
+export const TwoStepConfirmButton: React.FC<TwoStepConfirmButtonProps> = ({
+  defaultLabel,
+  confirmLabel = 'Confirm',
+  onConfirm,
+  timeoutMs = 3800,
+  variant = 'danger',
+  size = 'sm',
+  icon,
+  confirmIcon,
+  disabled = false,
+  ariaLabel,
+  className = '',
+  fullWidth = false,
+}) => {
+  const reduced = useStatorReducedMotion();
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const containerRef = useRef<HTMLButtonElement>(null);
+  const timerRef = useRef<number | null>(null);
+
+  const disarm = () => {
+    setArmed(false);
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!armed) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        disarm();
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        disarm();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [armed]);
+
+  const handleClick = async () => {
+    if (disabled || busy) return;
+    if (!armed) {
+      playUiSound('tick');
+      setArmed(true);
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setArmed(false), timeoutMs);
+      return;
+    }
+    disarm();
+    playUiSound('click');
+    setBusy(true);
+    try {
+      await onConfirm();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sizeClass =
+    size === 'xs'
+      ? 'h-7 px-2.5 text-[11px] gap-1.5'
+      : size === 'sm'
+      ? 'h-8 px-3 text-xs gap-1.5'
+      : 'h-9 px-3.5 text-xs gap-2';
+
+  const idleVariantClass =
+    variant === 'danger'
+      ? 'bg-[var(--stator-danger-soft)] hover:bg-[var(--stator-danger)]/15 text-[var(--stator-danger)] border border-[var(--stator-danger)]/35'
+      : variant === 'ghost'
+      ? 'bg-transparent hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] border border-[var(--stator-border)]'
+      : 'bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] text-[var(--stator-fg)] border border-[var(--stator-border-control)]';
+
+  const armedClass =
+    'bg-[#9B2C3E] hover:bg-[#822333] text-white border border-transparent stator-surface-elevated';
+
+  return (
+    <motion.button
+      ref={containerRef}
+      type="button"
+      layout={!reduced}
+      disabled={disabled || busy}
+      whileTap={disabled || busy || reduced ? undefined : { scale: 0.97 }}
+      transition={STATOR_SPRING.snappy}
+      onClick={() => void handleClick()}
+      aria-label={ariaLabel || (armed ? `${confirmLabel} (click again to execute)` : defaultLabel)}
+      aria-live="polite"
+      className={`relative overflow-hidden inline-flex items-center justify-center rounded-lg font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${sizeClass} ${
+        armed ? armedClass : idleVariantClass
+      } ${fullWidth ? 'w-full' : ''} ${className}`}
+    >
+      <AnimatePresence mode="popLayout" initial={false}>
+        {armed ? (
+          <motion.span
+            key="armed"
+            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 8 }}
+            animate={reduced ? { opacity: 1 } : { opacity: 1, x: 0 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, x: -8 }}
+            transition={reduced ? REDUCED_FADE : STATOR_SPRING.snappy}
+            className="inline-flex items-center gap-1.5 relative z-10"
+          >
+            {confirmIcon ?? <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}
+            <span>{confirmLabel}</span>
+          </motion.span>
+        ) : (
+          <motion.span
+            key="idle"
+            initial={reduced ? { opacity: 0 } : { opacity: 0, x: -8 }}
+            animate={reduced ? { opacity: 1 } : { opacity: 1, x: 0 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, x: 8 }}
+            transition={reduced ? REDUCED_FADE : STATOR_SPRING.snappy}
+            className="inline-flex items-center gap-1.5 relative z-10"
+          >
+            {icon}
+            <span>{defaultLabel}</span>
+          </motion.span>
+        )}
+      </AnimatePresence>
+
+      {armed && (
+        <motion.span
+          key="confirm-drain"
+          aria-hidden="true"
+          initial={{ scaleX: 1 }}
+          animate={{ scaleX: 0 }}
+          transition={{ duration: timeoutMs / 1000, ease: 'linear' }}
+          className="absolute bottom-0 left-0 right-0 h-[2px] origin-left bg-white/55 pointer-events-none"
+        />
+      )}
+    </motion.button>
+  );
+};
+
+export interface UndoToastProps {
+  toastId: string | number;
+  message: string;
+  isError?: boolean;
+  canUndo?: boolean;
+  undoLabel?: string;
+  durationMs?: number;
+  onUndo?: () => void;
+  onDismiss: () => void;
+}
+
+/**
+ * Slide-in Monochrome Luxe feedback toast with live drained progress hairline and one-click Undo action.
+ */
+export const UndoToast: React.FC<UndoToastProps> = ({
+  toastId,
+  message,
+  isError = false,
+  canUndo = false,
+  undoLabel = 'Undo',
+  durationMs = 4500,
+  onUndo,
+  onDismiss,
+}) => {
+  const reduced = useStatorReducedMotion();
+
+  return (
+    <motion.div
+      key={toastId}
+      role="status"
+      aria-live="polite"
+      initial={reduced ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.97 }}
+      animate={reduced ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+      exit={reduced ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.98 }}
+      transition={reduced ? REDUCED_FADE : STATOR_SPRING.panel}
+      className="relative overflow-hidden bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] px-4 py-2.5 rounded-lg stator-modal-sheet border border-[var(--stator-border-strong)]/40 text-xs font-medium flex items-center gap-3 max-w-[92vw] sm:max-w-lg"
+    >
+      <motion.div
+        animate={!reduced && isError ? { x: [0, -5, 4, -3, 2, 0] } : { x: 0 }}
+        transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+        className="flex items-center gap-3 min-w-0"
+      >
+        <span className="leading-snug truncate">{message}</span>
+        {canUndo && onUndo && (
+          <motion.button
+            type="button"
+            whileTap={reduced ? undefined : { scale: 0.95 }}
+            transition={STATOR_SPRING.tap}
+            onClick={() => {
+              playUiSound('click');
+              onUndo();
+            }}
+            className="h-6 px-2 rounded bg-[var(--stator-cta-fg)] text-[var(--stator-cta-bg)] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:opacity-90 shrink-0"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>{undoLabel}</span>
+          </motion.button>
+        )}
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss notification"
+          className="opacity-70 hover:opacity-100 cursor-pointer shrink-0 p-0.5 rounded"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </motion.div>
+
+      <motion.span
+        key={`drain-${toastId}`}
+        aria-hidden="true"
+        initial={{ scaleX: 1 }}
+        animate={{ scaleX: 0 }}
+        transition={{ duration: Math.max(0.5, durationMs / 1000), ease: 'linear' }}
+        className="absolute bottom-0 left-0 right-0 h-[2px] origin-left bg-[var(--stator-cta-fg)]/45 pointer-events-none"
+      />
+    </motion.div>
   );
 };
 
@@ -221,7 +524,7 @@ export interface SegmentedControlProps<T extends string> {
 }
 
 /**
- * Sliding segmented control with tactile spring indicator and subtle optional tick cue.
+ * Sliding segmented control with <LayoutGroup>-isolated snappy spring indicator and tactile press detent.
  */
 export function SegmentedControl<T extends string>({
   options,
@@ -234,6 +537,7 @@ export function SegmentedControl<T extends string>({
   fullWidth = false,
   className = '',
 }: SegmentedControlProps<T>) {
+  const reduced = useStatorReducedMotion();
   const padClass =
     size === 'xs'
       ? 'h-6 px-2 text-[11px]'
@@ -260,47 +564,51 @@ export function SegmentedControl<T extends string>({
       : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]';
 
   return (
-    <div
-      role="tablist"
-      aria-label={ariaLabel}
-      className={`inline-flex items-center p-0.5 rounded-lg border ${containerTone} ${
-        fullWidth ? 'w-full' : ''
-      } ${className}`}
-    >
-      {options.map((opt) => {
-        const isActive = opt.value === value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            aria-label={opt.ariaLabel}
-            title={opt.title}
-            disabled={opt.disabled}
-            onClick={() => {
-              if (!isActive) {
-                playUiSound('tick');
-                onChange(opt.value);
-              }
-            }}
-            className={`relative rounded-md font-medium transition-colors duration-150 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${padClass} ${
-              fullWidth ? 'flex-1' : ''
-            } ${isActive ? activeTextTone : inactiveTextTone}`}
-          >
-            {isActive && (
-              <motion.span
-                layoutId={layoutId}
-                transition={STATOR_SPRING.tactile}
-                aria-hidden="true"
-                className={`absolute inset-0 rounded-md ${activePillTone}`}
-              />
-            )}
-            <span className="relative z-10 inline-flex items-center gap-1.5">{opt.label}</span>
-          </button>
-        );
-      })}
-    </div>
+    <LayoutGroup id={`stator-seg-${layoutId}`}>
+      <div
+        role="tablist"
+        aria-label={ariaLabel}
+        className={`inline-flex items-center p-0.5 rounded-lg border ${containerTone} ${
+          fullWidth ? 'w-full' : ''
+        } ${className}`}
+      >
+        {options.map((opt) => {
+          const isActive = opt.value === value;
+          return (
+            <motion.button
+              key={opt.value}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              aria-label={opt.ariaLabel}
+              title={opt.title}
+              disabled={opt.disabled}
+              whileTap={opt.disabled || reduced ? undefined : { scale: 0.97 }}
+              transition={STATOR_SPRING.tap}
+              onClick={() => {
+                if (!isActive) {
+                  playUiSound('tick');
+                  onChange(opt.value);
+                }
+              }}
+              className={`relative rounded-md font-medium transition-colors duration-150 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${padClass} ${
+                fullWidth ? 'flex-1' : ''
+              } ${isActive ? activeTextTone : inactiveTextTone}`}
+            >
+              {isActive && (
+                <motion.span
+                  layoutId={layoutId}
+                  transition={reduced ? REDUCED_FADE : STATOR_SPRING.snappy}
+                  aria-hidden="true"
+                  className={`absolute inset-0 rounded-md ${activePillTone}`}
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-1.5">{opt.label}</span>
+            </motion.button>
+          );
+        })}
+      </div>
+    </LayoutGroup>
   );
 }
 
@@ -488,6 +796,7 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
   heightClass = 'h-1.5',
   className = '',
 }) => {
+  const reduced = useStatorReducedMotion();
   const clamped = Math.max(0, Math.min(100, percent));
   const fillClass =
     tone === 'success' ? 'bg-[var(--stator-success)]' : 'bg-[var(--stator-cta-bg)]';
@@ -502,7 +811,7 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
         }`}
         initial={false}
         animate={{ scaleX: clamped / 100 }}
-        transition={STATOR_SPRING.progress}
+        transition={reduced ? REDUCED_FADE : STATOR_SPRING.progress}
       />
     </div>
   );
@@ -511,55 +820,57 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
 export interface AnimatedNumberProps {
   value: number;
   format?: (val: number) => string;
+  prefix?: string;
+  suffix?: string;
   durationMs?: number;
   className?: string;
 }
 
 /**
- * Smoothly interpolates numeric readouts (byte savings, percentages, counters) in tabular-nums.
+ * Tabular-nums counter spring-interpolated via useSpring + useTransform.
+ * Snaps immediately when OS or Stator reduced motion is active.
  */
 export const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
   value,
   format = (n) => String(Math.round(n)),
-  durationMs = 360,
+  prefix = '',
+  suffix = '',
   className = '',
 }) => {
-  const prefersReduced = useReducedMotion();
-  const [displayValue, setDisplayValue] = useState<number>(value);
-  const prevRef = useRef<number>(value);
+  const prefersReduced = useStatorReducedMotion();
+  const safeValue = Number.isFinite(value) ? value : 0;
+  const mv = useMotionValue(safeValue);
+  const spring = useSpring(mv, STATOR_SPRING.counter);
+  const formattedMv = useTransform(spring, (latest) => format(latest));
+  const [rendered, setRendered] = useState<string>(() => format(safeValue));
+  const formatRef = useRef(format);
+  formatRef.current = format;
 
   useEffect(() => {
-    const startVal = prevRef.current;
-    const endVal = value;
-    if (prefersReduced || Math.abs(endVal - startVal) < 0.01) {
-      prevRef.current = endVal;
-      setDisplayValue(endVal);
+    if (prefersReduced) {
+      mv.jump(safeValue);
+      spring.jump(safeValue);
+      setRendered(formatRef.current(safeValue));
       return;
     }
+    mv.set(safeValue);
+  }, [safeValue, prefersReduced, mv, spring]);
 
-    let rafId = 0;
-    const startTime = performance.now();
+  useEffect(() => {
+    if (prefersReduced) return;
+    const unsub = formattedMv.on('change', (latest) => {
+      setRendered(latest);
+    });
+    return () => unsub();
+  }, [formattedMv, prefersReduced]);
 
-    const step = (now: number) => {
-      const elapsed = now - startTime;
-      const t = Math.min(1, elapsed / durationMs);
-      // Cubic ease-out
-      const eased = 1 - Math.pow(1 - t, 3);
-      const current = startVal + (endVal - startVal) * eased;
-      setDisplayValue(current);
-      if (t < 1) {
-        rafId = requestAnimationFrame(step);
-      } else {
-        prevRef.current = endVal;
-        setDisplayValue(endVal);
-      }
-    };
-
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [value, durationMs, prefersReduced]);
-
-  return <span className={`tabular-nums ${className}`}>{format(displayValue)}</span>;
+  return (
+    <span className={`tabular-nums ${className}`}>
+      {prefix}
+      {rendered}
+      {suffix}
+    </span>
+  );
 };
 
 export interface AnimatedCheckmarkProps {
@@ -573,7 +884,7 @@ export interface AnimatedCheckmarkProps {
 export const AnimatedCheckmark: React.FC<AnimatedCheckmarkProps> = ({
   className = 'w-3.5 h-3.5',
 }) => {
-  const prefersReduced = useReducedMotion();
+  const prefersReduced = useStatorReducedMotion();
 
   return (
     <svg
@@ -592,10 +903,50 @@ export const AnimatedCheckmark: React.FC<AnimatedCheckmarkProps> = ({
         animate={{ pathLength: 1, opacity: 1 }}
         transition={
           prefersReduced
-            ? { duration: 0.06, ease: 'linear' }
-            : { duration: 0.28, ease: [0.22, 1, 0.36, 1] }
+            ? REDUCED_FADE
+            : { duration: 0.26, ease: [0.22, 1, 0.36, 1] }
         }
       />
     </svg>
   );
 };
+
+export interface KbdProps extends React.HTMLAttributes<HTMLElement> {
+  size?: 'xs' | 'sm';
+  tone?: 'default' | 'darkStage' | 'inverted';
+}
+
+/**
+ * Machined monospace keyboard keycap with crisp hairline border, specular top edge,
+ * and subtle physical bottom rim.
+ */
+export const Kbd: React.FC<KbdProps> = ({
+  size = 'sm',
+  tone = 'default',
+  className = '',
+  children,
+  ...rest
+}) => {
+  const sizeClass =
+    size === 'xs'
+      ? 'h-[18px] min-w-[18px] px-1 text-[10px]'
+      : 'h-[20px] min-w-[20px] px-1.5 text-[11px]';
+
+  const toneClass =
+    tone === 'darkStage'
+      ? 'stator-kbd-darkstage text-[#E4E4E7]'
+      : tone === 'inverted'
+      ? 'bg-[var(--stator-cta-fg)]/12 border border-[var(--stator-cta-fg)]/25 border-b-[2px] text-[var(--stator-cta-fg)]'
+      : 'stator-kbd text-[var(--stator-fg-muted)]';
+
+  return (
+    <kbd
+      {...rest}
+      className={`inline-flex items-center justify-center rounded-[5px] font-mono font-medium leading-none tracking-tight tabular-nums select-none whitespace-nowrap shrink-0 ${sizeClass} ${toneClass} ${className}`}
+    >
+      {children}
+    </kbd>
+  );
+};
+
+export { Check };

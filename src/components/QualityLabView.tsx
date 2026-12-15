@@ -25,11 +25,17 @@ import { convertClientImage } from '../utils/converter.ts';
 import { analyzeImageQualityAndDiff, ImageQualityMetrics } from '../utils/qualityMetrics.ts';
 import { ffmpegManager } from '../utils/ffmpegManager.ts';
 import { BeforeAfterSlider } from './inspector/BeforeAfterSlider.tsx';
-import { STATOR_SPRING, STATOR_TRANSITION, getRowStaggerDelay } from '../lib/motion.ts';
+import {
+  STATOR_SPRING,
+  STATOR_TRANSITION,
+  getRowStaggerDelay,
+  useStatorReducedMotion,
+} from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
 import {
   AnimatedCheckmark,
   AnimatedNumber,
+  MorphIcon,
   PrecisionSlider,
   SegmentedControl,
 } from './ui/Primitives.tsx';
@@ -657,15 +663,26 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                         <div>
                           <span className="text-[var(--stator-fg-subtle)] block text-[10px]">PSNR</span>
                           <span className="font-semibold text-[var(--stator-fg)]">
-                            {cand.metrics.psnrDb} dB
+                            <AnimatedNumber
+                              value={Number(cand.metrics.psnrDb)}
+                              format={(n) => `${n.toFixed(1)} dB`}
+                            />
                           </span>
                         </div>
                         <div>
-                          <span className="text-[var(--stator-fg-subtle)] block text-[10px]">
-                            SSIM {isHighestFidelity ? '★' : ''}
+                          <span className="text-[var(--stator-fg-subtle)] flex items-center gap-1 text-[10px]">
+                            <span>SSIM</span>
+                            {isHighestFidelity && (
+                              <span className="px-1 rounded bg-[var(--stator-surface-2)] text-[var(--stator-fg)] text-[9px] font-semibold">
+                                TOP
+                              </span>
+                            )}
                           </span>
                           <span className="font-semibold text-[var(--stator-fg)]">
-                            {cand.metrics.ssim.toFixed(4)}
+                            <AnimatedNumber
+                              value={cand.metrics.ssim}
+                              format={(n) => n.toFixed(4)}
+                            />
                           </span>
                         </div>
                       </div>
@@ -851,17 +868,22 @@ export const QualityLabView: React.FC<QualityLabViewProps> = ({
                 <div className="space-y-3 text-[#F4F3F0]">
                   <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-[#18191B] border border-[#313338]">
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
+                      <motion.button
                         type="button"
+                        whileTap={{ scale: 0.97 }}
+                        transition={STATOR_SPRING.tap}
                         onClick={() => {
                           playUiSound('tick');
                           toggleSyncedPlayback();
                         }}
-                        className="h-8 px-3 rounded-md bg-[#F4F3F0] hover:bg-white text-[#101112] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 active:scale-[0.985]"
+                        className="h-8 px-3 rounded-md bg-[#F4F3F0] hover:bg-white text-[#101112] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                       >
-                        {abPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                        <MorphIcon
+                          iconKey={abPlaying ? 'pause' : 'play'}
+                          icon={abPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                        />
                         <span>{abPlaying ? 'Pause Synced A/B' : 'Play Synced A/B'}</span>
-                      </button>
+                      </motion.button>
                       <SegmentedControl<'A' | 'B'>
                         layoutId="quality-lab-ab-track"
                         tone="darkStage"

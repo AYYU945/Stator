@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Upload,
   Download,
@@ -16,9 +17,16 @@ import {
   SvgOptimizeOptions,
   svgToReactJsx,
 } from '../../utils/svgToolsEngine.ts';
+import { STATOR_SPRING, useStatorReducedMotion } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
-import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
+import {
+  Button,
+  MorphIcon,
+  PrecisionSlider,
+  SegmentedControl,
+  ToggleSwitch,
+} from '../ui/Primitives.tsx';
 
 const SAMPLE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <!-- Stator Sample Vector Emblem -->
@@ -34,6 +42,7 @@ export interface SvgStudioTabProps {
 }
 
 export const SvgStudioTab: React.FC<SvgStudioTabProps> = ({ onToast }) => {
+  const reducedMotion = useStatorReducedMotion();
   const [rawSvg, setRawSvg] = useState<string>(SAMPLE_SVG);
   const [fileStem, setFileStem] = useState<string>('stator_mark');
   const [options, setOptions] = useState<SvgOptimizeOptions>({ ...DEFAULT_SVG_OPTIONS });
@@ -254,30 +263,44 @@ export const SvgStudioTab: React.FC<SvgStudioTabProps> = ({ onToast }) => {
               SVG Source Markup
             </label>
             <div className="flex items-center gap-1.5">
-              <button
+              <motion.button
                 type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                transition={STATOR_SPRING.tap}
                 onClick={() => void handleCopy('svg')}
-                className="h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] hover:bg-[var(--stator-surface-3)] inline-flex items-center gap-1 cursor-pointer"
+                className="h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] hover:bg-[var(--stator-surface-3)] inline-flex items-center gap-1.5 cursor-pointer"
               >
-                {copiedMode === 'svg' ? (
-                  <Check className="w-3 h-3" />
-                ) : (
-                  <Copy className="w-3 h-3" />
-                )}
-                <span>Copy Minified SVG</span>
-              </button>
-              <button
+                <MorphIcon
+                  iconKey={copiedMode === 'svg' ? 'check' : 'copy'}
+                  icon={
+                    copiedMode === 'svg' ? (
+                      <Check className="w-3 h-3 text-[var(--stator-success)]" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )
+                  }
+                />
+                <span>{copiedMode === 'svg' ? 'Copied SVG' : 'Copy Minified SVG'}</span>
+              </motion.button>
+              <motion.button
                 type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                transition={STATOR_SPRING.tap}
                 onClick={() => void handleCopy('jsx')}
-                className="h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] hover:bg-[var(--stator-surface-3)] inline-flex items-center gap-1 cursor-pointer"
+                className="h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] hover:bg-[var(--stator-surface-3)] inline-flex items-center gap-1.5 cursor-pointer"
               >
-                {copiedMode === 'jsx' ? (
-                  <Check className="w-3 h-3" />
-                ) : (
-                  <Code2 className="w-3 h-3" />
-                )}
-                <span>Copy React JSX</span>
-              </button>
+                <MorphIcon
+                  iconKey={copiedMode === 'jsx' ? 'check' : 'jsx'}
+                  icon={
+                    copiedMode === 'jsx' ? (
+                      <Check className="w-3 h-3 text-[var(--stator-success)]" />
+                    ) : (
+                      <Code2 className="w-3 h-3" />
+                    )
+                  }
+                />
+                <span>{copiedMode === 'jsx' ? 'Copied JSX' : 'Copy React JSX'}</span>
+              </motion.button>
             </div>
           </div>
           <textarea

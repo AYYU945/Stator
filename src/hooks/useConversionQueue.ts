@@ -173,12 +173,33 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     });
   };
 
+  const revokeUnretainedUndoUrls = useCallback((snapshot: QueueItem[]) => {
+    const activeIds = new Set(queueRef.current.map((item) => item.id));
+    const orphaned = snapshot.filter((item) => !activeIds.has(item.id));
+    if (orphaned.length > 0) {
+      revokeQueueUrls(orphaned);
+    }
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    if (undoQueueRef.current) {
+      revokeUnretainedUndoUrls(undoQueueRef.current);
+      undoQueueRef.current = null;
+    }
+    setToastMessage(null);
+    setCanUndoClear(false);
+  }, [revokeUnretainedUndoUrls]);
+
   const showToast = useCallback((message: string, allowUndo = false) => {
     if (toastTimerRef.current) {
       window.clearTimeout(toastTimerRef.current);
     }
     if (!allowUndo && undoQueueRef.current) {
-      revokeQueueUrls(undoQueueRef.current);
+      revokeUnretainedUndoUrls(undoQueueRef.current);
       undoQueueRef.current = null;
     }
     setToastMessage(message);
@@ -187,11 +208,11 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       setToastMessage(null);
       setCanUndoClear(false);
       if (undoQueueRef.current) {
-        revokeQueueUrls(undoQueueRef.current);
+        revokeUnretainedUndoUrls(undoQueueRef.current);
         undoQueueRef.current = null;
       }
     }, allowUndo ? 5000 : 3500);
-  }, []);
+  }, [revokeUnretainedUndoUrls]);
 
   // Synchronize ready items with GlobalPreset changes
   useEffect(() => {
@@ -318,7 +339,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
           revokeHistoryUrls(prev);
           return [];
         });
-        showToast('Ephemeral Privacy Mode enabled — history will not persist');
+        showToast('Ephemeral Privacy Mode enabled. History will not persist.');
       } else {
         showToast('Persistent IndexedDB history enabled');
       }
@@ -587,14 +608,16 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       controller.abort();
       abortControllersRef.current.delete(id);
     }
-    setQueue((prev) => {
-      const target = prev.find((i) => i.id === id);
-      if (target) {
-        revokeQueueUrls([target]);
-      }
-      return prev.filter((item) => item.id !== id);
-    });
-  }, []);
+    const snapshot = queueRef.current;
+    const target = snapshot.find((i) => i.id === id);
+    if (!target) return;
+    if (undoQueueRef.current) {
+      revokeUnretainedUndoUrls(undoQueueRef.current);
+    }
+    undoQueueRef.current = snapshot;
+    setQueue((prev) => prev.filter((item) => item.id !== id));
+    showToast(`Removed ${target.name} from queue`, true);
+  }, [revokeUnretainedUndoUrls, showToast]);
 
   const handleReorderItem = useCallback((id: string, direction: 'up' | 'down') => {
     setQueue((prev) => {
@@ -609,11 +632,18 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     });
   }, []);
 
+  const handleReorderQueue = useCallback((nextQueue: QueueItem[]) => {
+    setQueue(nextQueue);
+  }, []);
+
   const handleClearQueue = useCallback(() => {
     if (queueRef.current.length === 0) return;
     abortControllersRef.current.forEach((c) => c.abort());
     abortControllersRef.current.clear();
 
+    if (undoQueueRef.current) {
+      revokeUnretainedUndoUrls(undoQueueRef.current);
+    }
     const snapshot = queueRef.current;
     undoQueueRef.current = snapshot;
     setQueue([]);
@@ -622,12 +652,16 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       `Cleared ${snapshot.length} item${snapshot.length === 1 ? '' : 's'} from queue`,
       true
     );
-  }, [showToast, editStack]);
+  }, [showToast, editStack, revokeUnretainedUndoUrls]);
 
   const handleUndoClearQueue = useCallback(() => {
     if (!undoQueueRef.current) return;
     setQueue(undoQueueRef.current);
     undoQueueRef.current = null;
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
     setToastMessage(null);
     setCanUndoClear(false);
   }, []);
@@ -782,14 +816,15 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
           abortControllersRef.current.delete(id);
         }
       });
-      setQueue((prev) => {
-        const removed = prev.filter((item) => idSet.has(item.id));
-        if (removed.length > 0) revokeQueueUrls(removed);
-        return prev.filter((item) => !idSet.has(item.id));
-      });
-      showToast(`Removed ${ids.length} selected ${ids.length === 1 ? 'file' : 'files'}`);
+      const snapshot = queueRef.current;
+      if (undoQueueRef.current) {
+        revokeUnretainedUndoUrls(undoQueueRef.current);
+      }
+      undoQueueRef.current = snapshot;
+      setQueue((prev) => prev.filter((item) => !idSet.has(item.id)));
+      showToast(`Removed ${ids.length} selected ${ids.length === 1 ? 'file' : 'files'}`, true);
     },
-    [showToast]
+    [revokeUnretainedUndoUrls, showToast]
   );
 
   const writeItemPresetState = useCallback((id: string, settings: PresetSettings) => {
@@ -1598,7 +1633,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
 
       const picker = (window as any).showDirectoryPicker;
       if (typeof picker !== 'function') {
-        showToast('Directory Picker unavailable in this browser — packaging ZIP instead.');
+        showToast('Directory Picker unavailable in this browser. Packaging ZIP instead.');
         await exportOutputsZip(itemIds, preserveFolderStructure);
         return;
       }
@@ -1622,7 +1657,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
         showToast(`Saved ${candidates.length} converted file${candidates.length === 1 ? '' : 's'} to folder`);
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
-        showToast('Folder write declined — falling back to ZIP download.');
+        showToast('Folder write declined. Falling back to ZIP download.');
         await exportOutputsZip(itemIds, preserveFolderStructure);
       }
     },
@@ -1642,6 +1677,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     toastMessage,
     canUndoClear,
     showToast,
+    dismissToast,
     canUndoEdit: editStack.canUndo,
     canRedoEdit: editStack.canRedo,
     undoEditLabel: editStack.undoLabel,
@@ -1665,6 +1701,7 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
     handleLoadSampleFiles,
     handleRemoveItem,
     handleReorderItem,
+    handleReorderQueue,
     handleClearQueue,
     handleUndoClearQueue,
     handleUpdateTargetFormat,

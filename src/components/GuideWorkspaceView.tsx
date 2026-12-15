@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Bug,
   Check,
+  ChevronDown,
   Code2,
   Copy,
   Cpu,
@@ -31,7 +32,7 @@ import { EngineLogEntry, EngineLogLevel, EngineLogSource, ffmpegManager, WasmSta
 import { getWasmCodecCacheStatus, WasmCodecCacheStatus } from '../utils/wasmImageCodecs.ts';
 import { formatFileSize } from '../types/queue.ts';
 import { playUiSound } from '../lib/uiSound.ts';
-import { SegmentedControl } from './ui/Primitives.tsx';
+import { AccordionPanel, Button, MorphIcon, SegmentedControl } from './ui/Primitives.tsx';
 
 export interface GuideWorkspaceViewProps {
   onBackToConverter: () => void;
@@ -62,7 +63,7 @@ const ARCHITECTURE_PILLARS = [
     num: '04',
     title: 'MIT Open Source & Un-Gated Codecs',
     spec: 'Zero Paywalls · Zero Telemetry',
-    body: 'All features—4K/2K scaling, Quality Lab SSIM/PSNR comparison, -16 LUFS EBU R128 loudness normalization, EXIF inspection, Images-to-PDF, and GIF Studio—are unlocked without paywalls or telemetry.',
+    body: 'All features, including 4K/2K scaling, Quality Lab SSIM/PSNR comparison, -16 LUFS EBU R128 loudness normalization, EXIF inspection, Images-to-PDF, and GIF Studio, are unlocked without paywalls or telemetry.',
   },
 ] as const;
 
@@ -90,6 +91,7 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
   const [levelFilter, setLevelFilter] = useState<'all' | EngineLogLevel>('all');
   const [sourceFilter, setSourceFilter] = useState<'all' | EngineLogSource>('all');
   const [copiedLogs, setCopiedLogs] = useState(false);
+  const [consoleExpanded, setConsoleExpanded] = useState(true);
 
   const runProbe = async () => {
     setProbing(true);
@@ -315,24 +317,24 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="sm"
             onClick={() => void handleWarmupCore()}
             disabled={wasmStatus === 'loading'}
-            className="h-9 px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] disabled:opacity-50 text-[var(--stator-cta-fg)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
           >
             <Play className="w-3.5 h-3.5" />
             <span>{wasmStatus === 'active' ? 'FFmpeg Active' : wasmStatus === 'loading' ? 'Loading Core…' : 'Warm Up FFmpeg'}</span>
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={() => void runProbe()}
             disabled={probing}
-            className="h-9 px-3.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`} />
             <span>Refresh Probe</span>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -413,7 +415,15 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
         {/* Live Engine Log Console */}
         <div className="lg:col-span-7 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] overflow-hidden flex flex-col stator-surface-elevated">
           <div className="px-4 py-3 border-b border-[var(--stator-border)] flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-expanded={consoleExpanded}
+              onClick={() => {
+                playUiSound('tick');
+                setConsoleExpanded((v) => !v);
+              }}
+              className="flex items-center gap-2 cursor-pointer group"
+            >
               <Terminal className="w-4 h-4 text-[var(--stator-fg-muted)]" />
               <h2 className="text-sm font-semibold text-[var(--stator-fg)]">
                 Live Engine Console
@@ -421,7 +431,12 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
               <span className="text-[11px] font-mono tabular-nums text-[var(--stator-fg-subtle)]">
                 {filteredLogs.length} / {logs.length} lines
               </span>
-            </div>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[var(--stator-fg-muted)] transition-transform duration-200 ${
+                  consoleExpanded ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
 
             <div className="flex flex-wrap items-center gap-1.5">
               <select
@@ -462,7 +477,9 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
                 }}
                 className="h-7 px-2 rounded bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 cursor-pointer transition-colors"
               >
-                {copiedLogs ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <MorphIcon iconKey={copiedLogs ? 'check' : 'copy'} className="w-3 h-3">
+                  {copiedLogs ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                </MorphIcon>
                 <span>{copiedLogs ? 'Copied' : 'Copy'}</span>
               </button>
 
@@ -481,35 +498,37 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
             </div>
           </div>
 
-          <div className="bg-[#101112] text-[#E4E4E7] font-mono text-[11px] leading-relaxed h-[268px] overflow-y-auto p-3.5 space-y-1">
-            {filteredLogs.length === 0 ? (
-              <p className="text-[#8E8E93]">
-                No engine output recorded yet. Run a conversion or click &ldquo;Warm Up FFmpeg&rdquo; to inspect real-time decoder/encoder diagnostics.
-              </p>
-            ) : (
-              filteredLogs.map((entry) => (
-                <div key={entry.id} className="flex items-start gap-2 break-all">
-                  <span className="text-[#71717A] tabular-nums shrink-0">
-                    {formatLogTime(entry.ts)}
-                  </span>
-                  <span className="text-[#A1A1AA] shrink-0 w-16">
-                    [{entry.source}]
-                  </span>
-                  <span
-                    className={
-                      entry.level === 'error'
-                        ? 'text-red-400'
-                        : entry.level === 'warn'
-                        ? 'text-amber-300'
-                        : 'text-[#E4E4E7]'
-                    }
-                  >
-                    {entry.message}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
+          <AccordionPanel open={consoleExpanded}>
+            <div className="bg-[#101112] text-[#E4E4E7] font-mono text-[11px] leading-relaxed h-[268px] overflow-y-auto p-3.5 space-y-1">
+              {filteredLogs.length === 0 ? (
+                <p className="text-[#8E8E93]">
+                  No engine output recorded yet. Run a conversion or click &ldquo;Warm Up FFmpeg&rdquo; to inspect real-time decoder/encoder diagnostics.
+                </p>
+              ) : (
+                filteredLogs.map((entry) => (
+                  <div key={entry.id} className="flex items-start gap-2 break-all">
+                    <span className="text-[#71717A] tabular-nums shrink-0">
+                      {formatLogTime(entry.ts)}
+                    </span>
+                    <span className="text-[#A1A1AA] shrink-0 w-16">
+                      [{entry.source}]
+                    </span>
+                    <span
+                      className={
+                        entry.level === 'error'
+                          ? 'text-red-400'
+                          : entry.level === 'warn'
+                          ? 'text-amber-300'
+                          : 'text-[#E4E4E7]'
+                      }
+                    >
+                      {entry.message}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </AccordionPanel>
         </div>
       </div>
 

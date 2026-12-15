@@ -1,11 +1,12 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, Reorder, motion } from 'motion/react';
 import {
   Film,
   Plus,
   Trash2,
   ArrowLeft,
   ArrowRight,
+  GripVertical,
   Download,
   Loader2,
   Share2,
@@ -31,14 +32,21 @@ import {
   saveBrandKit,
   encodePresetRecipeUrl,
 } from '../lib/presets.ts';
-import { STATOR_SPRING, STATOR_TRANSITION, getRowStaggerDelay } from '../lib/motion.ts';
+import {
+  STATOR_SPRING,
+  STATOR_TRANSITION,
+  getRowStaggerDelay,
+  useStatorReducedMotion,
+} from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
 import {
   AnimatedCheckmark,
+  MorphIcon,
   PrecisionSlider,
   ProgressBar,
   SegmentedControl,
 } from './ui/Primitives.tsx';
+import { TabPanelTransition } from './ui/MotionPrimitives.tsx';
 import { GifStudioHandoff, GifStudioTabId, SequenceFrame } from './gif-studio/types.ts';
 import { VideoToAnimTab } from './gif-studio/VideoToAnimTab.tsx';
 import { FrameSplitterTab } from './gif-studio/FrameSplitterTab.tsx';
@@ -115,16 +123,37 @@ const CREATOR_RECIPES: Array<{
   },
 ];
 
+const GIF_TAB_ORDER: readonly GifStudioTabId[] = [
+  'maker',
+  'video-to-anim',
+  'splitter',
+  'optimizer',
+  'sprites',
+  'recorder',
+  'repair',
+];
+
 export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
   initialTab,
   onToast,
   onApplyCreatorRecipe,
   onOpenFileInStudio,
 }) => {
+  const reducedMotion = useStatorReducedMotion();
   const [activeTab, setActiveTab] = useState<GifStudioTabId>(initialTab || 'maker');
+  const [tabDirection, setTabDirection] = useState<number>(1);
   const [handoffOptimizerFile, setHandoffOptimizerFile] = useState<File | null>(null);
   const [handoffSplitterFile, setHandoffSplitterFile] = useState<File | null>(null);
   const [handoffVideoFile, setHandoffVideoFile] = useState<File | null>(null);
+
+  const handleSelectTab = (next: GifStudioTabId) => {
+    const prevIdx = GIF_TAB_ORDER.indexOf(activeTab);
+    const nextIdx = GIF_TAB_ORDER.indexOf(next);
+    if (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx) {
+      setTabDirection(nextIdx > prevIdx ? 1 : -1);
+    }
+    setActiveTab(next);
+  };
 
   // Sync external tab navigation (e.g. from Command Palette or Home quick launch)
   useEffect(() => {
@@ -510,7 +539,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
           ariaLabel="GIF & Animation Studio tools"
           size="md"
           value={activeTab}
-          onChange={setActiveTab}
+          onChange={handleSelectTab}
           options={[
             { value: 'maker', label: 'Maker' },
             { value: 'video-to-anim', label: 'Video to Anim' },
@@ -524,14 +553,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
       </div>
 
       {/* Active Sub-Workspace */}
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={activeTab}
-          initial={{ opacity: 0, y: 5 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -3 }}
-          transition={STATOR_TRANSITION.micro}
-        >
+      <TabPanelTransition activeKey={activeTab} direction={tabDirection}>
           {activeTab === 'video-to-anim' ? (
             <VideoToAnimTab
               initialFile={handoffVideoFile}
@@ -629,14 +651,19 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   {frames.length >= 2 && (
                     <>
-                      <button
+                      <motion.button
                         type="button"
+                        whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                        transition={STATOR_SPRING.tap}
                         onClick={() => setIsPlayingPreview((p) => !p)}
                         className="h-7 px-2.5 rounded bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer"
                       >
-                        {isPlayingPreview ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                        <MorphIcon
+                          iconKey={isPlayingPreview ? 'pause' : 'play'}
+                          icon={isPlayingPreview ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                        />
                         <span>{isPlayingPreview ? 'Stop Preview' : 'Preview Loop'}</span>
-                      </button>
+                      </motion.button>
                       <button
                         type="button"
                         onClick={() => {
@@ -717,20 +744,31 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                     </p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
+                  <Reorder.Group
+                    axis="x"
+                    values={frames}
+                    onReorder={setFrames}
+                    className="flex items-stretch gap-3 overflow-x-auto pb-1.5"
+                  >
                     <AnimatePresence initial={false}>
                       {frames.map((frame, index) => (
-                        <motion.div
+                        <Reorder.Item
                           key={frame.id}
-                          layout
+                          value={frame}
+                          dragListener={frames.length > 1 && !reducedMotion}
+                          layout={reducedMotion ? undefined : 'position'}
                           initial={{ opacity: 0, scale: 0.96, y: 6 }}
                           animate={{ opacity: 1, scale: 1, y: 0 }}
                           exit={{ opacity: 0, scale: 0.94 }}
-                          transition={{
-                            ...STATOR_SPRING.editorial,
-                            delay: getRowStaggerDelay(index),
-                          }}
-                          className={`rounded-lg border overflow-hidden bg-[var(--stator-surface-2)] flex flex-col transition-colors ${
+                          transition={
+                            reducedMotion
+                              ? STATOR_TRANSITION.micro
+                              : {
+                                  ...STATOR_SPRING.reorder,
+                                  delay: getRowStaggerDelay(index),
+                                }
+                          }
+                          className={`shrink-0 w-36 rounded-lg border overflow-hidden bg-[var(--stator-surface-2)] flex flex-col transition-colors cursor-grab active:cursor-grabbing ${
                             isPlayingPreview && previewFrameIdx === index
                               ? 'border-[var(--stator-cta-bg)] ring-1 ring-[#EEEDE9]'
                               : 'border-[var(--stator-border)] hover:border-[var(--stator-border-control)]'
@@ -741,12 +779,21 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                               playUiSound('tick');
                               setPreviewFrameIdx(index);
                             }}
-                            className="aspect-square stator-checkerboard flex items-center justify-center p-1.5 cursor-pointer"
+                            className="relative aspect-square stator-checkerboard flex items-center justify-center p-1.5 cursor-pointer"
                           >
+                            {frames.length > 1 && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute top-1.5 left-1.5 w-4 h-4 rounded bg-[var(--stator-surface)]/90 border border-[var(--stator-border)] text-[var(--stator-fg-muted)] flex items-center justify-center"
+                              >
+                                <GripVertical className="w-2.5 h-2.5" />
+                              </span>
+                            )}
                             <img
                               src={frame.previewUrl}
                               alt={frame.file.name}
-                              className="w-full h-full object-contain"
+                              draggable={false}
+                              className="w-full h-full object-contain pointer-events-none select-none"
                             />
                           </div>
                           <div className="px-2 py-1.5 border-t border-[var(--stator-border)] space-y-1.5">
@@ -809,10 +856,10 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                               />
                             </div>
                           </div>
-                        </motion.div>
+                        </Reorder.Item>
                       ))}
                     </AnimatePresence>
-                  </div>
+                  </Reorder.Group>
                 )}
 
                 <AnimatePresence>
@@ -1133,15 +1180,14 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
                   )}
                   {outputFormat === 'AVIF' && (
                     <span>
-                      Animated AVIF uses software AV1 (<code className="font-mono text-[var(--stator-fg)]">libaom-av1</code>) in WASM; encoding is CPU-intensive—prefer Animated WebP or APNG for long sequences.
+                      Animated AVIF uses software AV1 (<code className="font-mono text-[var(--stator-fg)]">libaom-av1</code>) in WASM; encoding is CPU-intensive; prefer Animated WebP or APNG for long sequences.
                     </span>
                   )}
                 </div>
               )}
             </section>
           )}
-        </motion.div>
-      </AnimatePresence>
+      </TabPanelTransition>
 
       {/* Creator Recipes & Brand Kit */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'motion/react';
+import { LayoutGroup, motion } from 'motion/react';
 import {
   SlidersHorizontal,
   Film,
@@ -9,7 +9,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { UnifiedStudioMode } from '../../lib/sharedMediaContext.tsx';
-import { STATOR_SPRING } from '../../lib/motion.ts';
+import { REDUCED_FADE, STATOR_SPRING, useStatorReducedMotion } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 
 export interface UnifiedModeItem {
@@ -90,6 +90,7 @@ export const UnifiedStudioBar: React.FC<UnifiedStudioBarProps> = ({
   activeMode,
   onSelectMode,
 }) => {
+  const reducedMotion = useStatorReducedMotion();
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') {
       return;
@@ -113,52 +114,56 @@ export const UnifiedStudioBar: React.FC<UnifiedStudioBarProps> = ({
   };
 
   return (
-    <div className="lg:hidden w-full border-b border-[var(--stator-border)] bg-[var(--stator-surface)] shrink-0">
+    <div className="lg:hidden w-full border-b border-[var(--stator-border)] bg-[var(--stator-shell)] shrink-0">
       <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-11 flex items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Unified Studio workspaces"
-          className="flex items-center gap-1 overflow-x-auto no-scrollbar py-1"
-        >
-          {UNIFIED_STUDIO_MODES.map((mode, idx) => {
-            const Icon = mode.icon;
-            const isActive = activeMode === mode.id;
-            return (
-              <button
-                key={mode.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                tabIndex={isActive ? 0 : -1}
-                title={mode.hint}
-                onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                onClick={() => {
-                  if (!isActive) {
-                    playUiSound('tick');
-                    onSelectMode(mode.id);
-                  }
-                }}
-                className={`relative h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer active:scale-[0.98] ${
-                  isActive
-                    ? 'text-[var(--stator-cta-fg)]'
-                    : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)]/70'
-                }`}
-              >
-                {isActive && (
-                  <motion.span
-                    layoutId="stator-unified-studio-mode-pill"
-                    transition={STATOR_SPRING.tactile}
-                    aria-hidden="true"
-                    className="absolute inset-0 rounded-lg bg-[var(--stator-cta-bg)] stator-surface-elevated"
-                  />
-                )}
-                <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" />
-                <span className="relative z-10 hidden md:inline">{mode.label}</span>
-                <span className="relative z-10 md:hidden">{mode.shortLabel}</span>
-              </button>
-            );
-          })}
-        </div>
+        <LayoutGroup id="stator-unified-studio-modes">
+          <div
+            role="tablist"
+            aria-label="Unified Studio workspaces"
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar py-1"
+          >
+            {UNIFIED_STUDIO_MODES.map((mode, idx) => {
+              const Icon = mode.icon;
+              const isActive = activeMode === mode.id;
+              return (
+                <motion.button
+                  key={mode.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  tabIndex={isActive ? 0 : -1}
+                  title={mode.hint}
+                  whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                  transition={STATOR_SPRING.tap}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  onClick={() => {
+                    if (!isActive) {
+                      playUiSound('tick');
+                      onSelectMode(mode.id);
+                    }
+                  }}
+                  className={`relative h-9 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
+                    isActive
+                      ? 'text-[var(--stator-cta-fg)]'
+                      : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)]/70'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="stator-unified-studio-mode-pill"
+                      transition={reducedMotion ? REDUCED_FADE : STATOR_SPRING.snappy}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-md bg-[var(--stator-cta-bg)] stator-surface-elevated"
+                    />
+                  )}
+                  <Icon className="relative z-10 w-3.5 h-3.5 stroke-[1.5] shrink-0" />
+                  <span className="relative z-10 hidden md:inline">{mode.label}</span>
+                  <span className="relative z-10 md:hidden">{mode.shortLabel}</span>
+                </motion.button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
       </div>
     </div>
   );

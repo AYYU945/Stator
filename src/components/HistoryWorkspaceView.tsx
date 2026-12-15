@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, LayoutGroup } from 'motion/react';
 import {
   History,
   Trash2,
@@ -17,9 +17,14 @@ import {
 import { HistoryEntry, formatRelativeTime } from '../types/history.ts';
 import { FileTypeCategory, formatFileSize } from '../types/queue.ts';
 import { getHistoryStorageUsage } from '../utils/historyStorage.ts';
-import { STATOR_SPRING, STATOR_TRANSITION, getRowStaggerDelay } from '../lib/motion.ts';
+import {
+  STATOR_SPRING,
+  STATOR_TRANSITION,
+  getRowStaggerDelay,
+  useStatorReducedMotion,
+} from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
-import { ProgressBar, ToggleSwitch } from './ui/Primitives.tsx';
+import { ProgressBar, ToggleSwitch, TwoStepConfirmButton } from './ui/Primitives.tsx';
 
 export interface HistoryWorkspaceViewProps {
   history: HistoryEntry[];
@@ -42,7 +47,7 @@ export const HistoryWorkspaceView: React.FC<HistoryWorkspaceViewProps> = ({
   onWipeAllData,
   onBackToConverter,
 }) => {
-  const [confirmWipe, setConfirmWipe] = useState(false);
+  const reducedMotion = useStatorReducedMotion();
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<HistoryFilter>('all');
 
@@ -142,53 +147,12 @@ export const HistoryWorkspaceView: React.FC<HistoryWorkspaceViewProps> = ({
           )}
 
           {onWipeAllData && (
-            <AnimatePresence mode="wait" initial={false}>
-              {confirmWipe ? (
-                <motion.div
-                  key="confirm-wipe"
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  transition={STATOR_TRANSITION.micro}
-                  className="flex items-center gap-1.5"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playUiSound('subtleError');
-                      onWipeAllData();
-                      setConfirmWipe(false);
-                    }}
-                    className="min-h-[38px] px-3.5 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium cursor-pointer active:scale-[0.98]"
-                  >
-                    Confirm Full Wipe
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmWipe(false)}
-                    className="min-h-[38px] px-3 rounded-lg bg-[var(--stator-surface-2)] text-[var(--stator-fg)] text-xs cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </motion.div>
-              ) : (
-                <motion.button
-                  key="trigger-wipe"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={STATOR_TRANSITION.micro}
-                  type="button"
-                  onClick={() => {
-                    playUiSound('tick');
-                    setConfirmWipe(true);
-                  }}
-                  className="min-h-[38px] px-3.5 rounded-lg bg-[var(--stator-danger-soft)] border border-[var(--stator-danger)]/35 text-[var(--stator-danger)] text-xs font-medium cursor-pointer transition-colors active:scale-[0.98]"
-                >
-                  Wipe All Local Data
-                </motion.button>
-              )}
-            </AnimatePresence>
+            <TwoStepConfirmButton
+              defaultLabel="Full Storage Purge"
+              confirmLabel="Confirm Full Purge"
+              size="md"
+              onConfirm={onWipeAllData}
+            />
           )}
         </div>
       </div>
@@ -247,49 +211,53 @@ export const HistoryWorkspaceView: React.FC<HistoryWorkspaceViewProps> = ({
               />
             </div>
 
-            <div
-              className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)]"
-              role="tablist"
-              aria-label="Filter history by type"
-            >
-              {(
-                [
-                  { id: 'all', label: 'All Formats' },
-                  { id: 'image', label: 'Images' },
-                  { id: 'video', label: 'Video' },
-                  { id: 'audio', label: 'Audio' },
-                ] as const
-              ).map((tab) => {
-                const isActive = categoryFilter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => {
-                      if (!isActive) playUiSound('tick');
-                      setCategoryFilter(tab.id);
-                    }}
-                    className={`relative px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                      isActive
-                        ? 'text-[var(--stator-cta-fg)]'
-                        : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.span
-                        layoutId="stator-history-filter"
-                        transition={STATOR_SPRING.tactile}
-                        aria-hidden="true"
-                        className="absolute inset-0 rounded-md bg-[var(--stator-cta-bg)]"
-                      />
-                    )}
-                    <span className="relative z-10">{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <LayoutGroup id="stator-history-filters">
+              <div
+                className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)]"
+                role="tablist"
+                aria-label="Filter history by type"
+              >
+                {(
+                  [
+                    { id: 'all', label: 'All Formats' },
+                    { id: 'image', label: 'Images' },
+                    { id: 'video', label: 'Video' },
+                    { id: 'audio', label: 'Audio' },
+                  ] as const
+                ).map((tab) => {
+                  const isActive = categoryFilter === tab.id;
+                  return (
+                    <motion.button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                      transition={STATOR_SPRING.tap}
+                      onClick={() => {
+                        if (!isActive) playUiSound('tick');
+                        setCategoryFilter(tab.id);
+                      }}
+                      className={`relative px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        isActive
+                          ? 'text-[var(--stator-cta-fg)]'
+                          : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
+                      }`}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="stator-history-filter"
+                          transition={STATOR_SPRING.snappy}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-md bg-[var(--stator-cta-bg)]"
+                        />
+                      )}
+                      <span className="relative z-10">{tab.label}</span>
+                    </motion.button>
+                  );
+                })}
+              </div>
+            </LayoutGroup>
           </div>
         )}
 
@@ -319,13 +287,18 @@ export const HistoryWorkspaceView: React.FC<HistoryWorkspaceViewProps> = ({
                 return (
                   <motion.div
                     key={entry.id}
+                    layout={reducedMotion ? false : 'position'}
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, height: 0, overflow: 'hidden' }}
-                    transition={{
-                      duration: STATOR_TRANSITION.micro.duration,
-                      delay: getRowStaggerDelay(idx),
-                    }}
+                    transition={
+                      reducedMotion
+                        ? STATOR_TRANSITION.micro
+                        : {
+                            ...STATOR_SPRING.reorder,
+                            delay: getRowStaggerDelay(idx),
+                          }
+                    }
                     className="px-4 sm:px-5 py-3 flex items-center justify-between gap-4 hover:bg-[var(--stator-surface-2)]/40 transition-colors"
                   >
                     <div className="flex items-center gap-3.5 min-w-0 flex-1">

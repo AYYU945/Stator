@@ -1,6 +1,5 @@
-import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { MotionConfig, motion, AnimatePresence } from 'motion/react';
-import { AlertCircle, RotateCcw } from 'lucide-react';
 import { Sidebar, NAV_ITEMS } from './components/layout/Sidebar.tsx';
 import { TopBar } from './components/layout/TopBar.tsx';
 import { HomeDashboard } from './components/HomeDashboard.tsx';
@@ -15,9 +14,9 @@ import { NewProjectModal } from './components/NewProjectModal.tsx';
 import { ToolsDirectoryModal } from './components/ToolsDirectoryModal.tsx';
 import { StudioShortcutsModal } from './components/studio/StudioShortcutsModal.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
-import { StatusFooter } from './components/StatusFooter.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { LegalRoute, legalRouteToPath, parseLegalRoute } from './lib/links.ts';
+import { playUiSound } from './lib/uiSound.ts';
 import {
   SharedMediaProvider,
   UnifiedStudioMode,
@@ -28,7 +27,6 @@ import {
 import { UnifiedStudioBar, getUnifiedModeDirection } from './components/studio/UnifiedStudioBar.tsx';
 import { SharedMediaTray } from './components/studio/SharedMediaTray.tsx';
 import {
-  ErrorShakeBox,
   RouteTransition,
   SectionProgressBar,
   WorkspaceSkeleton,
@@ -76,9 +74,7 @@ const CopyrightNotice = lazy(() =>
 import { buildOutputFilename } from './utils/formatCapabilities.ts';
 import { useTheme } from './lib/theme.ts';
 import { useStatorSettings } from './lib/settingsStore.ts';
-import { STATOR_TRANSITION } from './lib/motion.ts';
-import { playUiSound } from './lib/uiSound.ts';
-import { AnimatedCheckmark } from './components/ui/Primitives.tsx';
+import { UndoToast } from './components/ui/Primitives.tsx';
 import { NavToolId } from './types/settings.ts';
 import { ProjectType } from './types/project.ts';
 import { GifStudioTabId } from './components/gif-studio/types.ts';
@@ -209,6 +205,44 @@ export default function App() {
   const globalFileInputRef = useRef<HTMLInputElement>(null);
   const projectJsonInputRef = useRef<HTMLInputElement>(null);
 
+  const [customUndoToast, setCustomUndoToast] = useState<{
+    id: number;
+    message: string;
+    onUndo: () => void;
+    undoLabel?: string;
+    durationMs: number;
+  } | null>(null);
+  const customToastTimerRef = useRef<number | null>(null);
+
+  const dismissCustomToast = useCallback(() => {
+    if (customToastTimerRef.current) {
+      window.clearTimeout(customToastTimerRef.current);
+      customToastTimerRef.current = null;
+    }
+    setCustomUndoToast(null);
+  }, []);
+
+  const showUndoToast = useCallback(
+    (message: string, onUndo: () => void, undoLabel = 'Undo', durationMs = 5000) => {
+      if (customToastTimerRef.current) {
+        window.clearTimeout(customToastTimerRef.current);
+      }
+      const id = Date.now() + Math.random();
+      setCustomUndoToast({ id, message, onUndo, undoLabel, durationMs });
+      customToastTimerRef.current = window.setTimeout(() => {
+        setCustomUndoToast((curr) => (curr && curr.id === id ? null : curr));
+        customToastTimerRef.current = null;
+      }, durationMs);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (customToastTimerRef.current) window.clearTimeout(customToastTimerRef.current);
+    };
+  }, []);
+
   const {
     queue,
     setQueue,
@@ -219,6 +253,7 @@ export default function App() {
     toastMessage,
     canUndoClear,
     showToast,
+    dismissToast,
     canUndoEdit,
     canRedoEdit,
     undoEditLabel,
@@ -241,6 +276,7 @@ export default function App() {
     handleLoadSampleFiles,
     handleRemoveItem,
     handleReorderItem,
+    handleReorderQueue,
     handleClearQueue,
     handleUndoClearQueue,
     handleUpdateTargetFormat,
@@ -657,15 +693,10 @@ export default function App() {
     };
   })();
 
-  const motionMode =
-    settings.motionPreference === 'reduced'
-      ? 'always'
-      : settings.motionPreference === 'full'
-      ? 'never'
-      : 'user';
+  const isReducedMotion = settings.motionPreference === 'reduced';
 
   return (
-    <MotionConfig reducedMotion={motionMode}>
+    <MotionConfig reducedMotion={isReducedMotion ? 'always' : 'user'}>
       <SharedMediaProvider
         queue={queue}
         activeStageItemId={activeStageItemId}
@@ -674,10 +705,13 @@ export default function App() {
           void handleFilesSelected(files);
         }}
         onRemoveQueueItem={handleRemoveItem}
+        onClearQueue={handleClearQueue}
+        onUndoClearQueue={handleUndoClearQueue}
         onSwitchStudioMode={handleSwitchUnifiedMode}
         onToast={showToast}
+        onShowUndoToast={showUndoToast}
       >
-      <div className="min-h-screen bg-[var(--stator-bg)] text-[var(--stator-fg)] flex font-sans selection:bg-[var(--stator-cta-bg)] selection:text-[var(--stator-cta-fg)]">
+      <div className="min-h-screen bg-[var(--stator-canvas)] text-[var(--stator-fg)] flex font-sans selection:bg-[var(--stator-cta-bg)] selection:text-[var(--stator-cta-fg)]">
         <input
           ref={globalFileInputRef}
           type="file"
@@ -726,6 +760,10 @@ export default function App() {
                   setActiveNav('batch');
                 }
               }}
+              onDropFiles={(files) => {
+                void handleIncomingMediaFiles(files);
+              }}
+              onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
               onNavigateLegal={(r) => navigateLegal(r)}
             />
           </motion.div>
@@ -911,6 +949,7 @@ export default function App() {
                 onLoadSamples={() => void handleLoadSampleFiles()}
                 onRemoveItem={handleRemoveItem}
                 onReorderItem={handleReorderItem}
+                onReorderQueue={handleReorderQueue}
                 onUpdateTargetFormat={handleUpdateTargetFormat}
                 onBatchUpdateFormat={handleBatchUpdateFormat}
                 onUpdatePresetSettings={handleUpdatePresetSettings}
@@ -955,6 +994,7 @@ export default function App() {
                 onUndo={handleUndoEdit}
                 onRedo={handleRedoEdit}
                 onToast={showToast}
+                onShowUndoToast={showUndoToast}
               />
             ) : activeNav === 'gif-studio' ? (
               <GifStudioPanel
@@ -993,6 +1033,7 @@ export default function App() {
                   initialTab={designLabTab}
                   onOpenFileInStudio={(file) => void handleIncomingMediaFiles([file])}
                   onToast={showToast}
+                  onShowUndoToast={showUndoToast}
                 />
               </div>
             ) : activeNav === 'motion-lab' ? (
@@ -1057,6 +1098,7 @@ export default function App() {
                   showToast(`Applied pipeline "${recipe.name}" in single-pass mode`);
                 }}
                 onToast={showToast}
+                onShowUndoToast={showUndoToast}
               />
             ) : activeNav === 'history' ? (
               <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8">
@@ -1101,8 +1143,6 @@ export default function App() {
             </RouteTransition>
             {activeUnifiedMode && <SharedMediaTray defaultCollapsed={isStudioView} />}
           </main>
-
-          <StatusFooter />
         </div>
         </motion.div>
         )}
@@ -1129,12 +1169,25 @@ export default function App() {
           hasQueuedFiles={queue.length > 0}
           readyCount={readyCount}
           activeNav={activeNav}
+          activeWorkspaceLabel={VIEW_TITLES[activeNav]}
           onSelectNav={handleSelectNav}
           onOpenGifStudioTab={handleOpenGifStudioTab}
           onOpenDesignLabTab={handleOpenDesignLabTab}
           onOpenMotionLabTab={handleOpenMotionLabTab}
           onOpenAudioLabTab={handleOpenAudioLabTab}
           onOpenPdfDevLabTab={handleOpenPdfDevLabTab}
+          onQuickCompressWebP={() => {
+            const target = queue.find((q) => q.id === activeStageItemId) || queue.find((q) => q.typeCategory === 'image') || queue[0];
+            if (target && target.typeCategory === 'image') {
+              handleUpdateTargetFormat(target.id, 'WEBP');
+              setActiveStageItemId(target.id);
+              showToast(`Set ${target.name} output format to WebP`);
+            }
+            handleSelectNav('compressor');
+          }}
+          onSendActiveToBatch={() => {
+            handleSelectNav('batch');
+          }}
           onOpenLandingPage={handleOpenLandingPage}
           onNavigateLegal={(r) => navigateLegal(r)}
           onCreateBlankProject={() => void handleCreateNewProject('blank')}
@@ -1182,60 +1235,41 @@ export default function App() {
           onClose={() => setIsShortcutsOpen(false)}
         />
 
-        <AnimatePresence>
-          {toastMessage && (
-            <motion.div
-              key={toastMessage}
-              role="status"
-              aria-live="polite"
-              initial={{ opacity: 0, y: 14, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.97 }}
-              transition={STATOR_TRANSITION.toast}
-              className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)]"
-            >
-              <ErrorShakeBox
-                shakeKey={
-                  /fail|error|invalid|could not|unable|unsupported/i.test(toastMessage)
-                    ? toastMessage
-                    : null
-                }
-                className="overflow-hidden rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] text-[var(--stator-fg)] stator-surface-floating text-xs font-medium"
-              >
-                <div className="flex items-center gap-2.5 px-3.5 py-2.5">
-                  {/fail|error|invalid|could not|unable|unsupported/i.test(toastMessage) ? (
-                    <AlertCircle className="w-4 h-4 text-[var(--stator-danger)] shrink-0" />
-                  ) : (
-                    <span className="w-4 h-4 rounded-full bg-[var(--stator-success-soft)] text-[var(--stator-success)] flex items-center justify-center shrink-0">
-                      <AnimatedCheckmark className="w-3 h-3" />
-                    </span>
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none flex flex-col items-center gap-2">
+          <AnimatePresence mode="wait">
+            {customUndoToast ? (
+              <div key={`custom-${customUndoToast.id}`} className="pointer-events-auto">
+                <UndoToast
+                  toastId={`custom-${customUndoToast.id}`}
+                  message={customUndoToast.message}
+                  isError={/fail|error|invalid|could not|unable|unsupported/i.test(
+                    customUndoToast.message
                   )}
-                  <span>{toastMessage}</span>
-                  {canUndoClear && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playUiSound('click');
-                        handleUndoClearQueue();
-                      }}
-                      className="ml-1 px-2 py-0.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-[var(--stator-fg)] border border-[var(--stator-border)] inline-flex items-center gap-1 transition-colors active:scale-[0.97] cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Undo</span>
-                    </button>
-                  )}
-                </div>
-                <motion.div
-                  aria-hidden="true"
-                  initial={{ scaleX: 1 }}
-                  animate={{ scaleX: 0 }}
-                  transition={{ duration: 3.6, ease: 'linear' }}
-                  className="h-[2px] w-full origin-left bg-[var(--stator-fg)]/20"
+                  canUndo={true}
+                  undoLabel={customUndoToast.undoLabel}
+                  durationMs={customUndoToast.durationMs}
+                  onUndo={() => {
+                    customUndoToast.onUndo();
+                    dismissCustomToast();
+                  }}
+                  onDismiss={dismissCustomToast}
                 />
-              </ErrorShakeBox>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              </div>
+            ) : toastMessage ? (
+              <div key={`queue-${toastMessage}`} className="pointer-events-auto">
+                <UndoToast
+                  toastId={`queue-${toastMessage}`}
+                  message={toastMessage}
+                  isError={/fail|error|invalid|could not|unable|unsupported/i.test(toastMessage)}
+                  canUndo={canUndoClear}
+                  durationMs={canUndoClear ? 5000 : 3500}
+                  onUndo={handleUndoClearQueue}
+                  onDismiss={dismissToast}
+                />
+              </div>
+            ) : null}
+          </AnimatePresence>
+        </div>
       </div>
       </SharedMediaProvider>
     </MotionConfig>

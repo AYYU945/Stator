@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   ChevronRight,
   RotateCw,
@@ -63,7 +63,7 @@ import {
   extractActiveEdits,
   getModifiedTabCounts,
 } from '../../lib/studioFeedback.ts';
-import { STATOR_SPRING } from '../../lib/motion.ts';
+import { STATOR_SPRING, useStatorReducedMotion } from '../../lib/motion.ts';
 import { TabPanelTransition } from '../ui/MotionPrimitives.tsx';
 
 export interface StudioInspectorProps {
@@ -88,6 +88,7 @@ export interface StudioInspectorProps {
   onToggleEyedropper?: () => void;
   onOpenInGifStudio?: (tab: GifStudioTabId) => void;
   onToast: (msg: string) => void;
+  onShowUndoToast?: (message: string, onUndo: () => void, undoLabel?: string) => void;
 }
 
 const INSPECTOR_TABS: ReadonlyArray<{ id: InspectorTabId; label: string }> = [
@@ -119,7 +120,9 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onToggleEyedropper,
   onOpenInGifStudio,
   onToast,
+  onShowUndoToast,
 }) => {
+  const reducedMotion = useStatorReducedMotion();
   const [internalTab, setInternalTab] = useState<InspectorTabId>('output');
   const [tabDirection, setTabDirection] = useState<number>(1);
   const inspectorTab = activeTab ?? internalTab;
@@ -391,55 +394,59 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
       {/* 4-Tab Inspector Header Bar with Modified Indicator Counts */}
       <div className="px-3 py-2 border-b border-[var(--stator-border)] bg-[var(--stator-surface)] shrink-0">
-        <div
-          role="tablist"
-          aria-label="Inspector sections"
-          className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)]"
-        >
-          {INSPECTOR_TABS.map((t) => {
-            const isActive = inspectorTab === t.id;
-            const modCount = tabCounts[t.id];
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => {
-                  if (!isActive) {
-                    playUiSound('tick');
-                    setInspectorTab(t.id);
-                  }
-                }}
-                className={`relative h-7 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
-                  isActive
-                    ? 'text-[var(--stator-cta-fg)]'
-                    : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
-                }`}
-              >
-                {isActive && (
-                  <motion.span
-                    layoutId="stator-inspector-active-tab"
-                    transition={STATOR_SPRING.tactile}
-                    aria-hidden="true"
-                    className="absolute inset-0 rounded-md bg-[var(--stator-cta-bg)] stator-surface-elevated"
-                  />
-                )}
-                <span className="relative z-10">{t.label}</span>
-                {modCount > 0 && (
-                  <span
-                    aria-label={`${modCount} modified`}
-                    className={`relative z-10 text-[11px] font-mono tabular-nums leading-none ${
-                      isActive ? 'opacity-85' : 'text-[var(--stator-fg)] font-semibold'
-                    }`}
-                  >
-                    {modCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <LayoutGroup id="stator-inspector-tabs">
+          <div
+            role="tablist"
+            aria-label="Inspector sections"
+            className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)]"
+          >
+            {INSPECTOR_TABS.map((t) => {
+              const isActive = inspectorTab === t.id;
+              const modCount = tabCounts[t.id];
+              return (
+                <motion.button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                  transition={STATOR_SPRING.tap}
+                  onClick={() => {
+                    if (!isActive) {
+                      playUiSound('tick');
+                      setInspectorTab(t.id);
+                    }
+                  }}
+                  className={`relative h-7 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'text-[var(--stator-cta-fg)]'
+                      : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="stator-inspector-active-tab"
+                      transition={STATOR_SPRING.snappy}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-md bg-[var(--stator-cta-bg)] stator-surface-elevated"
+                    />
+                  )}
+                  <span className="relative z-10">{t.label}</span>
+                  {modCount > 0 && (
+                    <span
+                      aria-label={`${modCount} modified`}
+                      className={`relative z-10 text-[11px] font-mono tabular-nums leading-none ${
+                        isActive ? 'opacity-85' : 'text-[var(--stator-fg)] font-semibold'
+                      }`}
+                    >
+                      {modCount}
+                    </span>
+                  )}
+                </motion.button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
       </div>
 
       {/* Scrollable Inspector Body */}
@@ -475,11 +482,11 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             {/* One-Click Destination Presets */}
             {destinationPresets.length > 0 && (
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-medium text-[var(--stator-fg-muted)]">
+                <div className="flex items-center justify-between pb-1 border-b border-[var(--stator-border)]">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--stator-fg-subtle)]">
                     Destination Presets
                   </span>
-                  <span className="text-[11px] font-mono text-[var(--stator-fg-subtle)]">
+                  <span className="text-[10px] font-mono tabular-nums text-[var(--stator-fg-subtle)]">
                     1-Click
                   </span>
                 </div>
@@ -529,7 +536,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
             {/* Output Format */}
             <div>
-              <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1.5">
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--stator-fg-subtle)] mb-1.5">
                 Output Format
               </label>
               <select
@@ -540,7 +547,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   onStudioFeedback?.('Output Format', fmt);
                 }}
                 aria-label="Target output format"
-                className="w-full h-9 px-2.5 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs font-mono font-medium text-[var(--stator-fg)] cursor-pointer"
+                className="w-full h-9 px-2.5 rounded-md bg-[var(--stator-surface-2)] stator-well border border-[var(--stator-border-control)] text-xs font-mono font-medium text-[var(--stator-fg)] cursor-pointer"
               >
                 {formats.map((fmt) => {
                   const disabled = fmt === 'WEBP' && !webpSupported;
@@ -572,13 +579,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             {sizeEstimate && (
               <div
                 data-studio-size-estimate="true"
-                className="p-3 rounded-lg bg-[var(--stator-bg)] border border-[var(--stator-border)] space-y-2"
+                className="p-3 rounded-lg bg-[var(--stator-canvas)] specular-card space-y-2"
               >
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-[var(--stator-fg-muted)] font-medium">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--stator-fg-subtle)]">
                     Estimated Output
                   </span>
-                  <span className="font-mono text-[10px] text-[var(--stator-fg-subtle)]">
+                  <span className="font-mono tabular-nums text-[10px] text-[var(--stator-fg-subtle)]">
                     {sizeEstimate.confidenceNote}
                   </span>
                 </div>
@@ -586,7 +593,19 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   <div className="text-xs text-[var(--stator-fg)]">
                     <span className="text-[var(--stator-fg-muted)]">{item.sizeFormatted}</span>
                     <span className="mx-1.5 text-[var(--stator-fg-subtle)]">→</span>
-                    <span className="font-semibold">{sizeEstimate.estimatedFormatted}</span>
+                    <span className="font-semibold">
+                      {sizeEstimate.estimatedBytes >= 1024 * 1024 ? (
+                        <AnimatedNumber
+                          value={sizeEstimate.estimatedBytes / (1024 * 1024)}
+                          format={(n) => `~${n.toFixed(2)} MB`}
+                        />
+                      ) : (
+                        <AnimatedNumber
+                          value={sizeEstimate.estimatedBytes / 1024}
+                          format={(n) => `~${Math.round(n)} KB`}
+                        />
+                      )}
+                    </span>
                   </div>
                   <span
                     className={`text-xs font-semibold ${
@@ -595,11 +614,19 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                         : 'text-[var(--stator-fg-muted)]'
                     }`}
                   >
-                    {sizeEstimate.deltaPct > 0
-                      ? `Est. -${sizeEstimate.deltaPct}%`
-                      : sizeEstimate.deltaPct < 0
-                      ? `+${Math.abs(sizeEstimate.deltaPct)}%`
-                      : 'Same'}
+                    {sizeEstimate.deltaPct > 0 ? (
+                      <AnimatedNumber
+                        value={sizeEstimate.deltaPct}
+                        format={(n) => `Est. -${Math.round(n)}%`}
+                      />
+                    ) : sizeEstimate.deltaPct < 0 ? (
+                      <AnimatedNumber
+                        value={Math.abs(sizeEstimate.deltaPct)}
+                        format={(n) => `+${Math.round(n)}%`}
+                      />
+                    ) : (
+                      'Same'
+                    )}
                   </span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-[var(--stator-surface-2)] overflow-hidden">
@@ -619,8 +646,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             )}
 
             {/* Compression Goal */}
-            <div>
-              <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1.5">
+            <div className="pt-2 border-t border-[var(--stator-border)]">
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--stator-fg-subtle)] mb-1.5">
                 Compression Goal
               </label>
               <div className="grid grid-cols-2 gap-1.5">
@@ -851,14 +878,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           <section className="space-y-3 pt-3 border-t border-[var(--stator-border)]">
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--stator-fg-subtle)] mb-1">
                   Resize
                 </label>
                 <select
                   aria-label="Image resize preset"
                   value={preset.imageResize}
                   onChange={(e) => updatePreset({ imageResize: e.target.value as any }, 'Resize preset')}
-                  className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
+                  className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] stator-well border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
                 >
                   <option value="original">Original</option>
                   <option value="4K">4K (2160p)</option>
@@ -871,14 +898,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-[var(--stator-fg-muted)] mb-1">
+                <label className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--stator-fg-subtle)] mb-1">
                   Aspect Crop
                 </label>
                 <select
                   aria-label="Image aspect crop"
                   value={preset.aspectCrop || 'original'}
                   onChange={(e) => updatePreset({ aspectCrop: e.target.value as any }, 'Aspect crop')}
-                  className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
+                  className="w-full h-8 px-2 rounded-md bg-[var(--stator-surface-2)] stator-well border border-[var(--stator-border-control)] text-xs text-[var(--stator-fg)] cursor-pointer"
                 >
                   <option value="original">Original</option>
                   <option value="1:1">1:1 Square</option>
@@ -2285,17 +2312,24 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 </button>
               )}
 
-              <button
+              <motion.button
                 type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                transition={STATOR_SPRING.tap}
                 onClick={() => {
                   playUiSound('click');
+                  const prevSnapshot: PresetSettings = { ...preset };
                   onUpdatePresetSettings(item.id, { ...DEFAULT_PRESET_SETTINGS }, 'Reset item edits');
+                  onShowUndoToast?.(
+                    `Reset edits and crop for ${item.name}`,
+                    () => onUpdatePresetSettings(item.id, prevSnapshot, 'Restore item edits')
+                  );
                 }}
                 className="w-full h-7 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-[11px] font-mono text-[var(--stator-fg-muted)] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset Item Edits</span>
-              </button>
+              </motion.button>
             </div>
           </AccordionPanel>
         </section>
@@ -2332,27 +2366,31 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               <span className="text-[var(--stator-fg)] font-semibold">{item.progress}%</span>
             </div>
             <ProgressBar percent={item.progress} active heightClass="h-1.5" />
-            <button
+            <motion.button
               type="button"
+              whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+              transition={STATOR_SPRING.tap}
               onClick={() => {
                 playUiSound('tick');
                 onCancelConversion(item.id);
               }}
-              className="w-full h-9 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors active:scale-[0.985]"
+              className="w-full h-9 rounded-lg bg-[#9B2C3E] hover:bg-[#822333] text-white text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               <span>Cancel ({item.progress}%)</span>
-            </button>
+            </motion.button>
           </div>
         ) : (
-          <button
+          <motion.button
             type="button"
             disabled={item.needsReconnect}
+            whileTap={reducedMotion || item.needsReconnect ? undefined : { scale: 0.97 }}
+            transition={STATOR_SPRING.tap}
             onClick={() => {
               playUiSound('click');
               onStartConversion(item.id);
             }}
-            className="w-full h-9 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] disabled:opacity-45 text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.985]"
+            className="w-full h-9 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] disabled:opacity-45 text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
           >
             <Zap className="w-3.5 h-3.5 fill-current" />
             <span>
@@ -2364,7 +2402,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 ? `Retry ${item.targetFormat}`
                 : `Convert to ${item.targetFormat}`}
             </span>
-          </button>
+          </motion.button>
         )}
 
         <AnimatePresence>

@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Reorder } from 'motion/react';
 import {
   Upload,
   Download,
   Film,
   ArrowUp,
   ArrowDown,
+  GripVertical,
   Trash2,
   Volume2,
   VolumeX,
@@ -17,6 +19,7 @@ import {
   VideoMergeClipItem,
   VideoMergeOptions,
 } from '../../utils/videoMergerSrtEngine.ts';
+import { STATOR_SPRING, useStatorReducedMotion } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useSharedMedia } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
@@ -80,6 +83,7 @@ export const ClipMergerTab: React.FC<ClipMergerTabProps> = ({
   onOpenFileInStudio,
   onToast,
 }) => {
+  const reducedMotion = useStatorReducedMotion();
   const [clips, setClips] = useState<VideoMergeClipItem[]>([]);
   const [targetHeight, setTargetHeight] = useState<0 | 720 | 1080>(720);
   const [transition, setTransition] = useState<'cut' | 'crossfade'>('cut');
@@ -242,14 +246,32 @@ export const ClipMergerTab: React.FC<ClipMergerTabProps> = ({
             </p>
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <Reorder.Group
+            axis="y"
+            values={clips}
+            onReorder={setClips}
+            className="space-y-2.5"
+          >
             {clips.map((clip, idx) => (
-              <div
+              <Reorder.Item
                 key={clip.id}
+                value={clip}
+                dragListener={clips.length > 1 && !reducedMotion}
+                layout={reducedMotion ? undefined : 'position'}
+                transition={STATOR_SPRING.reorder}
                 className="rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] p-3 space-y-2.5"
               >
                 <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {clips.length > 1 && (
+                      <span
+                        aria-hidden="true"
+                        title="Drag to reorder clip"
+                        className="text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] cursor-grab active:cursor-grabbing shrink-0"
+                      >
+                        <GripVertical className="w-3.5 h-3.5" />
+                      </span>
+                    )}
                     <span className="text-[11px] font-mono text-[var(--stator-fg-muted)] w-5">
                       #{idx + 1}
                     </span>
@@ -377,9 +399,9 @@ export const ClipMergerTab: React.FC<ClipMergerTabProps> = ({
                     </span>
                   </div>
                 </div>
-              </div>
+              </Reorder.Item>
             ))}
-          </div>
+          </Reorder.Group>
         )}
 
         {result && (

@@ -9,12 +9,14 @@ import {
   Layers,
   Music,
   Plus,
+  Trash2,
   X,
 } from 'lucide-react';
 import { SharedMediaAsset, useSharedMedia } from '../../lib/sharedMediaContext.tsx';
 import { formatFileSize } from '../../types/queue.ts';
-import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
+import { REDUCED_FADE, STATOR_SPRING, STATOR_TRANSITION, useStatorReducedMotion } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
+import { TwoStepConfirmButton } from '../ui/Primitives.tsx';
 import { NumberRoll } from '../ui/MotionPrimitives.tsx';
 
 function renderAssetIcon(asset: SharedMediaAsset) {
@@ -42,6 +44,7 @@ export const SharedMediaTray: React.FC<SharedMediaTrayProps> = ({
   defaultCollapsed = false,
 }) => {
   const ctx = useSharedMedia();
+  const reducedMotion = useStatorReducedMotion();
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -52,7 +55,7 @@ export const SharedMediaTray: React.FC<SharedMediaTrayProps> = ({
 
   if (!ctx) return null;
 
-  const { assets, activeAssetId, activeAsset, selectAsset, registerFiles, removeAsset } = ctx;
+  const { assets, activeAssetId, activeAsset, selectAsset, registerFiles, removeAsset, clearAssets } = ctx;
 
   return (
     <section
@@ -78,10 +81,10 @@ export const SharedMediaTray: React.FC<SharedMediaTrayProps> = ({
           registerFiles(dropped, true);
         }
       }}
-      className={`sticky bottom-0 z-20 w-full border-t transition-colors duration-150 ${
+      className={`sticky bottom-0 lg:bottom-[30px] z-20 w-full border-t transition-colors duration-150 ${
         dragOver
           ? 'border-[var(--stator-cta-bg)] bg-[var(--stator-surface-2)] stator-border-flow-active'
-          : 'border-[var(--stator-border)] bg-[var(--stator-surface)]/92 backdrop-blur-md'
+          : 'border-[var(--stator-border)] bg-[var(--stator-shell)]'
       }`}
     >
       <input
@@ -101,17 +104,18 @@ export const SharedMediaTray: React.FC<SharedMediaTrayProps> = ({
       />
 
       {/* Tray Header Strip */}
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-9 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <Layers className="w-3.5 h-3.5 text-[var(--stator-fg-muted)] shrink-0" />
-          <span className="text-xs font-medium text-[var(--stator-fg)] whitespace-nowrap">
-            Shared Media Tray
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-9 flex items-center justify-between gap-2 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+          <Layers className="w-3.5 h-3.5 text-[var(--stator-fg-muted)] shrink-0" strokeWidth={1.5} />
+          <span className="text-xs font-medium text-[var(--stator-fg)] whitespace-nowrap truncate">
+            <span className="hidden sm:inline">Shared </span>Media Tray
           </span>
-          <span aria-hidden="true" className="text-[var(--stator-fg-muted)] text-xs">
+          <span aria-hidden="true" className="text-[var(--stator-fg-muted)] text-xs shrink-0">
             ·
           </span>
-          <span className="text-xs font-mono text-[var(--stator-fg-muted)] whitespace-nowrap">
-            <NumberRoll value={assets.length} /> {assets.length === 1 ? 'item' : 'items'}
+          <span className="text-xs font-mono tabular-nums text-[var(--stator-fg-muted)] whitespace-nowrap shrink-0">
+            <NumberRoll value={assets.length} />
+            <span className="hidden sm:inline"> {assets.length === 1 ? 'item' : 'items'}</span>
           </span>
           {activeAsset && (
             <>
@@ -126,17 +130,34 @@ export const SharedMediaTray: React.FC<SharedMediaTrayProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
+          {assets.length > 0 && (
+            <div className="hidden sm:inline-flex">
+              <TwoStepConfirmButton
+                defaultLabel="Clear Tray"
+                confirmLabel="Confirm Clear"
+                variant="ghost"
+                size="xs"
+                icon={<Trash2 className="w-3 h-3" />}
+                onConfirm={clearAssets}
+                ariaLabel="Clear Media Tray"
+                className="!h-6 !px-2 !text-[11px]"
+              />
+            </div>
+          )}
+          <motion.button
             type="button"
+            whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+            transition={STATOR_SPRING.tap}
             onClick={() => {
               playUiSound('tick');
               inputRef.current?.click();
             }}
-            className="h-6 px-2 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 transition-colors cursor-pointer active:scale-[0.97]"
+            className="h-6 px-2 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] text-[11px] font-medium text-[var(--stator-fg)] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-3 h-3" />
-            <span>Add Media</span>
-          </button>
+            <Plus className="w-3 h-3" strokeWidth={1.5} />
+            <span className="hidden sm:inline">Add Media</span>
+            <span className="sm:hidden">Add</span>
+          </motion.button>
           <button
             type="button"
             onClick={() => {
@@ -156,10 +177,10 @@ export const SharedMediaTray: React.FC<SharedMediaTrayProps> = ({
       <AnimatePresence initial={false}>
         {!collapsed && (
           <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={STATOR_TRANSITION.accordion}
+            initial={reducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+            animate={reducedMotion ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
+            exit={reducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+            transition={reducedMotion ? REDUCED_FADE : STATOR_TRANSITION.accordion}
             className="overflow-hidden border-t border-[var(--stator-border)]/70"
           >
             <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar">
@@ -171,7 +192,7 @@ export const SharedMediaTray: React.FC<SharedMediaTrayProps> = ({
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>
-                    Drop images, videos, audio, SVGs, or PDFs here — they stay synced automatically across every Studio &amp; Lab tool
+                    Drop images, videos, audio, SVGs, or PDFs here to keep them synced automatically across every Studio &amp; Lab tool
                   </span>
                 </button>
               ) : (
@@ -180,11 +201,11 @@ export const SharedMediaTray: React.FC<SharedMediaTrayProps> = ({
                   return (
                     <motion.div
                       key={asset.id}
-                      layout
-                      initial={{ opacity: 0, scale: 0.94 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.92 }}
-                      transition={STATOR_SPRING.tactile}
+                      layout={reducedMotion ? false : 'position'}
+                      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94 }}
+                      animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+                      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92 }}
+                      transition={reducedMotion ? REDUCED_FADE : STATOR_SPRING.reorder}
                       className={`group relative shrink-0 flex items-center gap-2 pl-1.5 pr-6 py-1 rounded-lg border transition-all cursor-pointer ${
                         isSelected
                           ? 'bg-[var(--stator-surface-2)] border-[var(--stator-cta-bg)] stator-surface-elevated'

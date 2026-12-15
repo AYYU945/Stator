@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, LayoutGroup } from 'motion/react';
 import {
   Home,
   FolderKanban,
@@ -30,7 +30,7 @@ import {
   Bookmark,
 } from 'lucide-react';
 import { NavToolId } from '../../types/settings.ts';
-import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
+import { REDUCED_FADE, STATOR_SPRING, STATOR_TRANSITION, useStatorReducedMotion } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { STATOR_ISSUES_URL } from '../../lib/links.ts';
 import { navToolToUnifiedMode } from '../../lib/sharedMediaContext.tsx';
@@ -242,6 +242,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenLandingPage,
 }) => {
   const { isOnline } = usePWAInstall();
+  const reducedMotion = useStatorReducedMotion();
   const [tooltip, setTooltip] = useState<FloatingTooltipState | null>(null);
   const mobileDrawerRef = useRef<HTMLElement>(null);
 
@@ -480,26 +481,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {entry.isActive && (
           <motion.span
             layoutId={`stator-rail-active-${prefix}`}
-            transition={STATOR_SPRING.tactile}
+            transition={reducedMotion ? REDUCED_FADE : STATOR_SPRING.snappy}
             aria-hidden="true"
-            className="absolute inset-0 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] stator-surface-elevated"
+            className="absolute inset-0 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-strong)] stator-surface-elevated"
           />
         )}
         {entry.isActive && (
           <motion.span
             layoutId={`stator-rail-indicator-${prefix}`}
-            transition={STATOR_SPRING.tactile}
+            transition={reducedMotion ? REDUCED_FADE : STATOR_SPRING.snappy}
             aria-hidden="true"
-            className={`absolute left-0 top-1/2 -translate-y-1/2 z-10 w-[2.5px] rounded-r-full bg-[var(--stator-cta-bg)] ${
+            className={`absolute left-0 top-1/2 -translate-y-1/2 z-10 w-[2px] rounded-r-sm bg-[var(--stator-cta-bg)] ${
               compact ? 'h-4 -left-[8px]' : 'h-3.5 left-[2px]'
             }`}
           />
         )}
-        <Icon className="relative z-10 w-[17px] h-[17px] shrink-0 transition-transform duration-180 group-hover/row:scale-[1.07]" />
+        <Icon
+          className="relative z-10 w-[16px] h-[16px] stroke-[1.5] shrink-0 transition-transform duration-180 group-hover/row:scale-[1.06]"
+        />
         {compact && typeof entry.badgeCount === 'number' && (
           <span
             aria-hidden="true"
-            className="absolute top-1 right-1 z-20 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] font-mono tabular-nums text-[11px] font-semibold leading-[16px] text-center"
+            className="absolute top-1 right-1 z-20 min-w-[16px] h-[16px] px-1 rounded-md bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] font-mono tabular-nums text-[10px] font-semibold leading-[16px] text-center"
           >
             {entry.badgeCount > 99 ? '99+' : entry.badgeCount}
           </span>
@@ -509,7 +512,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="relative z-10 truncate flex-1 text-left transition-transform duration-180 group-hover/row:translate-x-[1px]">
               {entry.label}
             </span>
-            {entry.href && <ExternalLink className="relative z-10 w-3 h-3 shrink-0 opacity-65" />}
+            {entry.href && <ExternalLink className="relative z-10 w-3 h-3 shrink-0 opacity-65" strokeWidth={1.5} />}
             {typeof entry.badgeCount === 'number' && (
               <span className="relative z-10 font-mono tabular-nums text-[11px] text-[var(--stator-fg-muted)]">
                 {entry.badgeCount}
@@ -540,9 +543,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
 
     return (
-      <button
+      <motion.button
         key={`${prefix}-${entry.key}`}
         type="button"
+        whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+        transition={STATOR_SPRING.tap}
         onClick={entry.onClick}
         aria-label={entry.label}
         aria-current={entry.isActive ? 'page' : undefined}
@@ -553,7 +558,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         className={sharedClasses}
       >
         {content}
-      </button>
+      </motion.button>
     );
   };
 
@@ -562,7 +567,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const prefix = isMobileDrawer ? 'mobile' : compact ? 'rail' : 'expanded';
 
     return (
-      <div className="h-full flex flex-col bg-[var(--stator-surface)] border-r border-[var(--stator-border)] select-none">
+      <LayoutGroup id={`stator-sidebar-${prefix}`}>
+      <div className="h-full flex flex-col bg-[var(--stator-shell)] border-r border-[var(--stator-border)] select-none">
         {/* Brand Row */}
         <div
           className={`h-14 flex items-center border-b border-[var(--stator-border)] shrink-0 ${
@@ -763,15 +769,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
       </div>
+      </LayoutGroup>
     );
   };
 
   return (
     <>
-      {/* Desktop Slim Pro Icon Rail / Expandable Sidebar */}
-      <aside
-        style={{ width: collapsed ? 60 : width }}
-        className="hidden lg:block relative shrink-0 h-screen sticky top-0 z-30 transition-[width] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      {/* Desktop Slim Pro Icon Rail / Expandable Sidebar with interruptible spring physics */}
+      <motion.aside
+        animate={{ width: collapsed ? 60 : width }}
+        initial={false}
+        transition={reducedMotion ? REDUCED_FADE : STATOR_SPRING.panel}
+        className="hidden lg:block relative shrink-0 h-screen sticky top-0 z-30 overflow-hidden"
       >
         {renderSidebarBody(false)}
         {!collapsed && (
@@ -783,7 +792,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-[var(--stator-border-control)] transition-colors"
           />
         )}
-      </aside>
+      </motion.aside>
 
       {/* Fixed-Position Editorial Tooltip for Slim Icon Rail (never clipped by scroll) */}
       <AnimatePresence>

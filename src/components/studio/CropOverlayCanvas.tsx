@@ -21,6 +21,7 @@ import {
   RotationDegrees,
   WatermarkConfig,
 } from '../../types/queue.ts';
+import { Kbd } from '../ui/Primitives.tsx';
 import {
   applyCanvasDecorations,
   applyPixelEffectsBuffer,
@@ -632,11 +633,16 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
                 : 'bg-[#1B1C1F] border-[#313338] text-[#D4D5D9] hover:text-white'
             }`}
           >
-            <Eye className="w-3.5 h-3.5" />
+            <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
             <span>{holdingOriginal ? 'Showing Original' : 'Hold Original'}</span>
-            <kbd className="hidden sm:inline px-1 rounded bg-white/10 text-[9px] font-mono opacity-75">
-              \
-            </kbd>
+            <span className="hidden sm:inline-flex">
+              <Kbd
+                size="xs"
+                tone={holdingOriginal ? 'inverted' : 'darkStage'}
+              >
+                \
+              </Kbd>
+            </span>
           </button>
 
           {/* Pre-Export Live Split Preview */}

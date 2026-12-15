@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, LayoutGroup } from 'motion/react';
 import {
   Search,
   Home,
@@ -57,9 +57,11 @@ import { DesignLabTabId } from './DesignLabPanel.tsx';
 import { MotionLabTabId } from './MotionLabPanel.tsx';
 import { AudioLabTabId } from './AudioLabPanel.tsx';
 import { PdfDevLabTabId } from './PdfDevLabPanel.tsx';
-import { STATOR_SPRING, STATOR_TRANSITION } from '../lib/motion.ts';
+import { REDUCED_FADE, STATOR_SPRING, STATOR_TRANSITION, useStatorReducedMotion } from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.ts';
+import { useSharedMedia } from '../lib/sharedMediaContext.tsx';
+import { Kbd } from './ui/Primitives.tsx';
 import {
   LegalRoute,
   STATOR_ISSUES_URL,
@@ -70,10 +72,25 @@ import {
   STATOR_THIRD_PARTY_NOTICES_URL,
 } from '../lib/links.ts';
 
+export type CommandPaletteSection =
+  | 'Active File Actions'
+  | 'Studio & Files'
+  | 'Navigation'
+  | 'Preferences'
+  | 'Open Source & Legal';
+
+const SECTION_ORDER: CommandPaletteSection[] = [
+  'Active File Actions',
+  'Studio & Files',
+  'Navigation',
+  'Preferences',
+  'Open Source & Legal',
+];
+
 export interface CommandPaletteAction {
   id: string;
   label: string;
-  section: 'Navigation' | 'Studio & Files' | 'Preferences' | 'Open Source & Legal';
+  section: CommandPaletteSection;
   shortcut?: string;
   keywords?: string;
   icon: React.ReactNode;
@@ -88,12 +105,15 @@ export interface CommandPaletteProps {
   hasQueuedFiles: boolean;
   readyCount: number;
   activeNav: NavToolId;
+  activeWorkspaceLabel?: string;
   onSelectNav: (nav: NavToolId) => void;
   onOpenGifStudioTab?: (tab: GifStudioTabId) => void;
   onOpenDesignLabTab?: (tab: DesignLabTabId) => void;
   onOpenMotionLabTab?: (tab: MotionLabTabId) => void;
   onOpenAudioLabTab?: (tab: AudioLabTabId) => void;
   onOpenPdfDevLabTab?: (tab: PdfDevLabTabId) => void;
+  onQuickCompressWebP?: () => void;
+  onSendActiveToBatch?: () => void;
   onOpenLandingPage?: () => void;
   onNavigateLegal?: (route: Exclude<LegalRoute, 'none'>) => void;
   onCreateBlankProject: () => void;
@@ -107,18 +127,34 @@ export interface CommandPaletteProps {
   isDark: boolean;
 }
 
+function renderShortcutKeycaps(shortcut: string) {
+  const parts = shortcut.split(/\s+/).filter(Boolean);
+  return (
+    <span className="inline-flex items-center gap-1 shrink-0">
+      {parts.map((part, idx) => (
+        <Kbd key={`${part}-${idx}`} size="xs">
+          {part}
+        </Kbd>
+      ))}
+    </span>
+  );
+}
+
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
   isOpen,
   onClose,
   hasQueuedFiles,
   readyCount,
   activeNav,
+  activeWorkspaceLabel,
   onSelectNav,
   onOpenGifStudioTab,
   onOpenDesignLabTab,
   onOpenMotionLabTab,
   onOpenAudioLabTab,
   onOpenPdfDevLabTab,
+  onQuickCompressWebP,
+  onSendActiveToBatch,
   onOpenLandingPage,
   onNavigateLegal,
   onCreateBlankProject,
@@ -131,9 +167,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleTheme,
   isDark,
 }) => {
+  const reducedMotion = useStatorReducedMotion();
+  const sharedMedia = useSharedMedia();
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const optionRefs = useRef<Map<string, HTMLElement>>(new Map());
+
+  const sharedAssets = sharedMedia?.assets ?? [];
+  const activeAsset = sharedMedia?.activeAsset ?? sharedAssets[0] ?? null;
+  const hasActiveMedia = sharedAssets.length > 0 || hasQueuedFiles;
 
   useEffect(() => {
     if (isOpen) {
@@ -592,12 +635,79 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
     ];
 
-    return [...fileAndStudio, ...navActions, ...prefs, ...openSourceAndLegal].filter(
-      (item) => !item.disabled
-    );
+    const activeFileActions: CommandPaletteAction[] = hasActiveMedia
+      ? [
+          {
+            id: 'active-compress-webp',
+            label: activeAsset ? `Compress "${activeAsset.name}" to WebP` : 'Compress Active File to WebP',
+            section: 'Active File Actions',
+            shortcut: 'W',
+            keywords: 'compress webp optimize active file image shrink quick',
+            icon: <Minimize2 className="w-4 h-4" strokeWidth={1.5} />,
+            onSelect: () => {
+              if (onQuickCompressWebP) {
+                onQuickCompressWebP();
+              } else {
+                onSelectNav('compressor');
+              }
+            },
+          },
+          {
+            id: 'active-scrub-exif',
+            label: 'Scrub EXIF & GPS Metadata',
+            section: 'Active File Actions',
+            keywords: 'exif gps scrub metadata privacy strip clean active file',
+            icon: <ShieldCheck className="w-4 h-4" strokeWidth={1.5} />,
+            onSelect: () =>
+              onOpenPdfDevLabTab ? onOpenPdfDevLabTab('exif-privacy') : onSelectNav('pdf-dev-lab'),
+          },
+          {
+            id: 'active-color-grade',
+            label: 'Send to Color Grade & Curves',
+            section: 'Active File Actions',
+            keywords: 'color grade lut curves tone histogram active file',
+            icon: <SlidersHorizontal className="w-4 h-4" strokeWidth={1.5} />,
+            onSelect: () =>
+              onOpenDesignLabTab ? onOpenDesignLabTab('color-grade') : onSelectNav('design-lab'),
+          },
+          {
+            id: 'active-send-batch',
+            label: 'Send to Batch Queue',
+            section: 'Active File Actions',
+            keywords: 'batch queue convert export multiple active file',
+            icon: <Layers className="w-4 h-4" strokeWidth={1.5} />,
+            onSelect: () => {
+              if (onSendActiveToBatch) {
+                onSendActiveToBatch();
+              } else {
+                onSelectNav('batch');
+              }
+            },
+          },
+          {
+            id: 'active-export-center',
+            label: 'Open Export Center',
+            section: 'Active File Actions',
+            shortcut: 'E',
+            keywords: 'export download zip folder active file',
+            icon: <Download className="w-4 h-4" strokeWidth={1.5} />,
+            onSelect: onOpenExportCenter,
+          },
+        ]
+      : [];
+
+    return [
+      ...activeFileActions,
+      ...fileAndStudio,
+      ...navActions,
+      ...prefs,
+      ...openSourceAndLegal,
+    ].filter((item) => !item.disabled);
   }, [
     activeNav,
     hasQueuedFiles,
+    hasActiveMedia,
+    activeAsset,
     readyCount,
     isDark,
     onSelectNav,
@@ -606,6 +716,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenMotionLabTab,
     onOpenAudioLabTab,
     onOpenPdfDevLabTab,
+    onQuickCompressWebP,
+    onSendActiveToBatch,
+    onOpenLandingPage,
     onNavigateLegal,
     onCreateBlankProject,
     onChooseFiles,
@@ -628,6 +741,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     );
   }, [actions, query]);
 
+  const groupedSections = useMemo(() => {
+    const map = new Map<CommandPaletteSection, Array<{ action: CommandPaletteAction; flatIndex: number }>>();
+    for (const sec of SECTION_ORDER) {
+      map.set(sec, []);
+    }
+    filtered.forEach((action, flatIndex) => {
+      const bucket = map.get(action.section);
+      if (bucket) bucket.push({ action, flatIndex });
+    });
+    return SECTION_ORDER.map((section) => ({
+      section,
+      items: map.get(section) ?? [],
+    })).filter((g) => g.items.length > 0);
+  }, [filtered]);
+
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useDialogFocusTrap({
@@ -640,6 +768,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   useEffect(() => {
     setSelectedIndex(0);
   }, [query, filtered.length]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const current = filtered[selectedIndex];
+    if (!current) return;
+    const el = optionRefs.current.get(current.id);
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [isOpen, selectedIndex, filtered]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -673,6 +809,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     ? `stator-cmd-opt-${filtered[selectedIndex].id}`
     : undefined;
 
+  const isFiltered = query.trim().length > 0;
+  const workspaceSummary = activeWorkspaceLabel || activeNav;
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -687,19 +826,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/55 backdrop-blur-[3px]"
+          className="fixed inset-0 z-50 flex items-start justify-center pt-[11vh] px-4 bg-black/60"
         >
           <motion.div
             ref={dialogRef}
             tabIndex={-1}
-            initial={{ opacity: 0, y: -12, scale: 0.975 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.98 }}
-            transition={STATOR_SPRING.sheet}
-            className="w-full max-w-lg rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] stator-modal-sheet overflow-hidden"
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.985 }}
+            animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.985 }}
+            transition={reducedMotion ? REDUCED_FADE : STATOR_SPRING.sheet}
+            className="w-full max-w-[600px] rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] specular-card stator-modal-sheet overflow-hidden flex flex-col"
           >
-            <div className="px-4 py-3 border-b border-[var(--stator-border)] flex items-center gap-3 focus-within:bg-[var(--stator-surface-2)]/40 transition-colors">
-              <Search className="w-4 h-4 text-[var(--stator-fg-subtle)] shrink-0" aria-hidden="true" />
+            {/* Search Input Header with Live Command Count */}
+            <div className="px-4 py-3 border-b border-[var(--stator-border)] flex items-center gap-3 bg-[var(--stator-surface)]">
+              <Search className="w-4 h-4 text-[var(--stator-fg-subtle)] shrink-0" strokeWidth={1.5} aria-hidden="true" />
               <input
                 ref={inputRef}
                 type="text"
@@ -710,110 +850,187 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 aria-activedescendant={activeOptionId}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Jump to project, tool, pipeline, or export…"
+                placeholder={
+                  activeAsset
+                    ? `Run action on ${activeAsset.name} or jump to workspace…`
+                    : 'Type a command, workspace, or media action…'
+                }
                 aria-label="Search commands"
-                className="w-full px-1.5 py-0.5 rounded bg-transparent text-sm text-[var(--stator-fg)] placeholder:text-[var(--stator-fg-subtle)]"
+                className="w-full px-1 py-0.5 rounded bg-transparent text-[13px] text-[var(--stator-fg)] placeholder:text-[var(--stator-fg-subtle)] focus:outline-none"
               />
-              <kbd className="text-[11px] font-mono text-[var(--stator-fg-subtle)] px-1.5 py-0.5 rounded border border-[var(--stator-border)] bg-[var(--stator-surface-2)] shrink-0">
-                ESC
-              </kbd>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[11px] font-mono tabular-nums text-[var(--stator-fg-subtle)] whitespace-nowrap">
+                  {isFiltered ? `${filtered.length} / ${actions.length}` : `${actions.length} cmds`}
+                </span>
+                <Kbd size="xs">Esc</Kbd>
+              </div>
             </div>
 
-            <div
-              id="stator-cmd-listbox"
-              role="listbox"
-              aria-label="Workspace commands"
-              className="max-h-[360px] overflow-y-auto p-1.5 space-y-0.5"
-            >
-              {filtered.length === 0 ? (
-                <p className="py-8 text-center text-xs text-[var(--stator-fg-muted)]">
-                  No matching workspace commands
-                </p>
-              ) : (
-                filtered.map((action, idx) => {
-                  const isHighlighted = idx === selectedIndex;
-                  const optionId = `stator-cmd-opt-${action.id}`;
-                  const inner = (
-                    <>
-                      {isHighlighted && (
-                        <motion.span
-                          layoutId="stator-cmd-highlight"
-                          transition={STATOR_SPRING.tactile}
-                          aria-hidden="true"
-                          className="absolute inset-0 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)]"
-                        />
-                      )}
-                      <div className="relative z-10 flex items-center gap-2.5 min-w-0">
-                        <span
-                          className={
-                            isHighlighted
-                              ? 'text-[var(--stator-fg)]'
-                              : 'text-[var(--stator-fg-muted)]'
-                          }
-                        >
-                          {action.icon}
+            {/* Categorized Command Listbox */}
+            <LayoutGroup id="stator-command-palette-results">
+              <div
+                id="stator-cmd-listbox"
+                role="listbox"
+                aria-label="Workspace commands"
+                className="max-h-[372px] overflow-y-auto px-2 py-2 space-y-2.5"
+              >
+                {groupedSections.length === 0 ? (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={REDUCED_FADE}
+                    className="py-10 text-center space-y-1"
+                  >
+                    <p className="text-xs font-medium text-[var(--stator-fg)]">
+                      No matching workspace commands
+                    </p>
+                    <p className="text-[11px] text-[var(--stator-fg-subtle)]">
+                      Try searching for WebP, EXIF, Color Grade, Batch, or Export.
+                    </p>
+                  </motion.div>
+                ) : (
+                  groupedSections.map((group) => (
+                    <div key={group.section} className="space-y-0.5">
+                      <div className="px-2.5 pt-1 pb-1 flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--stator-fg-subtle)]">
+                          {group.section}
                         </span>
-                        <span className="font-medium text-[var(--stator-fg)] truncate">
-                          {action.label}
-                        </span>
-                      </div>
-                      <div className="relative z-10 flex items-center gap-2 shrink-0">
-                        <span className="text-[11px] text-[var(--stator-fg-subtle)]">
-                          {action.section}
-                        </span>
-                        {action.href ? (
-                          <ExternalLink className="w-3 h-3 text-[var(--stator-fg-muted)]" />
-                        ) : (
-                          action.shortcut && (
-                            <span className="font-mono text-[11px] text-[var(--stator-fg-muted)] px-1.5 py-0.5 rounded border border-[var(--stator-border)] bg-[var(--stator-surface)]">
-                              {action.shortcut}
-                            </span>
-                          )
+                        {group.section === 'Active File Actions' && activeAsset && (
+                          <span className="text-[10px] font-mono text-[var(--stator-fg-muted)] truncate max-w-[220px]">
+                            {activeAsset.name}
+                          </span>
                         )}
                       </div>
-                    </>
-                  );
 
-                  if (action.href) {
-                    return (
-                      <a
-                        key={action.id}
-                        id={optionId}
-                        role="option"
-                        aria-selected={isHighlighted}
-                        data-cmd-id={action.id}
-                        href={action.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onMouseEnter={() => setSelectedIndex(idx)}
-                        onClick={onClose}
-                        className="relative w-full px-3 py-2.5 rounded-lg text-left text-xs flex items-center justify-between gap-3 cursor-pointer"
-                      >
-                        {inner}
-                      </a>
-                    );
-                  }
+                      {group.items.map(({ action, flatIndex }) => {
+                        const isHighlighted = flatIndex === selectedIndex;
+                        const optionId = `stator-cmd-opt-${action.id}`;
+                        const inner = (
+                          <>
+                            {isHighlighted && (
+                              <motion.span
+                                layoutId="stator-cmd-highlight"
+                                transition={reducedMotion ? REDUCED_FADE : STATOR_SPRING.snappy}
+                                aria-hidden="true"
+                                className="absolute inset-0 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-strong)]"
+                              />
+                            )}
+                            <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 border transition-colors ${
+                                  isHighlighted
+                                    ? 'bg-[var(--stator-surface)] border-[var(--stator-border-strong)] text-[var(--stator-fg)]'
+                                    : 'bg-[var(--stator-shell)] border-[var(--stator-border)] text-[var(--stator-fg-muted)]'
+                                }`}
+                              >
+                                {action.icon}
+                              </span>
+                              <span className="font-medium text-[var(--stator-fg)] truncate">
+                                {action.label}
+                              </span>
+                            </div>
+                            <div className="relative z-10 flex items-center gap-2 shrink-0">
+                              {action.href ? (
+                                <ExternalLink className="w-3.5 h-3.5 text-[var(--stator-fg-muted)]" strokeWidth={1.5} />
+                              ) : action.shortcut ? (
+                                renderShortcutKeycaps(action.shortcut)
+                              ) : isHighlighted ? (
+                                <Kbd size="xs">↵</Kbd>
+                              ) : null}
+                            </div>
+                          </>
+                        );
 
-                  return (
-                    <button
-                      key={action.id}
-                      id={optionId}
-                      role="option"
-                      aria-selected={isHighlighted}
-                      type="button"
-                      onMouseEnter={() => setSelectedIndex(idx)}
-                      onClick={() => {
-                        playUiSound('tick');
-                        action.onSelect();
-                        onClose();
-                      }}
-                      className="relative w-full px-3 py-2.5 rounded-lg text-left text-xs flex items-center justify-between gap-3 cursor-pointer"
-                    >
-                      {inner}
-                    </button>
-                  );
-                })
-              )}
+                        if (action.href) {
+                          return (
+                            <a
+                              key={action.id}
+                              ref={(node) => {
+                                if (node) optionRefs.current.set(action.id, node);
+                                else optionRefs.current.delete(action.id);
+                              }}
+                              id={optionId}
+                              role="option"
+                              aria-selected={isHighlighted}
+                              data-cmd-id={action.id}
+                              href={action.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onMouseEnter={() => setSelectedIndex(flatIndex)}
+                              onClick={onClose}
+                              className="relative w-full px-2.5 py-2 rounded-md text-left text-xs flex items-center justify-between gap-3 cursor-pointer"
+                            >
+                              {inner}
+                            </a>
+                          );
+                        }
+
+                        return (
+                          <button
+                            key={action.id}
+                            ref={(node) => {
+                              if (node) optionRefs.current.set(action.id, node);
+                              else optionRefs.current.delete(action.id);
+                            }}
+                            id={optionId}
+                            role="option"
+                            aria-selected={isHighlighted}
+                            type="button"
+                            onMouseEnter={() => setSelectedIndex(flatIndex)}
+                            onClick={() => {
+                              playUiSound('tick');
+                              action.onSelect();
+                              onClose();
+                            }}
+                            className="relative w-full px-2.5 py-2 rounded-md text-left text-xs flex items-center justify-between gap-3 cursor-pointer"
+                          >
+                            {inner}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))
+                )}
+              </div>
+            </LayoutGroup>
+
+            {/* Persistent 36px Raycast Action Footer Bar */}
+            <div className="h-9 px-4 border-t border-[var(--stator-border)] bg-[var(--stator-shell)] flex items-center justify-between gap-3 shrink-0 text-[11px] text-[var(--stator-fg-muted)]">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-[var(--stator-success)] shrink-0"
+                />
+                <span className="font-medium text-[var(--stator-fg)] truncate">
+                  {workspaceSummary}
+                </span>
+                {sharedAssets.length > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-[var(--stator-fg-subtle)]">
+                      ·
+                    </span>
+                    <span className="font-mono tabular-nums truncate max-w-[180px]">
+                      {activeAsset ? activeAsset.name : `${sharedAssets.length} files in tray`}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <Kbd size="xs">↵</Kbd>
+                  <span>Run</span>
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-1 whitespace-nowrap">
+                  <Kbd size="xs">↑</Kbd>
+                  <Kbd size="xs">↓</Kbd>
+                  <span>Navigate</span>
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <Kbd size="xs">Esc</Kbd>
+                  <span>Close</span>
+                </span>
+              </div>
             </div>
           </motion.div>
         </motion.div>

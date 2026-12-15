@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Upload, Download, LayoutGrid, ArrowLeft, ArrowRight, Trash2 } from 'lucide-react';
+import { Reorder } from 'motion/react';
+import { Upload, Download, LayoutGrid, ArrowLeft, ArrowRight, Trash2, GripVertical } from 'lucide-react';
 import {
   CollageConfig,
   CollageLayoutMode,
   DEFAULT_COLLAGE_CONFIG,
   renderCollageCanvas,
 } from '../../utils/designToolsEngine.ts';
+import { STATOR_SPRING, useStatorReducedMotion } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useSharedMedia } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
@@ -22,6 +24,7 @@ export interface CollageStitcherTabProps {
 }
 
 export const CollageStitcherTab: React.FC<CollageStitcherTabProps> = ({ onToast }) => {
+  const reducedMotion = useStatorReducedMotion();
   const [items, setItems] = useState<CollageItem[]>([]);
   const [config, setConfig] = useState<CollageConfig>({ ...DEFAULT_COLLAGE_CONFIG });
   const [dims, setDims] = useState<{ width: number; height: number } | null>(null);
@@ -181,17 +184,37 @@ export const CollageStitcherTab: React.FC<CollageStitcherTabProps> = ({ onToast 
         </div>
 
         {items.length > 0 && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <Reorder.Group
+            axis="x"
+            values={items}
+            onReorder={setItems}
+            className="flex items-center gap-2 overflow-x-auto pb-1"
+          >
             {items.map((it, idx) => (
-              <div
+              <Reorder.Item
                 key={it.id}
-                className="shrink-0 w-24 rounded-lg bg-[#1B1C1F] border border-[#313338] p-1.5 space-y-1"
+                value={it}
+                dragListener={items.length > 1 && !reducedMotion}
+                layout={reducedMotion ? undefined : 'position'}
+                transition={STATOR_SPRING.reorder}
+                className="shrink-0 w-24 rounded-lg bg-[#1B1C1F] border border-[#313338] p-1.5 space-y-1 cursor-grab active:cursor-grabbing"
               >
-                <img
-                  src={it.previewUrl}
-                  alt={it.file.name}
-                  className="w-full h-14 object-cover rounded"
-                />
+                <div className="relative">
+                  <img
+                    src={it.previewUrl}
+                    alt={it.file.name}
+                    draggable={false}
+                    className="w-full h-14 object-cover rounded pointer-events-none select-none"
+                  />
+                  {items.length > 1 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1 left-1 w-4 h-4 rounded bg-black/70 text-white/80 flex items-center justify-center"
+                    >
+                      <GripVertical className="w-2.5 h-2.5" />
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center justify-between text-[#9A9DA6]">
                   <button
                     type="button"
@@ -221,9 +244,9 @@ export const CollageStitcherTab: React.FC<CollageStitcherTabProps> = ({ onToast 
                     <Trash2 className="w-3 h-3" />
                   </button>
                 </div>
-              </div>
+              </Reorder.Item>
             ))}
-          </div>
+          </Reorder.Group>
         )}
       </div>
 

@@ -31,6 +31,7 @@ export interface SharedMediaContextValue {
   registerFiles: (files: File[], selectFirst?: boolean) => void;
   addOutputToTray: (file: File, options?: { switchToMode?: UnifiedStudioMode }) => void;
   removeAsset: (id: string) => void;
+  clearAssets: () => void;
   findCompatibleAsset: (accept: SharedAssetFilter) => SharedMediaAsset | null;
   findCompatibleAssets: (accept: SharedAssetFilter) => SharedMediaAsset[];
   switchStudioMode: (mode: UnifiedStudioMode) => void;
@@ -98,8 +99,11 @@ export interface SharedMediaProviderProps {
   onSelectStageItem: (id: string | null) => void;
   onIncomingMediaFiles: (files: File[]) => Promise<void> | void;
   onRemoveQueueItem: (id: string) => void;
+  onClearQueue?: () => void;
+  onUndoClearQueue?: () => void;
   onSwitchStudioMode: (mode: UnifiedStudioMode) => void;
   onToast: (msg: string) => void;
+  onShowUndoToast?: (message: string, onUndo: () => void, undoLabel?: string) => void;
   children: React.ReactNode;
 }
 
@@ -109,8 +113,11 @@ export const SharedMediaProvider: React.FC<SharedMediaProviderProps> = ({
   onSelectStageItem,
   onIncomingMediaFiles,
   onRemoveQueueItem,
+  onClearQueue,
+  onUndoClearQueue,
   onSwitchStudioMode,
   onToast,
+  onShowUndoToast,
   children,
 }) => {
   const [sessionExtras, setSessionExtras] = useState<SharedMediaAsset[]>([]);
@@ -279,6 +286,27 @@ export const SharedMediaProvider: React.FC<SharedMediaProviderProps> = ({
     [queueAssets, onRemoveQueueItem]
   );
 
+  const clearAssets = useCallback(() => {
+    const totalCount = assets.length;
+    if (totalCount === 0) return;
+    const prevExtras = sessionExtras;
+    const hadQueue = queueAssets.length > 0;
+    setSessionExtras([]);
+    setSelectedExtraId(null);
+    if (hadQueue) {
+      onClearQueue?.();
+    }
+    const label = `Cleared ${totalCount} item${totalCount === 1 ? '' : 's'} from Shared Media Tray`;
+    if (onShowUndoToast) {
+      onShowUndoToast(label, () => {
+        if (prevExtras.length > 0) setSessionExtras(prevExtras);
+        if (hadQueue) onUndoClearQueue?.();
+      });
+    } else if (!hadQueue) {
+      onToast(label);
+    }
+  }, [assets.length, sessionExtras, queueAssets.length, onClearQueue, onUndoClearQueue, onShowUndoToast, onToast]);
+
   const findCompatibleAsset = useCallback(
     (accept: SharedAssetFilter) => findCompatibleSharedAsset(assets, activeAssetId, accept),
     [assets, activeAssetId]
@@ -298,6 +326,7 @@ export const SharedMediaProvider: React.FC<SharedMediaProviderProps> = ({
       registerFiles,
       addOutputToTray,
       removeAsset,
+      clearAssets,
       findCompatibleAsset,
       findCompatibleAssets,
       switchStudioMode: onSwitchStudioMode,
@@ -310,6 +339,7 @@ export const SharedMediaProvider: React.FC<SharedMediaProviderProps> = ({
       registerFiles,
       addOutputToTray,
       removeAsset,
+      clearAssets,
       findCompatibleAsset,
       findCompatibleAssets,
       onSwitchStudioMode,

@@ -254,25 +254,31 @@ export const DevAssetsTab: React.FC<DevAssetsTabProps> = ({ onToast }) => {
             </div>
 
             <div className="space-y-1.5">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!lqip}
-                onClick={() => lqip && void copy(lqip.svgBlurDataUri, 'SVG Blur LQIP')}
-                className="w-full"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>Copy SVG Blur Data URI</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!lqip}
-                onClick={() => lqip && void copy(lqip.dataUri, 'Raw Micro LQIP')}
-                className="w-full"
-              >
-                Copy Raw Micro Data URI
-              </Button>
+              {lqip ? (
+                <>
+                  <CopyFeedbackButton
+                    textToCopy={lqip.svgBlurDataUri}
+                    label="Copy SVG Blur Data URI"
+                    copiedLabel="Copied SVG Blur"
+                    onCopied={() => onToast('Copied SVG Blur LQIP')}
+                    size="sm"
+                    className="w-full"
+                  />
+                  <CopyFeedbackButton
+                    textToCopy={lqip.dataUri}
+                    label="Copy Raw Micro Data URI"
+                    copiedLabel="Copied Micro URI"
+                    onCopied={() => onToast('Copied Raw Micro LQIP')}
+                    size="xs"
+                    className="w-full"
+                  />
+                </>
+              ) : (
+                <Button variant="secondary" size="sm" disabled className="w-full">
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy SVG Blur Data URI</span>
+                </Button>
+              )}
             </div>
           </div>
 
@@ -358,14 +364,14 @@ export const DevAssetsTab: React.FC<DevAssetsTabProps> = ({ onToast }) => {
                     <Package className="w-3.5 h-3.5" />
                     <span>ZIP</span>
                   </Button>
-                  <Button
-                    variant="secondary"
+                  <CopyFeedbackButton
+                    textToCopy={bundle.htmlSnippet}
+                    label="<picture>"
+                    copiedLabel="Copied"
+                    onCopied={() => onToast('Copied <picture> HTML')}
                     size="sm"
-                    onClick={() => void copy(bundle.htmlSnippet, '<picture> HTML')}
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>&lt;picture&gt;</span>
-                  </Button>
+                    className="w-full"
+                  />
                 </div>
               )}
             </div>

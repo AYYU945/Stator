@@ -1,10 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AnimatePresence,
+  LayoutGroup,
   motion,
-  useMotionValue,
-  useReducedMotion,
-  useSpring,
 } from 'motion/react';
 import {
   ArrowRight,
@@ -20,20 +18,34 @@ import colorGradeStillImg from '../../assets/images/stator_color_grade_still_179
 import motionCinemaImg from '../../assets/images/stator_motion_cinema_1796582511636.jpg';
 import audioAcousticImg from '../../assets/images/stator_audio_acoustic_1796582511944.jpg';
 import { LandingLaunchTarget } from './landingData.ts';
-import { STATOR_EASE, STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
+import {
+  REDUCED_FADE,
+  STATOR_EASE,
+  STATOR_SPRING,
+  STATOR_TRANSITION,
+  useStatorReducedMotion,
+} from '../../lib/motion.ts';
+import { MorphIcon } from '../ui/Primitives.tsx';
 import { playUiSound } from '../../lib/uiSound.ts';
+
+export type ReelSceneId = 'core' | 'design' | 'motion' | 'audio' | 'privacy';
+
+export interface ReelSceneMeta {
+  id: ReelSceneId;
+  index: string;
+  workspaceTitle: string;
+  codecLabel: string;
+  metricLabel: string;
+}
 
 export interface StudioShowcaseReelProps {
   onLaunch: (target: LandingLaunchTarget) => void;
+  onSceneChange?: (meta: ReelSceneMeta) => void;
+  embeddedInStage?: boolean;
 }
 
-type ReelSceneId = 'core' | 'design' | 'motion' | 'audio' | 'privacy';
-
-interface ReelScene {
-  id: ReelSceneId;
-  index: string;
+interface ReelScene extends ReelSceneMeta {
   label: string;
-  workspaceTitle: string;
   actionCaption: string;
   ctaLabel: string;
   launchTarget: LandingLaunchTarget;
@@ -45,6 +57,8 @@ const REEL_SCENES: ReelScene[] = [
     index: '01',
     label: 'Compress',
     workspaceTitle: 'Core Media Studio',
+    codecLabel: 'AVIF Q78 · WebCodecs',
+    metricLabel: '-92.7% · SSIM 0.992',
     actionCaption: 'Dragging before/after handle · AVIF Q78 saves 92.7%',
     ctaLabel: 'Open Core Studio',
     launchTarget: { kind: 'mode', mode: 'core' },
@@ -54,6 +68,8 @@ const REEL_SCENES: ReelScene[] = [
     index: '02',
     label: 'Color Grade',
     workspaceTitle: 'Design Lab',
+    codecLabel: '3D LUT · .CUBE',
+    metricLabel: 'Live RGB Spline',
     actionCaption: 'Clicking film looks & morphing spline tone curve · .CUBE LUT',
     ctaLabel: 'Open Design Lab',
     launchTarget: { kind: 'design', tab: 'color-grade' },
@@ -63,6 +79,8 @@ const REEL_SCENES: ReelScene[] = [
     index: '03',
     label: 'Motion & SRT',
     workspaceTitle: 'Motion Lab',
+    codecLabel: 'H.264 · SRT Burn-In',
+    metricLabel: '1920×1080 · Local',
     actionCaption: 'Selecting SRT cues on the timeline · live subtitle burn-in',
     ctaLabel: 'Open Motion Lab',
     launchTarget: { kind: 'motion', tab: 'srt-editor' },
@@ -72,6 +90,8 @@ const REEL_SCENES: ReelScene[] = [
     index: '04',
     label: '10-Band EQ',
     workspaceTitle: 'Audio Workshop',
+    codecLabel: 'Web Audio · FFT',
+    metricLabel: '10-Band · -16 LUFS',
     actionCaption: 'Switching 10-band parametric EQ presets · -16.0 LUFS master',
     ctaLabel: 'Open Audio Workshop',
     launchTarget: { kind: 'audio', tab: 'eq-spectrogram' },
@@ -81,6 +101,8 @@ const REEL_SCENES: ReelScene[] = [
     index: '05',
     label: 'Privacy & PDF',
     workspaceTitle: 'PDF & Dev Lab',
+    codecLabel: 'EXIF Scrub · pdf-lib',
+    metricLabel: '0 B Residual Tags',
     actionCaption: 'Clicking Scrub EXIF & GPS · verified 0 bytes residual metadata',
     ctaLabel: 'Open PDF & Dev Lab',
     launchTarget: { kind: 'pdf-dev', tab: 'exif-privacy' },
@@ -123,9 +145,14 @@ function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch }) => {
-  const prefersReduced = useReducedMotion();
+export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({
+  onLaunch,
+  onSceneChange,
+  embeddedInStage = false,
+}) => {
+  const prefersReduced = useStatorReducedMotion();
   const [sceneIdx, setSceneIdx] = useState(0);
+  const [sceneDirection, setSceneDirection] = useState<1 | -1>(1);
   const [isPlaying, setIsPlaying] = useState(!prefersReduced);
   const [isHoverPaused, setIsHoverPaused] = useState(false);
   const [isFocusPaused, setIsFocusPaused] = useState(false);
@@ -160,15 +187,19 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
   const mediaRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
   const viewportSizeRef = useRef<{ width: number; height: number }>({ width: 640, height: 340 });
 
-  // Subtle visitor-cursor parallax depth on the outer stage
-  const px = useMotionValue(0);
-  const py = useMotionValue(0);
-  const smoothX = useSpring(px, { stiffness: 180, damping: 24 });
-  const smoothY = useSpring(py, { stiffness: 180, damping: 24 });
-
   const currentScene = REEL_SCENES[sceneIdx] ?? REEL_SCENES[0];
   const activePlaying =
     isPlaying && !isHoverPaused && !isFocusPaused && isInView && isTabVisible && !prefersReduced;
+
+  useEffect(() => {
+    onSceneChange?.({
+      id: currentScene.id,
+      index: currentScene.index,
+      workspaceTitle: currentScene.workspaceTitle,
+      codecLabel: currentScene.codecLabel,
+      metricLabel: currentScene.metricLabel,
+    });
+  }, [currentScene, onSceneChange]);
 
   // Pause rAF loop automatically when scrolled off-screen or when browser tab is backgrounded
   useEffect(() => {
@@ -487,6 +518,7 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
       }
 
       if (t >= 1) {
+        setSceneDirection(1);
         setSceneIdx((prev) => (prev + 1) % REEL_SCENES.length);
         return;
       }
@@ -500,6 +532,7 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
 
   const handleSelectScene = (idx: number) => {
     playUiSound('tick');
+    setSceneDirection(idx >= sceneIdx ? 1 : -1);
     setSceneIdx(idx);
     if (activeProgressBarRef.current) activeProgressBarRef.current.style.width = '0%';
   };
@@ -518,21 +551,6 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
     }
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (prefersReduced || !stageRef.current) return;
-    const rect = stageRef.current.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width - 0.5;
-    const ny = (e.clientY - rect.top) / rect.height - 0.5;
-    px.set(nx * -4);
-    py.set(ny * -3);
-  };
-
-  const handlePointerLeave = () => {
-    setIsHoverPaused(false);
-    px.set(0);
-    py.set(0);
-  };
-
   const activeColorLook = COLOR_LOOKS[colorLookIdx] ?? COLOR_LOOKS[0];
   const activeCue = MOTION_CUES[motionCueIdx] ?? MOTION_CUES[0];
   const activeEq = EQ_PRESETS[eqPresetIdx] ?? EQ_PRESETS[0];
@@ -541,18 +559,21 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
     <div
       ref={stageRef}
       onPointerEnter={() => setIsHoverPaused(true)}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={handlePointerLeave}
+      onPointerLeave={() => setIsHoverPaused(false)}
       onFocus={() => setIsFocusPaused(true)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
           setIsFocusPaused(false);
         }
       }}
-      className="flex flex-col h-full rounded-2xl border border-[var(--stator-border-strong)]/80 bg-[var(--stator-surface)] text-[var(--stator-fg)] overflow-hidden stator-surface-floating"
+      className={
+        embeddedInStage
+          ? 'flex flex-col h-full bg-[var(--stator-surface)] text-[var(--stator-fg)] overflow-hidden'
+          : 'flex flex-col h-full rounded-2xl border border-[var(--stator-border-strong)]/80 bg-[var(--stator-surface)] text-[var(--stator-fg)] overflow-hidden stator-surface-floating'
+      }
     >
       {/* Clean Workspace Frame Header matching Stator Studio */}
-      <div className="px-4 py-2.5 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)]/65 flex items-center justify-between gap-3">
+      <div className="px-4 py-2.5 border-b border-[var(--stator-border)] bg-[var(--stator-shell)] flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-medium text-[var(--stator-fg-muted)] whitespace-nowrap">
             Studio
@@ -575,8 +596,10 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
               ? 'Preview'
               : 'Paused'}
           </span>
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.94 }}
+            transition={STATOR_SPRING.tap}
             onClick={() => {
               playUiSound('tick');
               setIsPlaying((p) => !p);
@@ -584,12 +607,17 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
             aria-label={isPlaying ? 'Pause showcase motion reel' : 'Play showcase motion reel'}
             className="w-8 h-8 rounded-md inline-flex items-center justify-center border border-[var(--stator-border-control)] bg-[var(--stator-surface)] text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer"
           >
-            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-          </button>
-          <button
+            <MorphIcon iconKey={isPlaying ? 'pause' : 'play'}>
+              {isPlaying ? <Pause className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Play className="w-3.5 h-3.5" strokeWidth={1.5} />}
+            </MorphIcon>
+          </motion.button>
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.94 }}
+            transition={STATOR_SPRING.tap}
             onClick={() => {
               playUiSound('tick');
+              setSceneDirection(-1);
               setSceneIdx(0);
               if (activeProgressBarRef.current) activeProgressBarRef.current.style.width = '0%';
               setIsPlaying(true);
@@ -597,61 +625,73 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
             aria-label="Replay showcase reel from start"
             className="w-8 h-8 rounded-md inline-flex items-center justify-center border border-[var(--stator-border-control)] bg-[var(--stator-surface)] text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] transition-colors cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
+            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </motion.button>
         </div>
       </div>
 
       {/* Chapter Progress Switcher Strip (scrollable on narrow phones, 5-column grid from sm up) */}
-      <div
-        role="tablist"
-        aria-label="Stator Studio showcase scenes"
-        className="px-3.5 py-2 border-b border-[var(--stator-border)] bg-[var(--stator-surface)] flex sm:grid sm:grid-cols-5 gap-1.5 overflow-x-auto no-scrollbar"
-      >
-        {REEL_SCENES.map((scene, idx) => {
-          const isActive = idx === sceneIdx;
-          const isPast = idx < sceneIdx;
-          return (
-            <button
-              key={scene.id}
-              ref={(el) => {
-                tabRefs.current[idx] = el;
-              }}
-              id={`reel-tab-${scene.id}`}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              aria-controls={`reel-panel-${scene.id}`}
-              tabIndex={isActive ? 0 : -1}
-              onClick={() => handleSelectScene(idx)}
-              onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className="group text-left space-y-1.5 py-1.5 px-2 rounded-md hover:bg-[var(--stator-surface-2)]/70 transition-colors cursor-pointer shrink-0 min-w-[98px] sm:min-w-0"
-            >
-              <div className="flex items-center justify-between gap-1 text-[11px] leading-none">
-                <span
-                  className={`font-medium whitespace-nowrap sm:truncate ${
-                    isActive ? 'text-[var(--stator-fg)]' : 'text-[var(--stator-fg-muted)]'
-                  }`}
-                >
-                  {scene.label}
-                </span>
-                <span className="hidden xl:inline font-mono text-[11px] tabular-nums text-[var(--stator-fg-muted)]">
-                  {scene.index}
-                </span>
-              </div>
-              <div className="h-[2.5px] w-full rounded-full bg-[var(--stator-surface-2)] overflow-hidden">
-                <div
-                  ref={isActive ? activeProgressBarRef : undefined}
-                  style={{
-                    width: isActive ? (activePlaying ? '0%' : '100%') : isPast ? '100%' : '0%',
-                  }}
-                  className="h-full bg-[var(--stator-fg)]"
-                />
-              </div>
-            </button>
-          );
-        })}
-      </div>
+      <LayoutGroup id="landing-reel-tabs">
+        <div
+          role="tablist"
+          aria-label="Stator Studio showcase scenes"
+          className="px-3.5 py-2 border-b border-[var(--stator-border)] bg-[var(--stator-surface)] flex sm:grid sm:grid-cols-5 gap-1.5 overflow-x-auto no-scrollbar"
+        >
+          {REEL_SCENES.map((scene, idx) => {
+            const isActive = idx === sceneIdx;
+            const isPast = idx < sceneIdx;
+            return (
+              <motion.button
+                key={scene.id}
+                ref={(el) => {
+                  tabRefs.current[idx] = el;
+                }}
+                id={`reel-tab-${scene.id}`}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                aria-controls={`reel-panel-${scene.id}`}
+                tabIndex={isActive ? 0 : -1}
+                whileTap={prefersReduced ? undefined : { scale: 0.98 }}
+                transition={STATOR_SPRING.tap}
+                onClick={() => handleSelectScene(idx)}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                className="relative group text-left space-y-1.5 py-1.5 px-2 rounded-md hover:bg-[var(--stator-surface-2)]/60 transition-colors cursor-pointer shrink-0 min-w-[98px] sm:min-w-0"
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="landing-reel-active-tab"
+                    transition={prefersReduced ? REDUCED_FADE : STATOR_SPRING.snappy}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-md bg-[var(--stator-surface-2)]/85 border border-[var(--stator-border-strong)]/70"
+                  />
+                )}
+                <div className="relative z-10 flex items-center justify-between gap-1 text-[11px] leading-none">
+                  <span
+                    className={`font-medium whitespace-nowrap sm:truncate ${
+                      isActive ? 'text-[var(--stator-fg)]' : 'text-[var(--stator-fg-muted)]'
+                    }`}
+                  >
+                    {scene.label}
+                  </span>
+                  <span className="hidden xl:inline font-mono text-[11px] tabular-nums text-[var(--stator-fg-muted)]">
+                    {scene.index}
+                  </span>
+                </div>
+                <div className="relative z-10 h-[2.5px] w-full rounded-sm bg-[var(--stator-border)]/70 overflow-hidden">
+                  <div
+                    ref={isActive ? activeProgressBarRef : undefined}
+                    style={{
+                      width: isActive ? (activePlaying ? '0%' : '100%') : isPast ? '100%' : '0%',
+                    }}
+                    className="h-full bg-[var(--stator-fg)]"
+                  />
+                </div>
+              </motion.button>
+            );
+          })}
+        </div>
+      </LayoutGroup>
 
       {/* Motion Viewport with Exact DOM-Targeted Cursor Overlay */}
       <div
@@ -660,18 +700,19 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
         aria-labelledby={`reel-tab-${currentScene.id}`}
         className="relative flex-1 min-h-[305px] sm:min-h-[345px] p-3.5 bg-[var(--stator-bg)] flex flex-col"
       >
-        <motion.div
+        <div
           ref={viewportRef}
-          style={prefersReduced ? undefined : { x: smoothX, y: smoothY }}
           className="relative flex-1 rounded-xl border border-[var(--stator-border)] bg-[var(--stator-surface)] overflow-hidden flex flex-col stator-surface-elevated"
         >
-          <motion.div
-            key={currentScene.id}
-            initial={prefersReduced ? { opacity: 1 } : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: prefersReduced ? 0.01 : 0.15, ease: STATOR_EASE }}
-            className="flex-1 flex flex-col"
-          >
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.div
+              key={currentScene.id}
+              initial={prefersReduced ? { opacity: 0 } : { opacity: 0, x: sceneDirection * 12 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: sceneDirection * -10 }}
+              transition={prefersReduced ? REDUCED_FADE : STATOR_SPRING.snappy}
+              className="flex-1 flex flex-col"
+            >
               {/* SCENE 1: CORE STUDIO COMPRESS & SPLIT CURTAIN */}
               {currentScene.id === 'core' && (
                 <div className="flex-1 flex flex-col">
@@ -705,7 +746,7 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/30 pointer-events-none" />
 
-                    {/* Animated Curtain Line + Exact Handle */}
+                    {/* Animated Curtain Line + Exact Machined Rectangular Handle */}
                     <div
                       aria-hidden="true"
                       style={{ left: `${splitPct}%` }}
@@ -713,7 +754,7 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
                     >
                       <div
                         data-reel-target="core-handle"
-                        className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-white text-[#101112] flex items-center justify-center text-[11px] font-mono shadow-md transition-transform ${
+                        className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-6 h-8 rounded-md bg-[#F4F4F5] text-[#09090B] border border-black/25 flex items-center justify-center text-[11px] font-mono shadow-md transition-transform ${
                           sliderFocused
                             ? 'scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#101112]'
                             : hoveredTargetId === 'core-handle'
@@ -725,11 +766,11 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
                       </div>
                     </div>
 
-                    <div className="absolute top-3 left-3 right-3 flex items-center justify-between text-[11px] font-mono tabular-nums pointer-events-none">
-                      <span className="px-2 py-1 rounded bg-black/70 text-white border border-white/10">
+                    <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-mono tabular-nums pointer-events-none">
+                      <span className="px-2 py-1 rounded bg-black/78 text-white border border-white/10 whitespace-nowrap truncate">
                         Original · PNG · 4.28 MB
                       </span>
-                      <span className="px-2 py-1 rounded bg-black/70 text-white border border-white/10">
+                      <span className="px-2 py-1 rounded bg-black/78 text-white border border-white/10 whitespace-nowrap truncate">
                         AVIF Q78 · 312 KB · -92.7%
                       </span>
                     </div>
@@ -809,6 +850,8 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
                       <svg viewBox="0 0 120 80" className="w-full h-14 overflow-visible">
                         <line x1="0" y1="80" x2="120" y2="0" stroke="rgba(255,255,255,0.18)" strokeDasharray="3 3" />
                         <motion.path
+                          d={activeColorLook.curve}
+                          initial={{ d: activeColorLook.curve }}
                           animate={{ d: activeColorLook.curve }}
                           transition={{ duration: 0.35, ease: STATOR_EASE }}
                           fill="none"
@@ -1071,7 +1114,8 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
                   </div>
                 </div>
               )}
-          </motion.div>
+            </motion.div>
+          </AnimatePresence>
 
           {/* Exact Tip-Aligned Click Ripple Effect */}
           <AnimatePresence>
@@ -1123,7 +1167,7 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
               />
             </div>
           </div>
-        </motion.div>
+        </div>
       </div>
 
       {/* Showcase Reel Footer matching Studio Surface Tone */}
@@ -1136,8 +1180,10 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
             Hover to pause · Click controls to test
           </div>
         </div>
-        <button
+        <motion.button
           type="button"
+          whileTap={prefersReduced ? undefined : { scale: 0.97 }}
+          transition={STATOR_SPRING.tap}
           onClick={() => {
             playUiSound('click');
             onLaunch(currentScene.launchTarget);
@@ -1146,7 +1192,7 @@ export const StudioShowcaseReel: React.FC<StudioShowcaseReelProps> = ({ onLaunch
         >
           <span>{currentScene.ctaLabel}</span>
           <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+        </motion.button>
       </div>
     </div>
   );

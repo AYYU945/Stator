@@ -35,12 +35,14 @@ export interface DesignLabPanelProps {
   initialTab?: DesignLabTabId;
   onOpenFileInStudio?: (file: File) => void;
   onToast: (msg: string) => void;
+  onShowUndoToast?: (message: string, onUndo: () => void, undoLabel?: string) => void;
 }
 
 export const DesignLabPanel: React.FC<DesignLabPanelProps> = ({
   initialTab = 'bg-remover',
   onOpenFileInStudio,
   onToast,
+  onShowUndoToast,
 }) => {
   const [activeTab, setActiveTab] = useState<DesignLabTabId>(initialTab);
   const [tabDirection, setTabDirection] = useState(1);
@@ -98,7 +100,11 @@ export const DesignLabPanel: React.FC<DesignLabPanelProps> = ({
           <MarkupStudioTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
         )}
         {activeTab === 'color-grade' && (
-          <ColorGradeTab onOpenFileInStudio={onOpenFileInStudio} onToast={onToast} />
+          <ColorGradeTab
+            onOpenFileInStudio={onOpenFileInStudio}
+            onToast={onToast}
+            onShowUndoToast={onShowUndoToast}
+          />
         )}
         {activeTab === 'trace-qr' && <VectorQrTab onToast={onToast} />}
         {activeTab === 'mockup' && (

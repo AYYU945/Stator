@@ -1,10 +1,12 @@
 import React, { useState, useRef } from 'react';
-import { motion } from 'motion/react';
+import { LayoutGroup, Reorder, motion } from 'motion/react';
 import {
   Workflow,
   Play,
   ArrowUp,
   ArrowDown,
+  GripVertical,
+  RotateCcw,
   Plus,
   Trash2,
   Download,
@@ -33,9 +35,14 @@ import {
   summarizePipelineStepPatch,
 } from '../lib/pipelineRecipes.ts';
 import { encodePresetRecipeUrl } from '../lib/presets.ts';
-import { STATOR_SPRING } from '../lib/motion.ts';
+import { STATOR_SPRING, useStatorReducedMotion } from '../lib/motion.ts';
 import { playUiSound } from '../lib/uiSound.ts';
-import { AccordionPanel, PrecisionSlider, ToggleSwitch } from './ui/Primitives.tsx';
+import {
+  AccordionPanel,
+  PrecisionSlider,
+  ToggleSwitch,
+  TwoStepConfirmButton,
+} from './ui/Primitives.tsx';
 
 export interface SmartPipelinesViewProps {
   queue: QueueItem[];
@@ -44,6 +51,7 @@ export interface SmartPipelinesViewProps {
     compiledPreset: PresetSettings
   ) => void;
   onToast: (msg: string) => void;
+  onShowUndoToast?: (message: string, onUndo: () => void, undoLabel?: string) => void;
 }
 
 const ALL_FORMATS = Array.from(
@@ -58,7 +66,9 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
   queue,
   onApplyPipelineToQueue,
   onToast,
+  onShowUndoToast,
 }) => {
+  const reducedMotion = useStatorReducedMotion();
   const [pipelines, setPipelines] = useState<SmartPipelineRecipe[]>(() => loadSmartPipelines());
   const [activeId, setActiveId] = useState<string>(pipelines[0]?.id || '');
   const [expandedStepId, setExpandedStepId] = useState<string | null>(null);
@@ -93,6 +103,21 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
     const [moved] = nextSteps.splice(idx, 1);
     nextSteps.splice(targetIdx, 0, moved);
     updateActiveRecipe((p) => ({ ...p, steps: nextSteps }));
+  };
+
+  const handleReorderSteps = (nextSteps: PipelineStep[]) => {
+    updateActiveRecipe((p) => ({ ...p, steps: nextSteps }));
+  };
+
+  const handleResetPipeline = () => {
+    if (!activePipeline) return;
+    const prevRecipe = structuredClone(activePipeline);
+    const resetSteps = activePipeline.steps.map((s) => ({ ...s, enabled: true }));
+    updateActiveRecipe((p) => ({ ...p, steps: resetSteps }));
+    setExpandedStepId(null);
+    onShowUndoToast?.(`Reset steps for "${activePipeline.name}"`, () => {
+      persist(pipelines.map((p) => (p.id === prevRecipe.id ? prevRecipe : p)));
+    });
   };
 
   const updateStepPatch = (stepId: string, patchUpdate: Partial<PresetSettings>) => {
@@ -662,13 +687,16 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left List */}
+        <LayoutGroup id="stator-pipelines-rail">
         <div className="lg:col-span-4 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] divide-y divide-[var(--stator-border)] overflow-hidden stator-surface-elevated">
           {pipelines.map((p) => {
             const isSelected = p.id === activePipeline?.id;
             return (
-              <button
+              <motion.button
                 key={p.id}
                 type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.99 }}
+                transition={STATOR_SPRING.tap}
                 onClick={() => {
                   if (!isSelected) playUiSound('tick');
                   setActiveId(p.id);
@@ -683,7 +711,7 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                 {isSelected && (
                   <motion.span
                     layoutId="stator-pipeline-active-bar"
-                    transition={STATOR_SPRING.tactile}
+                    transition={STATOR_SPRING.snappy}
                     aria-hidden="true"
                     className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--stator-cta-bg)]"
                   />
@@ -699,10 +727,11 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                 <p className="text-[11px] text-[var(--stator-fg-muted)] mt-1 line-clamp-2">
                   {p.description}
                 </p>
-              </button>
+              </motion.button>
             );
           })}
         </div>
+        </LayoutGroup>
 
         {/* Right Visual Pipeline Builder */}
         {activePipeline && (
@@ -770,6 +799,13 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                     <Download className="w-3.5 h-3.5" />
                     <span>JSON</span>
                   </button>
+                  <TwoStepConfirmButton
+                    defaultLabel="Reset Pipeline"
+                    confirmLabel="Confirm Reset"
+                    size="sm"
+                    icon={<RotateCcw className="w-3.5 h-3.5" />}
+                    onConfirm={handleResetPipeline}
+                  />
                   {!activePipeline.isBuiltIn && (
                     <button
                       type="button"
@@ -834,14 +870,36 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
               </div>
             </div>
 
-            {/* Pipeline Steps List with Inline Parameter Editor */}
-            <div className="divide-y divide-[var(--stator-border)]">
+            {/* Pipeline Steps List with Inline Parameter Editor & Drag-to-Reorder */}
+            <div>
+              <Reorder.Group
+                axis="y"
+                values={activePipeline.steps}
+                onReorder={handleReorderSteps}
+                className="divide-y divide-[var(--stator-border)]"
+              >
               {activePipeline.steps.map((step: PipelineStep, idx: number) => {
                 const isExpanded = expandedStepId === step.id;
                 return (
-                  <div key={step.id} className="px-5 py-3.5 space-y-2">
+                  <Reorder.Item
+                    key={step.id}
+                    value={step}
+                    dragListener={activePipeline.steps.length > 1 && !reducedMotion}
+                    layout={reducedMotion ? undefined : 'position'}
+                    transition={STATOR_SPRING.reorder}
+                    className="px-5 py-3.5 space-y-2 bg-[var(--stator-surface)]"
+                  >
                     <div className="flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {activePipeline.steps.length > 1 && (
+                          <span
+                            aria-hidden="true"
+                            title="Drag to reorder pipeline step"
+                            className="text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] cursor-grab active:cursor-grabbing shrink-0"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                        )}
                         <span className="w-6 h-6 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border)] font-mono text-[11px] flex items-center justify-center text-[var(--stator-fg-muted)] shrink-0">
                           {idx + 1}
                         </span>
@@ -924,9 +982,10 @@ export const SmartPipelinesView: React.FC<SmartPipelinesViewProps> = ({
                         {renderStepEditor(step)}
                       </div>
                     </AccordionPanel>
-                  </div>
+                  </Reorder.Item>
                 );
               })}
+              </Reorder.Group>
 
               {/* Add Step Row for custom pipelines */}
               {!activePipeline.isBuiltIn && (

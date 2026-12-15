@@ -25,11 +25,17 @@ import {
 } from '../../utils/colorGradeEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
-import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import {
+  Button,
+  PrecisionSlider,
+  SegmentedControl,
+  TwoStepConfirmButton,
+} from '../ui/Primitives.tsx';
 
 export interface ColorGradeTabProps {
   onOpenFileInStudio?: (file: File) => void;
   onToast: (msg: string) => void;
+  onShowUndoToast?: (message: string, onUndo: () => void, undoLabel?: string) => void;
 }
 
 const CHANNEL_COLORS: Record<CurveChannel, string> = {
@@ -42,6 +48,7 @@ const CHANNEL_COLORS: Record<CurveChannel, string> = {
 export const ColorGradeTab: React.FC<ColorGradeTabProps> = ({
   onOpenFileInStudio,
   onToast,
+  onShowUndoToast,
 }) => {
   const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [fullDims, setFullDims] = useState<{ w: number; h: number } | null>(null);
@@ -439,17 +446,34 @@ export const ColorGradeTab: React.FC<ColorGradeTabProps> = ({
               <span>{compareBefore ? 'Viewing Original' : 'Before / After'}</span>
             </Button>
           </div>
-          <Button
-            variant="secondary"
+          <TwoStepConfirmButton
+            defaultLabel="Reset Grade"
+            confirmLabel="Confirm Reset"
             size="sm"
-            onClick={() => {
+            icon={<RotateCcw className="w-3.5 h-3.5" />}
+            onConfirm={() => {
+              const prevConfig: ColorGradeConfig = {
+                ...config,
+                splitTone: { ...config.splitTone },
+                curves: {
+                  master: config.curves.master.map((p) => ({ ...p })),
+                  r: config.curves.r.map((p) => ({ ...p })),
+                  g: config.curves.g.map((p) => ({ ...p })),
+                  b: config.curves.b.map((p) => ({ ...p })),
+                },
+              };
+              const prevPresetId = activePresetId;
+              const prevLut = customLut;
               applyPreset('neutral');
               setCustomLut(null);
+              onShowUndoToast?.('Reset color grade and tone curves', () => {
+                setConfig(prevConfig);
+                setActivePresetId(prevPresetId);
+                setCustomLut(prevLut);
+                playUiSound('tick');
+              });
             }}
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Grade</span>
-          </Button>
+          />
         </div>
 
         {sourceFile && previewDims ? (

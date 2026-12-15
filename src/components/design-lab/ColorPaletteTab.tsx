@@ -8,7 +8,8 @@ import {
 } from '../../utils/colorPaletteEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
-import { Button, PrecisionSlider } from '../ui/Primitives.tsx';
+import { Button, MorphIcon, PrecisionSlider } from '../ui/Primitives.tsx';
+import { CopyFeedbackButton } from '../ui/MotionPrimitives.tsx';
 
 export interface ColorPaletteTabProps {
   onToast: (msg: string) => void;
@@ -183,14 +184,17 @@ export const ColorPaletteTab: React.FC<ColorPaletteTabProps> = ({ onToast }) => 
                       {s.hex}
                     </span>
                     <span className="font-mono text-[11px] tabular-nums inline-flex items-center gap-1 opacity-90">
-                      {copiedHex === s.hex ? (
-                        <>
-                          <Check className="w-3 h-3" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <span>{s.coveragePct}%</span>
-                      )}
+                      <MorphIcon
+                        iconKey={copiedHex === s.hex ? 'check' : 'copy'}
+                        icon={
+                          copiedHex === s.hex ? (
+                            <Check className="w-3 h-3" />
+                          ) : (
+                            <Copy className="w-3 h-3 opacity-75" />
+                          )
+                        }
+                      />
+                      <span>{copiedHex === s.hex ? 'Copied' : `${s.coveragePct}%`}</span>
                     </span>
                   </div>
                   <div className="p-3 space-y-1 font-mono text-[10px] tabular-nums text-[var(--stator-fg-muted)]">
@@ -242,39 +246,39 @@ export const ColorPaletteTab: React.FC<ColorPaletteTabProps> = ({ onToast }) => 
         </div>
 
         <div className="space-y-2 pt-3 border-t border-[var(--stator-border)]">
-          <Button
-            variant="primary"
-            disabled={swatches.length === 0}
-            onClick={() => void copyText(formatPaletteAsCss(swatches), 'CSS variables')}
-            className="w-full"
-          >
-            <Copy className="w-3.5 h-3.5" />
-            <span>Copy CSS Variables</span>
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={swatches.length === 0}
-            onClick={() =>
-              void copyText(formatPaletteAsTailwindTheme(swatches), 'Tailwind @theme')
-            }
-            className="w-full"
-          >
-            <Copy className="w-3.5 h-3.5" />
-            <span>Copy Tailwind @theme</span>
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={swatches.length === 0}
-            onClick={() =>
-              void copyText(JSON.stringify(swatches, null, 2), 'JSON tokens')
-            }
-            className="w-full"
-          >
-            <Copy className="w-3.5 h-3.5" />
-            <span>Copy JSON Tokens</span>
-          </Button>
+          {swatches.length > 0 ? (
+            <>
+              <CopyFeedbackButton
+                textToCopy={formatPaletteAsCss(swatches)}
+                label="Copy CSS Variables"
+                copiedLabel="Copied CSS Variables"
+                onCopied={() => onToast('Copied CSS variables')}
+                size="sm"
+                className="w-full"
+              />
+              <CopyFeedbackButton
+                textToCopy={formatPaletteAsTailwindTheme(swatches)}
+                label="Copy Tailwind @theme"
+                copiedLabel="Copied Tailwind @theme"
+                onCopied={() => onToast('Copied Tailwind @theme')}
+                size="sm"
+                className="w-full"
+              />
+              <CopyFeedbackButton
+                textToCopy={JSON.stringify(swatches, null, 2)}
+                label="Copy JSON Tokens"
+                copiedLabel="Copied JSON Tokens"
+                onCopied={() => onToast('Copied JSON tokens')}
+                size="sm"
+                className="w-full"
+              />
+            </>
+          ) : (
+            <Button variant="primary" disabled className="w-full">
+              <Copy className="w-3.5 h-3.5" />
+              <span>Copy CSS Variables</span>
+            </Button>
+          )}
         </div>
       </div>
     </div>

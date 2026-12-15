@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, Reorder, motion } from 'motion/react';
 import {
   Plus,
   Trash2,
@@ -18,6 +18,7 @@ import {
   History,
   ArrowUp,
   ArrowDown,
+  GripVertical,
   SplitSquareHorizontal,
   Image as ImageIcon,
   Video as VideoIcon,
@@ -51,7 +52,7 @@ import {
 } from '../../types/queue.ts';
 import { ProjectRecord } from '../../types/project.ts';
 import { NavToolId } from '../../types/settings.ts';
-import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
+import { STATOR_SPRING, STATOR_TRANSITION, useStatorReducedMotion } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { applyCompressionGoalToPreset } from '../../utils/compressionEngine.ts';
 import { ffmpegManager } from '../../utils/ffmpegManager.ts';
@@ -63,6 +64,8 @@ import { BeforeAfterSlider } from '../inspector/BeforeAfterSlider.tsx';
 import {
   AccordionPanel,
   AnimatedCheckmark,
+  AnimatedNumber,
+  MorphIcon,
   ProgressBar,
   SegmentedControl,
 } from '../ui/Primitives.tsx';
@@ -95,6 +98,7 @@ export interface StatorStudioProps {
   onLoadSamples: () => void;
   onRemoveItem: (id: string) => void;
   onReorderItem: (id: string, dir: 'up' | 'down') => void;
+  onReorderQueue?: (nextQueue: QueueItem[]) => void;
   onUpdateTargetFormat: (id: string, fmt: string) => void;
   onBatchUpdateFormat: (category: FileTypeCategory, fmt: string) => void;
   onUpdatePresetSettings: (id: string, settings: PresetSettings, label?: string) => void;
@@ -136,6 +140,7 @@ export interface StatorStudioProps {
   onUndo?: () => void;
   onRedo?: () => void;
   onToast: (msg: string) => void;
+  onShowUndoToast?: (message: string, onUndo: () => void, undoLabel?: string) => void;
 }
 
 export const StatorStudio: React.FC<StatorStudioProps> = ({
@@ -149,6 +154,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   onLoadSamples,
   onRemoveItem,
   onReorderItem,
+  onReorderQueue,
   onUpdateTargetFormat,
   onBatchUpdateFormat,
   onUpdatePresetSettings,
@@ -190,7 +196,9 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   onUndo,
   onRedo,
   onToast,
+  onShowUndoToast,
 }) => {
+  const reducedMotion = useStatorReducedMotion();
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [mobileBinOpen, setMobileBinOpen] = useState(false);
@@ -655,6 +663,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                 </button>
               </div>
             ) : (
+              <LayoutGroup id="stator-media-bin">
               <AnimatePresence initial={false}>
                 {queue.map((item) => {
                   const isSelected = selectedIds.includes(item.id);
@@ -662,10 +671,11 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                   return (
                     <motion.div
                       key={item.id}
+                      layout={reducedMotion ? false : 'position'}
                       initial={{ opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, height: 0, overflow: 'hidden' }}
-                      transition={STATOR_TRANSITION.micro}
+                      transition={reducedMotion ? STATOR_TRANSITION.micro : STATOR_SPRING.reorder}
                       className={`group relative rounded-lg p-2 border transition-colors ${
                         isActive
                           ? 'border-transparent'
@@ -675,7 +685,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                       {isActive && (
                         <motion.span
                           layoutId="stator-media-bin-active"
-                          transition={STATOR_SPRING.tactile}
+                          transition={STATOR_SPRING.snappy}
                           aria-hidden="true"
                           className="absolute inset-0 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] stator-surface-elevated"
                         />
@@ -760,6 +770,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                   );
                 })}
               </AnimatePresence>
+              </LayoutGroup>
             )}
           </div>
 
@@ -930,7 +941,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               <span
                 role="status"
                 aria-live="polite"
-                title="Preparing local video engine — cached on your device for offline reuse"
+                title="Preparing local video engine (cached on your device for offline reuse)"
                 className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)]"
               >
                 <span className="w-2 h-2 rounded-full bg-[var(--stator-info)] animate-pulse" aria-hidden="true" />
@@ -1288,7 +1299,9 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               </label>
             </div>
           ) : activeItem.typeCategory === 'image' && activeItem.previewUrl ? (
-            <div className="rounded-xl bg-[var(--stator-stage)] border border-[var(--stator-stage-border)] stator-surface-elevated p-3.5 sm:p-4">
+            <div className="relative rounded-xl bg-[var(--stator-stage)] border border-[var(--stator-stage-border)] specular-card p-3.5 sm:p-4 overflow-hidden">
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 stator-micro-grain" />
+              <div className="relative z-10">
               {compareMode === 'split' && activeItem.outputUrl ? (
                 <BeforeAfterSlider
                   originalUrl={activeItem.previewUrl}
@@ -1390,10 +1403,12 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                   onLocalHud={triggerHud}
                 />
               )}
+              </div>
             </div>
           ) : activeItem.typeCategory === 'video' && mediaObjectUrl ? (
             <div className="space-y-3">
-              <div className="relative rounded-xl bg-[var(--stator-stage)] border border-[var(--stator-stage-border)] overflow-hidden flex items-center justify-center min-h-[260px]">
+              <div className="relative rounded-xl bg-[var(--stator-stage)] border border-[var(--stator-stage-border)] specular-card overflow-hidden flex items-center justify-center min-h-[260px]">
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 stator-micro-grain" />
                 <div
                   className="relative w-full flex items-center justify-center overflow-hidden"
                   style={{
@@ -1657,8 +1672,27 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
             <section className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] stator-surface-elevated overflow-hidden">
               <div className="relative px-4 py-2.5 border-b border-[var(--stator-border)] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-xs font-medium text-[var(--stator-fg-muted)]">
-                    Batch Queue ({queue.length})
+                  <h2 className="text-xs font-medium text-[var(--stator-fg-muted)] inline-flex items-center gap-1.5">
+                    <span>
+                      Batch Queue (<AnimatedNumber value={queue.length} />)
+                    </span>
+                    {completedCount > 0 && (() => {
+                      const completedItems = queue.filter(
+                        (i) => i.status === 'completed' && typeof i.outputSizeBytes === 'number' && (i.sizeBytes || 0) > 0
+                      );
+                      const srcTotal = completedItems.reduce((acc, i) => acc + (i.sizeBytes || 0), 0);
+                      const outTotal = completedItems.reduce((acc, i) => acc + (i.outputSizeBytes || 0), 0);
+                      const savedBytes = Math.max(0, srcTotal - outTotal);
+                      const savedPct = srcTotal > 0 ? Math.round((savedBytes / srcTotal) * 100) : 0;
+                      const savedMb = savedBytes / (1024 * 1024);
+                      if (savedBytes <= 0) return null;
+                      return (
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--stator-success-soft)] text-[var(--stator-success)] font-mono text-[10px] tabular-nums">
+                          Saved <AnimatedNumber value={savedMb} format={(n) => `${n.toFixed(2)} MB`} /> (
+                          <AnimatedNumber value={savedPct} format={(n) => `-${Math.round(n)}%`} />)
+                        </span>
+                      );
+                    })()}
                   </h2>
 
                   {/* View Switcher: Contact Sheet vs Table */}
@@ -1807,33 +1841,42 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                       </span>
                     </span>
                   )}
-                  <button
+                  <motion.button
                     type="button"
+                    whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                    transition={STATOR_SPRING.tap}
                     onClick={() => {
                       playUiSound('tick');
                       onTogglePause();
                     }}
-                    className={`h-7 px-2.5 rounded border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-all active:scale-[0.97] ${
+                    className={`h-7 px-2.5 rounded border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                       isPaused
                         ? 'bg-[var(--stator-warning-soft)] border-[var(--stator-warning)]/40 text-[var(--stator-warning)]'
                         : 'bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border-[var(--stator-border-control)] text-[var(--stator-fg)]'
                     }`}
                   >
-                    {isPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                    <MorphIcon
+                      iconKey={isPaused ? 'play' : 'pause'}
+                      icon={isPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                    />
                     <span>{isPaused ? 'Resume' : 'Pause'}</span>
-                  </button>
+                  </motion.button>
                   {readyCount > 0 && (
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+                      transition={STATOR_SPRING.tap}
                       onClick={() => {
                         playUiSound('click');
                         onConvertAll();
                       }}
-                      className="h-7 px-3 rounded bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-all active:scale-[0.98]"
+                      className="h-7 px-3 rounded bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
                     >
                       <Zap className="w-3 h-3 fill-current" />
-                      <span>Convert All ({readyCount})</span>
-                    </button>
+                      <span>
+                        Convert All (<AnimatedNumber value={readyCount} />)
+                      </span>
+                    </motion.button>
                   )}
                 </div>
 
@@ -1916,14 +1959,27 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                   onRemoveItem={onRemoveItem}
                 />
               ) : (
-              <div className="divide-y divide-[var(--stator-border)]">
+              <Reorder.Group
+                axis="y"
+                values={queue}
+                onReorder={(next) => {
+                  if (onReorderQueue) {
+                    onReorderQueue(next);
+                  }
+                }}
+                className="divide-y divide-[var(--stator-border)]"
+              >
                 {queue.map((item, idx) => {
                   const isActiveRow = activeItem?.id === item.id;
                   const isBulkHighlighted = bulkFeedback?.category === item.typeCategory;
                   const formats = TARGET_FORMAT_OPTIONS[item.typeCategory] || [];
                   return (
-                    <div
+                    <Reorder.Item
                       key={item.id}
+                      value={item}
+                      dragListener={Boolean(onReorderQueue) && queue.length > 1 && !reducedMotion}
+                      layout={reducedMotion ? undefined : 'position'}
+                      transition={STATOR_SPRING.reorder}
                       className={`px-4 py-2.5 flex items-center justify-between gap-3 transition-colors duration-300 ${
                         isBulkHighlighted
                           ? 'bg-[var(--stator-success-soft)]'
@@ -1932,6 +1988,15 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                           : 'hover:bg-[var(--stator-surface-2)]/50'
                       }`}
                     >
+                      {queue.length > 1 && onReorderQueue && (
+                        <span
+                          aria-hidden="true"
+                          title="Drag to reorder queue"
+                          className="text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] cursor-grab active:cursor-grabbing shrink-0"
+                        >
+                          <GripVertical className="w-3.5 h-3.5" />
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => onSelectActiveItem(item.id)}
@@ -2008,10 +2073,10 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                    </div>
+                    </Reorder.Item>
                   );
                 })}
-              </div>
+              </Reorder.Group>
               )}
               </TabPanelTransition>
             </section>
@@ -2284,6 +2349,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
                   }}
                   onOpenInGifStudio={onOpenInGifStudio}
                   onToast={onToast}
+                  onShowUndoToast={onShowUndoToast}
                 />
               </div>
             </motion.div>
@@ -2355,6 +2421,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               }}
               onOpenInGifStudio={onOpenInGifStudio}
               onToast={onToast}
+              onShowUndoToast={onShowUndoToast}
             />
           </div>
         </motion.aside>

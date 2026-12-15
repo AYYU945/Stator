@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { motion } from 'motion/react';
 import {
   CheckSquare,
   Square,
@@ -19,6 +20,7 @@ import {
   TARGET_FORMAT_OPTIONS,
 } from '../../types/queue.ts';
 import { estimateOutputSize } from '../../lib/studioFeedback.ts';
+import { STATOR_SPRING, useStatorReducedMotion } from '../../lib/motion.ts';
 import { AnimatedCheckmark, ProgressBar } from '../ui/Primitives.tsx';
 
 export interface BatchContactSheetProps {
@@ -54,6 +56,7 @@ export const BatchContactSheet: React.FC<BatchContactSheetProps> = ({
   onStartConversion,
   onRemoveItem,
 }) => {
+  const reducedMotion = useStatorReducedMotion();
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedItems = useMemo(
     () => queue.filter((item) => selectedSet.has(item.id)),
@@ -174,8 +177,10 @@ export const BatchContactSheet: React.FC<BatchContactSheetProps> = ({
             item.typeCategory === 'image' ? item.outputUrl || item.previewUrl : undefined;
 
           return (
-            <div
+            <motion.div
               key={item.id}
+              layout={reducedMotion ? false : 'position'}
+              transition={STATOR_SPRING.reorder}
               data-contact-card={item.id}
               className={`group rounded-xl border bg-[var(--stator-surface)] overflow-hidden transition-colors flex flex-col ${
                 isActive
@@ -347,7 +352,7 @@ export const BatchContactSheet: React.FC<BatchContactSheetProps> = ({
                   </div>
                 </div>
               </div>
-            </div>
+            </motion.div>
           );
         })}
       </div>

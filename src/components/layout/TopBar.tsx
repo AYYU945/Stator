@@ -16,12 +16,15 @@ import {
   History,
   Keyboard,
   RotateCcw,
+  Loader2,
+  Shield,
+  CircleDot,
 } from 'lucide-react';
 import { ThemeMode } from '../../lib/theme.ts';
-import { STATOR_SPRING, STATOR_TRANSITION } from '../../lib/motion.ts';
+import { REDUCED_FADE, STATOR_SPRING, STATOR_TRANSITION, useStatorReducedMotion } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { PWAInstallButton } from '../PWAInstallButton.tsx';
-import { AnimatedCheckmark } from '../ui/Primitives.tsx';
+import { AnimatedCheckmark, Kbd, MorphIcon } from '../ui/Primitives.tsx';
 import { ErrorShakeBox, NumberRoll, useScrollPast } from '../ui/MotionPrimitives.tsx';
 
 export interface EditHistoryStepView {
@@ -116,6 +119,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onThemeChange,
   onOpenMobileSidebar,
 }) => {
+  const reducedMotion = useStatorReducedMotion();
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(projectName || '');
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -191,8 +195,8 @@ export const TopBar: React.FC<TopBarProps> = ({
       initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={STATOR_TRANSITION.view}
-      className={`h-14 w-full border-b border-[var(--stator-border)] px-3.5 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-20 shrink-0 transition-[background-color,box-shadow,backdrop-filter] duration-200 ${
-        isScrolled ? 'stator-navbar-scrolled' : 'bg-[var(--stator-surface)]'
+      className={`h-14 w-full border-b border-[var(--stator-border)] px-3.5 sm:px-5 flex items-center justify-between gap-3 sticky top-0 z-20 shrink-0 transition-[background-color,box-shadow] duration-200 ${
+        isScrolled ? 'stator-navbar-scrolled' : 'bg-[var(--stator-shell)]'
       }`}
     >
       {/* Left: Mobile drawer + Unified Workspace Breadcrumb Trail */}
@@ -245,7 +249,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     autoFocus
                     aria-label="Project name"
                     aria-invalid={Boolean(renameError)}
-                    className={`h-7 px-2 rounded-md bg-[var(--stator-surface-2)] border text-xs font-semibold text-[var(--stator-fg)] w-40 sm:w-56 transition-colors ${
+                    className={`h-7 px-2 rounded-md bg-[var(--stator-surface-2)] stator-well border text-xs font-semibold text-[var(--stator-fg)] w-40 sm:w-56 transition-colors ${
                       renameError
                         ? 'border-[var(--stator-danger)]'
                         : 'border-[var(--stator-border-control)]'
@@ -295,7 +299,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               aria-live="polite"
               title={
                 saveStatus === 'ephemeral'
-                  ? 'Private session — files and project state are not saved to browser storage'
+                  ? 'Private session: files and project state are not saved to browser storage'
                   : saveStatus === 'saving'
                   ? 'Saving changes locally to browser storage'
                   : saveStatus === 'unsaved'
@@ -305,29 +309,28 @@ export const TopBar: React.FC<TopBarProps> = ({
               className="hidden md:inline-flex items-center whitespace-nowrap shrink-0 text-xs text-[var(--stator-fg-muted)] ml-1"
             >
               <span className="mr-1.5 opacity-60">·</span>
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={saveStatus}
-                  initial={{ opacity: 0, y: 2 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -2 }}
-                  transition={STATOR_TRANSITION.micro}
-                  className="inline-flex items-center gap-1"
-                >
-                  {saveStatus === 'saved' && (
+              <span className="inline-flex items-center gap-1.5">
+                <MorphIcon iconKey={saveStatus} className="w-3.5 h-3.5">
+                  {saveStatus === 'saved' ? (
                     <AnimatedCheckmark className="w-3 h-3 text-[var(--stator-success)]" />
+                  ) : saveStatus === 'saving' ? (
+                    <Loader2 className="w-3 h-3 animate-spin text-[var(--stator-fg-muted)]" />
+                  ) : saveStatus === 'ephemeral' ? (
+                    <Shield className="w-3 h-3 text-[var(--stator-fg-muted)]" />
+                  ) : (
+                    <CircleDot className="w-3 h-3 text-[var(--stator-warning)]" />
                   )}
-                  <span>
-                    {saveStatus === 'ephemeral'
-                      ? 'Private session'
-                      : saveStatus === 'saving'
-                      ? 'Saving…'
-                      : saveStatus === 'unsaved'
-                      ? 'Unsaved edits'
-                      : 'Saved'}
-                  </span>
-                </motion.span>
-              </AnimatePresence>
+                </MorphIcon>
+                <span>
+                  {saveStatus === 'ephemeral'
+                    ? 'Private session'
+                    : saveStatus === 'saving'
+                    ? 'Saving…'
+                    : saveStatus === 'unsaved'
+                    ? 'Unsaved edits'
+                    : 'Saved'}
+                </span>
+              </span>
             </div>
           </nav>
         ) : workspaceTrail ? (
@@ -434,10 +437,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               <AnimatePresence>
                 {historyOpen && (
                   <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.98 }}
-                    transition={STATOR_SPRING.tactile}
+                    initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, height: 0, scale: 0.98 }}
+                    animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, height: 'auto', scale: 1 }}
+                    exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4, height: 0, scale: 0.98 }}
+                    transition={reducedMotion ? REDUCED_FADE : STATOR_SPRING.panel}
                     className="absolute right-0 top-10 z-50 w-72 rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border-strong)] stator-surface-floating overflow-hidden"
                   >
                     <div className="px-3.5 py-2.5 border-b border-[var(--stator-border)] flex items-center justify-between">
@@ -619,73 +622,77 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
-        <button
+        <motion.button
           type="button"
+          whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+          transition={STATOR_SPRING.tap}
           onClick={() => {
             playUiSound('tick');
             onOpenCommandPalette();
           }}
           title="Command Palette (Ctrl/Cmd+K)"
           aria-label="Open Command Palette"
-          className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] stator-surface-elevated text-xs font-mono text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] inline-flex items-center gap-1 transition-all active:scale-[0.98] cursor-pointer"
+          className="h-8 px-2 rounded-md bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] stator-well text-xs text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
         >
-          <Command className="w-3 h-3" />
-          <span className="hidden sm:inline">K</span>
-        </button>
+          <Command className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} />
+          <span className="hidden xl:inline text-[11px] font-medium text-[var(--stator-fg-muted)]">
+            Commands
+          </span>
+          <span className="hidden sm:inline-flex">
+            <Kbd size="xs">⌘K</Kbd>
+          </span>
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
+          whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+          transition={STATOR_SPRING.tap}
           onClick={toggleLightDark}
           title={isDark ? 'Switch to Soft Ivory (Light)' : 'Switch to Graphite Black (Dark)'}
           aria-label={isDark ? 'Switch to Light theme' : 'Switch to Dark theme'}
-          className="h-8 px-2.5 rounded-lg bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] stator-surface-elevated text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer overflow-hidden"
+          className="h-8 px-2.5 rounded-md bg-[var(--stator-surface)] hover:bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] stator-surface-elevated text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 transition-colors cursor-pointer overflow-hidden"
         >
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.span
-              key={isDark ? 'sun' : 'moon'}
-              initial={{ opacity: 0, rotate: -35, scale: 0.75 }}
-              animate={{ opacity: 1, rotate: 0, scale: 1 }}
-              exit={{ opacity: 0, rotate: 35, scale: 0.75 }}
-              transition={STATOR_TRANSITION.micro}
-              className="inline-flex items-center justify-center"
-            >
-              {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            </motion.span>
-          </AnimatePresence>
+          <MorphIcon iconKey={isDark ? 'sun' : 'moon'} className="w-3.5 h-3.5">
+            {isDark ? <Sun className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Moon className="w-3.5 h-3.5" strokeWidth={1.5} />}
+          </MorphIcon>
           <span className="hidden md:inline">{isDark ? 'Light' : 'Dark'}</span>
-        </button>
+        </motion.button>
 
         {isHomeView && (
-          <button
+          <motion.button
             type="button"
+            whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+            transition={STATOR_SPRING.tap}
             onClick={() => {
               playUiSound('tick');
               onOpenNewProjectModal();
             }}
-            className="lg:hidden h-8 px-3 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
+            className="lg:hidden h-8 px-3 rounded-md stator-btn-primary border text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
             <span>New</span>
-          </button>
+          </motion.button>
         )}
 
         {showContextualExport && (
-          <button
+          <motion.button
             type="button"
+            whileTap={reducedMotion ? undefined : { scale: 0.97 }}
+            transition={STATOR_SPRING.tap}
             onClick={() => {
               playUiSound('tick');
               onOpenExportCenter();
             }}
-            className="h-8 px-3 sm:px-3.5 rounded-lg bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] stator-surface-elevated text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-all active:scale-[0.98]"
+            className="h-8 px-3 sm:px-3.5 rounded-md stator-btn-primary border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
             <span>Export</span>
             {activeCount > 0 && (
               <span className="font-mono tabular-nums text-[11px] opacity-80">
                 (<NumberRoll value={activeCount} />)
               </span>
             )}
-          </button>
+          </motion.button>
         )}
       </div>
     </motion.header>
