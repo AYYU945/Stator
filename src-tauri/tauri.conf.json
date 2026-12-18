@@ -39,7 +39,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMxODVFQjgwNEE2QjBCNEMKUldSTUMydEtnT3VGTVRKdk54MmlEV25SWXBnNU1leUszTG1LYXBaQTFybE5yWFpQcTVUNU02RmMK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJBRkQzQzNENDNENjg3RTQKUldUa2g5WkRQVHo5dXViazJNdGN3UUN1TjMvaUYybjJHUDU4RXVscjFqOUZJUGw0T3ZWTFZkWTcK",
       "endpoints": [
         "https://github.com/AYYU945/Stator/releases/latest/download/latest.json"
       ]
