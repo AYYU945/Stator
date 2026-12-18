@@ -383,7 +383,7 @@ fn pick_recommended_encoder(hw: &[String]) -> String {
 }
 
 #[derive(Default)]
-struct ProgressAccumulator {
+pub struct ProgressAccumulator {
     fps: f64,
     speed: String,
     out_time_ms: u64,
