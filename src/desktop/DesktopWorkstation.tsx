@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Columns2,
   Copy,
+  Download,
   FileCode2,
   Film,
   FolderOpen,
@@ -32,17 +33,21 @@ import {
   AgentActivityPayload,
   AgentHandoffPending,
   DesktopDiagnostics,
+  DesktopUpdateCheckResult,
+  DesktopUpdateProgress,
   FfmpegProgressEvent,
   LocalDirectoryEntry,
   McpClientStatus,
   buildOutputPathPreview,
   cancelFfmpegJob,
+  checkForDesktopUpdate,
   detectMcpClients,
   formatBytesCompact,
   formatProgressSummary,
   getAgentActivity,
   getDesktopDiagnostics,
   getDesktopWindowControls,
+  installDesktopUpdate,
   isDesktopRuntime,
   isMacDesktop,
   pickExportDirectory,
@@ -216,8 +221,13 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     previewMode ? PREVIEW_MCP_CLIENTS : []
   );
 
-  // Context menu + toast
+  // Context menu + toast + manual updater dialog (never auto-checks on startup)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [updaterOpen, setUpdaterOpen] = useState(false);
+  const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'error'>('idle');
+  const [updateInfo, setUpdateInfo] = useState<DesktopUpdateCheckResult | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<DesktopUpdateProgress | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -614,8 +624,51 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     return list;
   }, [diagnostics]);
 
+  const handleCheckUpdates = useCallback(async () => {
+    setUpdaterOpen(true);
+    setUpdateError(null);
+    setUpdateProgress(null);
+    setUpdateState('checking');
+    if (previewMode) {
+      setUpdateInfo({
+        available: false,
+        version: null,
+        currentVersion: diagnostics?.appVersion ?? '2.1.1',
+        body: null,
+        date: null,
+      });
+      setUpdateState('up-to-date');
+      return;
+    }
+    try {
+      const res = await checkForDesktopUpdate();
+      setUpdateInfo(res);
+      setUpdateState(res.available ? 'available' : 'up-to-date');
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+      setUpdateState('error');
+    }
+  }, [diagnostics?.appVersion, previewMode]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    setUpdateError(null);
+    setUpdateState('downloading');
+    if (previewMode) {
+      showToast('Preview mode: signed updater install disabled');
+      setUpdateState('up-to-date');
+      return;
+    }
+    try {
+      await installDesktopUpdate((p) => setUpdateProgress(p));
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : String(err));
+      setUpdateState('error');
+    }
+  }, [previewMode, showToast]);
+
   const commandItems = useMemo(
     () => [
+      { label: 'Check for Updates', run: () => void handleCheckUpdates() },
       { label: 'Open Folder in Library', run: () => void handleOpenFolder() },
       { label: 'Switch to Library', run: () => setMode('library') },
       { label: 'Switch to Edit', run: () => setMode('edit') },
@@ -647,7 +700,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
       },
       { label: 'Run Native FFmpeg Export', run: () => void handleRunExport() },
     ],
-    [cliCommandPreview, handleOpenFolder, onToggleTheme, showToast]
+    [cliCommandPreview, handleCheckUpdates, handleOpenFolder, onToggleTheme, showToast]
   );
 
   const visibleCommands = useMemo(() => {
@@ -698,7 +751,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
           <span className="w-2.5 h-2.5 bg-[var(--stator-fg)] inline-block" aria-hidden="true" />
           <span className="text-xs font-semibold tracking-tight">Stator</span>
           <span className="font-mono text-[10px] text-[var(--stator-fg-subtle)]">
-            v{diagnostics?.appVersion ?? '2.1.0'}
+            v{diagnostics?.appVersion ?? '2.1.1'}
           </span>
         </div>
 
@@ -771,6 +824,16 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
               }`}
             />
             <span className="font-mono text-[10px] tabular-nums">{agentStatusText}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCheckUpdates()}
+            title="Check for Updates"
+            aria-label="Check for Updates"
+            className="h-full w-9 inline-flex items-center justify-center border-l border-[var(--stator-border)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
           </button>
 
           <button
@@ -1690,6 +1753,114 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                   <Check className="w-3 h-3 opacity-0" />
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Software Update Dialog */}
+      {updaterOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
+          onClick={() => {
+            if (updateState !== 'downloading') setUpdaterOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-label="Software Updates"
+            onClick={(e) => e.stopPropagation()}
+            className="w-[420px] max-w-[92vw] border border-[var(--stator-border-strong)] bg-[var(--stator-surface)] stator-modal-sheet p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--stator-border)] pb-2">
+              <div>
+                <h2 className="text-xs font-semibold text-[var(--stator-fg)]">Software Updates</h2>
+                <p className="font-mono text-[10px] text-[var(--stator-fg-subtle)] mt-0.5 tabular-nums">
+                  Current version: v{diagnostics?.appVersion ?? '2.1.1'}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close updates dialog"
+                disabled={updateState === 'downloading'}
+                onClick={() => setUpdaterOpen(false)}
+                className="p-1 text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="text-xs text-[var(--stator-fg-muted)] space-y-2">
+              {updateState === 'idle' && (
+                <p>Updates are manual only. Stator never checks in the background.</p>
+              )}
+              {updateState === 'checking' && (
+                <p className="font-mono text-[11px]">Checking signed release feed...</p>
+              )}
+              {updateState === 'up-to-date' && (
+                <p className="text-[var(--stator-success)] font-medium">
+                  Up to date (v{diagnostics?.appVersion ?? '2.1.1'}).
+                </p>
+              )}
+              {updateState === 'available' && updateInfo && (
+                <div className="space-y-2">
+                  <p className="text-[var(--stator-fg)] font-medium">
+                    Update available: v{updateInfo.version}
+                  </p>
+                  {updateInfo.body && (
+                    <pre className="max-h-36 overflow-auto border border-[var(--stator-border)] bg-[var(--stator-canvas)] p-2 font-mono text-[10px] whitespace-pre-wrap text-[var(--stator-fg-muted)]">
+                      {updateInfo.body}
+                    </pre>
+                  )}
+                </div>
+              )}
+              {updateState === 'downloading' && (
+                <div className="space-y-1.5">
+                  <div className="flex justify-between font-mono text-[10px] tabular-nums">
+                    <span>
+                      {updateProgress?.phase === 'installing'
+                        ? 'Installing verified update...'
+                        : 'Downloading signed update...'}
+                    </span>
+                    <span>
+                      {updateProgress?.percent !== null && updateProgress?.percent !== undefined
+                        ? `${Math.round(updateProgress.percent)}%`
+                        : formatBytesCompact(updateProgress?.downloadedBytes ?? 0)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 bg-[var(--stator-surface-2)] overflow-hidden">
+                    <div
+                      className="h-full bg-[var(--stator-fg)] transition-[width] duration-150"
+                      style={{ width: `${clamp(updateProgress?.percent ?? 15, 0, 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+              {updateState === 'error' && updateError && (
+                <div className="border border-[var(--stator-danger)]/35 bg-[var(--stator-danger-soft)] p-2 font-mono text-[10px] text-[var(--stator-danger)] break-words">
+                  {updateError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--stator-border)]">
+              <button
+                type="button"
+                disabled={updateState === 'checking' || updateState === 'downloading'}
+                onClick={() => void handleCheckUpdates()}
+                className="border border-[var(--stator-border-control)] bg-[var(--stator-surface)] px-2.5 py-1 text-xs text-[var(--stator-fg)] rounded-sm cursor-pointer hover:bg-[var(--stator-surface-2)] disabled:opacity-50"
+              >
+                Check for Updates
+              </button>
+              {updateState === 'available' && (
+                <button
+                  type="button"
+                  onClick={() => void handleInstallUpdate()}
+                  className="border border-[var(--stator-cta-bg)] bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] px-2.5 py-1 text-xs font-medium rounded-sm cursor-pointer hover:opacity-90"
+                >
+                  Install &amp; Restart
+                </button>
+              )}
             </div>
           </div>
         </div>

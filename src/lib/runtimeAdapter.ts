@@ -512,6 +512,100 @@ export async function completeAgentHandoff(request: {
   });
 }
 
+export interface DesktopUpdateCheckResult {
+  available: boolean;
+  version: string | null;
+  currentVersion: string | null;
+  body: string | null;
+  date: string | null;
+}
+
+export interface DesktopUpdateProgress {
+  phase: 'started' | 'downloading' | 'installing';
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+}
+
+interface PendingUpdateHandle {
+  downloadAndInstall: (
+    onEvent?: (event: {
+      event: 'Started' | 'Progress' | 'Finished';
+      data?: { contentLength?: number; chunkLength?: number };
+    }) => void
+  ) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+let pendingDesktopUpdate: PendingUpdateHandle | null = null;
+
+/** Manual-only signed update check. Never called automatically on startup. */
+export async function checkForDesktopUpdate(): Promise<DesktopUpdateCheckResult> {
+  if (!isDesktopRuntime()) {
+    return {
+      available: false,
+      version: null,
+      currentVersion: null,
+      body: null,
+      date: null,
+    };
+  }
+  if (pendingDesktopUpdate) {
+    await pendingDesktopUpdate.close().catch(() => {});
+    pendingDesktopUpdate = null;
+  }
+  const { check } = await import('@tauri-apps/plugin-updater');
+  const update = await check();
+  if (!update) {
+    return {
+      available: false,
+      version: null,
+      currentVersion: null,
+      body: null,
+      date: null,
+    };
+  }
+  pendingDesktopUpdate = update as unknown as PendingUpdateHandle;
+  return {
+    available: true,
+    version: update.version,
+    currentVersion: update.currentVersion,
+    body: update.body ?? null,
+    date: update.date ?? null,
+  };
+}
+
+/** Downloads, verifies signature, installs pending update, and relaunches Stator Desktop. */
+export async function installDesktopUpdate(
+  onProgress?: (progress: DesktopUpdateProgress) => void
+): Promise<boolean> {
+  if (!isDesktopRuntime() || !pendingDesktopUpdate) return false;
+  const update = pendingDesktopUpdate;
+  let downloadedBytes = 0;
+  let totalBytes: number | null = null;
+
+  await update.downloadAndInstall((event) => {
+    if (event.event === 'Started') {
+      totalBytes = event.data?.contentLength ?? null;
+      onProgress?.({ phase: 'started', downloadedBytes: 0, totalBytes, percent: 0 });
+    } else if (event.event === 'Progress') {
+      downloadedBytes += event.data?.chunkLength ?? 0;
+      const percent =
+        totalBytes && totalBytes > 0
+          ? Math.min(100, (downloadedBytes / totalBytes) * 100)
+          : null;
+      onProgress?.({ phase: 'downloading', downloadedBytes, totalBytes, percent });
+    } else if (event.event === 'Finished') {
+      onProgress?.({ phase: 'installing', downloadedBytes, totalBytes, percent: 100 });
+    }
+  });
+
+  pendingDesktopUpdate = null;
+  const { relaunch } = await import('@tauri-apps/plugin-process');
+  await relaunch();
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Pure Desktop Workstation Formatters & Helpers
 // ---------------------------------------------------------------------------

@@ -59,7 +59,7 @@ function flagBool(flags: Record<string, string | boolean>, ...keys: string[]): b
 
 function usage(): string {
   return [
-    'stator v2.1.0 - Local media engineering CLI (zero uploads)',
+    'stator v2.1.1 - Local media engineering CLI (zero uploads)',
     '',
     'Commands:',
     '  doctor                                        Check Node, sharp/codecs, exifr, and ffmpeg',

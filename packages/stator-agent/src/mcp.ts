@@ -177,7 +177,7 @@ async function runTrackedTool<T>(
 export function createStatorMcpServer(): McpServer {
   const server = new McpServer({
     name: 'stator-mcp',
-    version: '2.1.0',
+    version: '2.1.1',
   });
 
   server.server.oninitialized = () => {

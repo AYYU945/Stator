@@ -4,6 +4,16 @@ All notable changes to Stator will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - 2026-12-18 - Manual Signed In-App Desktop Updater
+
+### Added
+* **Signed In-App Updates (`tauri-plugin-updater` + `tauri-plugin-process`):** Added `tauri-plugin-updater = "2.14.1"` and `tauri-plugin-process = "2.4.0"` with `updater:default` and `process:allow-restart` permissions, `bundle.createUpdaterArtifacts: true`, and the public minisign key configured in `src-tauri/tauri.conf.json`.
+* **Manual-Only Updater UI:** Added lazy-imported `checkForDesktopUpdate()` and `installDesktopUpdate(onProgress)` helpers in `src/lib/runtimeAdapter.ts` (strictly zero background network calls on startup) plus a **Check for Updates** button in the Desktop Workstation titlebar and `Ctrl+K` Command Palette with status, release notes, download progress bar, and **Install & Restart**.
+* **Signed Updater Artifacts in CI:** Passed `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets into `.github/workflows/release-desktop.yml` with `includeUpdaterJson: true`.
+
+### Changed
+* Synced version `2.1.1` across root `package.json`, `packages/stator-agent/package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
+
 ## [2.1.0] - 2026-12-18 - Native Desktop Workstation, Zero-Copy FFmpeg Streaming & Agents Control Center
 
 ### Added

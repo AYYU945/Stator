@@ -3,12 +3,14 @@ import {
   NATIVE_INPUT_PLACEHOLDER,
   NATIVE_OUTPUT_PLACEHOLDER,
   buildOutputPathPreview,
+  checkForDesktopUpdate,
   classifyMcpStatusLabel,
   exportFilesToDirectory,
   formatBytesCompact,
   formatFfmpegEta,
   formatProgressSummary,
   getDesktopDiagnostics,
+  installDesktopUpdate,
   isDesktopPreviewMode,
   isDesktopRuntime,
   openAgentHandoffFile,
@@ -120,5 +122,16 @@ describe('runtimeAdapter', () => {
     expect(
       buildOutputPathPreview('{dir}/out/{name}.{ext}', 'C:\\media\\clip.mov', 'mp4')
     ).toBe('C:/media/out/clip.mp4');
+  });
+
+  it('safely no-ops desktop updater helpers outside Tauri runtime', async () => {
+    expect(await checkForDesktopUpdate()).toEqual({
+      available: false,
+      version: null,
+      currentVersion: null,
+      body: null,
+      date: null,
+    });
+    expect(await installDesktopUpdate()).toBe(false);
   });
 });
