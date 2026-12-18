@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 import {
+  appendAgentEvent,
+  buildEventId,
+} from './telemetry.js';
+import {
   runDoctor,
   statorDesktopHandoff,
   statorExtractTokens,
@@ -55,7 +59,7 @@ function flagBool(flags: Record<string, string | boolean>, ...keys: string[]): b
 
 function usage(): string {
   return [
-    'stator v2.0.0 - Local media engineering CLI (zero uploads)',
+    'stator v2.1.0 - Local media engineering CLI (zero uploads)',
     '',
     'Commands:',
     '  doctor                                        Check Node, sharp/codecs, exifr, and ffmpeg',
@@ -97,6 +101,26 @@ async function main(): Promise<void> {
 
   const cmd = rawCmd.replace(/_/g, '-');
 
+  const startMs = Date.now();
+  const trackCli = (tool: string, status: 'completed' | 'failed', inputPaths: string[], outputPaths: string[], metrics: Record<string, unknown> | null, error?: string) => {
+    appendAgentEvent({
+      id: buildEventId(tool),
+      timestamp: new Date().toISOString(),
+      pid: process.pid,
+      clientName: 'stator-cli',
+      tool,
+      status,
+      durationMs: Date.now() - startMs,
+      workspaceDir: process.cwd(),
+      inputPaths,
+      outputPaths,
+      previewPath: outputPaths[0] ?? null,
+      metrics,
+      args: flags,
+      ...(error ? { error } : {}),
+    });
+  };
+
   switch (cmd) {
     case 'doctor': {
       const report = await runDoctor();
@@ -134,6 +158,12 @@ async function main(): Promise<void> {
           `  Strip: ${res.stripPath}`,
         ].join('\n')
       );
+      trackCli('stator_visual_qa', 'completed', [beforePath, afterPath], [res.stripPath], {
+        pass: res.pass,
+        psnrDb: res.psnrDb,
+        changedPct: res.changedPct,
+        regionCount: res.diffRegions.length,
+      });
       if (!res.pass) process.exitCode = 1;
       return;
     }
@@ -156,6 +186,10 @@ async function main(): Promise<void> {
           `  Meta:  ${res.metadataPath}`,
         ].join('\n')
       );
+      trackCli('stator_video_to_frames', 'completed', [videoPath], [res.contactSheetPath, res.metadataPath], {
+        keptFrameCount: res.keptFrameCount,
+        totalSampledFrames: res.totalSampledFrames,
+      });
       return;
     }
 
@@ -175,6 +209,12 @@ async function main(): Promise<void> {
           `  Saved vs original: WebP ${res.telemetry.savedPctWebp ?? 'n/a'}% | AVIF ${res.telemetry.savedPctAvif ?? 'n/a'}%`,
         ].join('\n')
       );
+      trackCli('stator_ship_web_assets', 'completed', [inputPath], [res.outDir], {
+        mode: res.mode,
+        iconCount: res.icons.length,
+        responsiveCount: res.responsive.length,
+        telemetry: res.telemetry,
+      });
       return;
     }
 
@@ -183,6 +223,10 @@ async function main(): Promise<void> {
       if (!imagePath) throw new Error('Required: --image <path>');
       const res = await statorExtractTokens({ imagePath, count: flagNum(flags, 'count') });
       emit(res, asJson, () => `${res.tailwindThemeCss}\nTokens: ${res.tokens.length} | WCAG pairs: ${res.wcagMatrix.length}`);
+      trackCli('stator_extract_tokens', 'completed', [imagePath], [], {
+        count: res.count,
+        tokens: res.tokens.map((t) => ({ token: t.token, hex: t.hex, oklchCss: t.oklchCss })),
+      });
       return;
     }
 
@@ -200,6 +244,12 @@ async function main(): Promise<void> {
       emit(res, asJson, () =>
         `EXIF Audit: scanned=${res.scannedCount}, dirty=${res.dirtyCount}, scrubbed=${res.scrubbedCount}, verifiedClean=${res.verifiedCleanCount}`
       );
+      trackCli('stator_scrub_exif', 'completed', [targetPath], [], {
+        scannedCount: res.scannedCount,
+        dirtyCount: res.dirtyCount,
+        scrubbedCount: res.scrubbedCount,
+        verifiedCleanCount: res.verifiedCleanCount,
+      });
       if (checkOnly && res.dirtyCount > 0) process.exitCode = 1;
       return;
     }
@@ -223,6 +273,9 @@ async function main(): Promise<void> {
       emit(res, asJson, () =>
         [`Handoff (${res.status}): ${res.handoffPath}`, `  Result: ${res.resultPath}`, `  ${res.instructions}`].join('\n')
       );
+      trackCli('stator_desktop_handoff', 'completed', [imagePath], [res.handoffPath, res.resultPath], {
+        status: res.status,
+      });
       if (res.status === 'timeout') process.exitCode = 1;
       return;
     }

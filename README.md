@@ -6,7 +6,7 @@
 
 Convert, compress, trim, color-grade, annotate, vectorize, master, inspect, and sign video, audio, images, animated GIFs, SVGs, and PDFs strictly on your own hardware.
 
-[![Release](https://img.shields.io/badge/release-v2.0.0-18181B?style=flat-square)](https://github.com/AYYU945/Stator/releases)
+[![Release](https://img.shields.io/badge/release-v2.1.0-18181B?style=flat-square)](https://github.com/AYYU945/Stator/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/AYYU945/Stator/ci.yml?branch=main&style=flat-square&label=CI&color=18181B)](https://github.com/AYYU945/Stator/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-18181B?style=flat-square)](./LICENSE)
 [![Network Egress](https://img.shields.io/badge/network_egress-0_bytes-18181B?style=flat-square)](#security--zero-egress-architecture)
@@ -27,7 +27,7 @@ Stator is an open-source, local-first creative workstation and media engineering
 | Surface | Runtime | Best For |
 | --- | --- | --- |
 | **Web Studio (PWA)** | Browser (`WebCodecs` + local `WASM`) | Instant zero-install editing on any modern desktop or mobile browser, including offline PWA mode. |
-| **Desktop Studio** | Native Rust shell (`Tauri v2`) | Direct multi-file folder export (`write_batch_outputs`), native multi-core FFmpeg acceleration, and `.stator/handoff/` agent round-trips. |
+| **Desktop Studio** | Native Rust shell (`Tauri v2`) | Dedicated 4-zone `100vh` Media Workstation (`src/desktop/`), zero-copy FFmpeg streaming (`Channel<T>`) with GPU probing and PID cancel, direct folder export, and zero-daemon **Agents Control Center**. |
 | **Agent Companion** | Node CLI + `stdio` MCP (`stator-agent`) | Headless visual regression QA, video keyframe contact sheets, web asset packing, OKLCH token extraction, and EXIF scrubbing for Antigravity, Claude Code, and Codex. |
 
 ```mermaid
@@ -353,7 +353,7 @@ Stator/
 │   └── tauri.conf.json               # Strict zero-egress desktop CSP & bundle config
 ├── .gitattributes                    # Keeps public/wasm/** clean across Windows/POSIX
 ├── vite.config.ts                    # COOP/COEP headers, strict CSP, Workbox PWA & 404 fallback
-└── package.json                      # Root workspace config (v2.0.0)
+└── package.json                      # Root workspace config (v2.1.0)
 ```
 
 ---

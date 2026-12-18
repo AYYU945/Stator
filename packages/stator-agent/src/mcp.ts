@@ -3,6 +3,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import {
+  appendAgentEvent,
+  buildEventId,
+  getActiveSessionClientName,
+  getActiveSessionWorkspaceDir,
+  setActiveTool,
+  startSessionHeartbeat,
+} from './telemetry.js';
+import {
   statorDesktopHandoff,
   statorExtractTokens,
   statorScrubExif,
@@ -18,11 +26,168 @@ function textResult(data: unknown, isError = false) {
   };
 }
 
+function collectPaths(obj: Record<string, unknown> | null, keys: string[]): string[] {
+  if (!obj) return [];
+  const out: string[] = [];
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) out.push(val);
+  }
+  return out;
+}
+
+function pickPreviewPath(result: unknown): string | null {
+  if (!result || typeof result !== 'object') return null;
+  const r = result as Record<string, unknown>;
+  for (const key of ['stripPath', 'contactSheetPath', 'handoffPath', 'resultPath']) {
+    if (typeof r[key] === 'string' && r[key]) return r[key] as string;
+  }
+  return null;
+}
+
+function pickMetrics(tool: string, result: unknown): Record<string, unknown> | null {
+  if (!result || typeof result !== 'object') return null;
+  const r = result as Record<string, unknown>;
+  switch (tool) {
+    case 'stator_visual_qa':
+      return {
+        pass: r.pass,
+        psnrDb: r.psnrDb,
+        mse: r.mse,
+        changedPct: r.changedPct,
+        regionCount: Array.isArray(r.diffRegions) ? r.diffRegions.length : 0,
+      };
+    case 'stator_video_to_frames':
+      return {
+        keptFrameCount: r.keptFrameCount,
+        totalSampledFrames: r.totalSampledFrames,
+        sampleFps: r.sampleFps,
+      };
+    case 'stator_ship_web_assets':
+      return {
+        mode: r.mode,
+        iconCount: Array.isArray(r.icons) ? r.icons.length : 0,
+        responsiveCount: Array.isArray(r.responsive) ? r.responsive.length : 0,
+        telemetry: r.telemetry,
+      };
+    case 'stator_extract_tokens':
+      return {
+        count: r.count,
+        tokens: Array.isArray(r.tokens)
+          ? (r.tokens as Array<{ token?: string; hex?: string; oklchCss?: string }>).map((t) => ({
+              token: t.token,
+              hex: t.hex,
+              oklchCss: t.oklchCss,
+            }))
+          : [],
+        tailwindThemeCss: typeof r.tailwindThemeCss === 'string' ? r.tailwindThemeCss : undefined,
+      };
+    case 'stator_scrub_exif':
+      return {
+        scannedCount: r.scannedCount,
+        dirtyCount: r.dirtyCount,
+        scrubbedCount: r.scrubbedCount,
+        verifiedCleanCount: r.verifiedCleanCount,
+      };
+    case 'stator_desktop_handoff':
+      return {
+        status: r.status,
+        handoffPath: r.handoffPath,
+        resultPath: r.resultPath,
+      };
+    default:
+      return null;
+  }
+}
+
+async function runTrackedTool<T>(
+  tool: string,
+  args: Record<string, unknown>,
+  fn: () => Promise<T>
+) {
+  const id = buildEventId(tool);
+  const start = Date.now();
+  const clientName = getActiveSessionClientName();
+  const workspaceDir =
+    (typeof args.workspaceDir === 'string' && args.workspaceDir.trim()) ||
+    getActiveSessionWorkspaceDir();
+  const inputPaths = collectPaths(args, ['beforePath', 'afterPath', 'videoPath', 'inputPath', 'imagePath', 'targetPath']);
+
+  setActiveTool(tool);
+  appendAgentEvent({
+    id,
+    timestamp: new Date().toISOString(),
+    pid: process.pid,
+    clientName,
+    tool,
+    status: 'started',
+    durationMs: 0,
+    workspaceDir,
+    inputPaths,
+    outputPaths: [],
+    previewPath: null,
+    metrics: null,
+    args,
+  });
+
+  try {
+    const result = await fn();
+    const resObj = (result && typeof result === 'object' ? result : null) as Record<string, unknown> | null;
+    const outputPaths = collectPaths(resObj, ['stripPath', 'contactSheetPath', 'metadataPath', 'outDir', 'handoffPath', 'resultPath']);
+    appendAgentEvent({
+      id,
+      timestamp: new Date().toISOString(),
+      pid: process.pid,
+      clientName,
+      tool,
+      status: 'completed',
+      durationMs: Date.now() - start,
+      workspaceDir,
+      inputPaths,
+      outputPaths,
+      previewPath: pickPreviewPath(result),
+      metrics: pickMetrics(tool, result),
+      args,
+    });
+    return textResult(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    appendAgentEvent({
+      id,
+      timestamp: new Date().toISOString(),
+      pid: process.pid,
+      clientName,
+      tool,
+      status: 'failed',
+      durationMs: Date.now() - start,
+      workspaceDir,
+      inputPaths,
+      outputPaths: [],
+      previewPath: null,
+      metrics: null,
+      args,
+      error: message,
+    });
+    return textResult({ error: message }, true);
+  } finally {
+    setActiveTool(null);
+  }
+}
+
 export function createStatorMcpServer(): McpServer {
   const server = new McpServer({
     name: 'stator-mcp',
-    version: '2.0.0',
+    version: '2.1.0',
   });
+
+  server.server.oninitialized = () => {
+    const client = server.server.getClientVersion();
+    startSessionHeartbeat({
+      clientName: client?.name || 'mcp-client',
+      clientVersion: client?.version ?? null,
+      workspaceDir: process.cwd(),
+    });
+  };
 
   server.registerTool(
     'stator_visual_qa',
@@ -37,13 +202,7 @@ export function createStatorMcpServer(): McpServer {
         minPsnrDb: z.number().min(0).optional().describe('Pass threshold for PSNR in dB (default 32)'),
       },
     },
-    async (args) => {
-      try {
-        return textResult(await statorVisualQa(args));
-      } catch (err) {
-        return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
-      }
-    }
+    async (args) => runTrackedTool('stator_visual_qa', args, () => statorVisualQa(args))
   );
 
   server.registerTool(
@@ -59,13 +218,7 @@ export function createStatorMcpServer(): McpServer {
         sampleFps: z.number().min(0.5).max(30).optional().describe('Sampling fps (default 4)'),
       },
     },
-    async (args) => {
-      try {
-        return textResult(await statorVideoToFrames(args));
-      } catch (err) {
-        return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
-      }
-    }
+    async (args) => runTrackedTool('stator_video_to_frames', args, () => statorVideoToFrames(args))
   );
 
   server.registerTool(
@@ -79,13 +232,7 @@ export function createStatorMcpServer(): McpServer {
         mode: z.enum(['icons', 'responsive', 'all']).optional().describe('Asset pack mode (default all)'),
       },
     },
-    async (args) => {
-      try {
-        return textResult(await statorShipWebAssets(args));
-      } catch (err) {
-        return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
-      }
-    }
+    async (args) => runTrackedTool('stator_ship_web_assets', args, () => statorShipWebAssets(args))
   );
 
   server.registerTool(
@@ -98,13 +245,7 @@ export function createStatorMcpServer(): McpServer {
         count: z.number().int().min(2).max(12).optional().describe('Number of dominant swatches (default 6)'),
       },
     },
-    async (args) => {
-      try {
-        return textResult(await statorExtractTokens(args));
-      } catch (err) {
-        return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
-      }
-    }
+    async (args) => runTrackedTool('stator_extract_tokens', args, () => statorExtractTokens(args))
   );
 
   server.registerTool(
@@ -119,13 +260,7 @@ export function createStatorMcpServer(): McpServer {
         checkOnly: z.boolean().optional().describe('Inspect only without writing (default false)'),
       },
     },
-    async (args) => {
-      try {
-        return textResult(await statorScrubExif(args));
-      } catch (err) {
-        return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
-      }
-    }
+    async (args) => runTrackedTool('stator_scrub_exif', args, () => statorScrubExif(args))
   );
 
   server.registerTool(
@@ -141,13 +276,7 @@ export function createStatorMcpServer(): McpServer {
         timeoutSec: z.number().min(0).max(600).optional().describe('Seconds to wait for result.json (default 0 = return immediately)'),
       },
     },
-    async (args) => {
-      try {
-        return textResult(await statorDesktopHandoff(args));
-      } catch (err) {
-        return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
-      }
-    }
+    async (args) => runTrackedTool('stator_desktop_handoff', args, () => statorDesktopHandoff(args))
   );
 
   return server;

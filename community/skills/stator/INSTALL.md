@@ -14,7 +14,7 @@ Replace `<STATOR_REPO>` below with the absolute path to your local clone (for ex
 
 ## Antigravity App (`mcp_config.json`)
 
-Add `stator` to your Antigravity MCP configuration (`~/.gemini/antigravity/mcp_config.json`):
+Add `stator` to your Antigravity MCP configuration (`~/.gemini/config/mcp_config.json`, or `%USERPROFILE%\.gemini\config\mcp_config.json` on Windows):
 
 ```json
 {
@@ -31,13 +31,13 @@ Optionally copy or symlink `community/skills/stator` into your Antigravity skill
 
 ---
 
-## Claude Code (`claude mcp add`)
+## Claude Code (`~/.claude.json` / `claude mcp add`)
 
 ```bash
 claude mcp add stator -- node <STATOR_REPO>/packages/stator-agent/dist/mcp.js
 ```
 
-To install the skill globally for Claude Code:
+Or add `mcpServers.stator` inside `~/.claude.json`. To install the skill globally for Claude Code:
 
 ```bash
 cp -r community/skills/stator ~/.claude/skills/stator
@@ -45,7 +45,13 @@ cp -r community/skills/stator ~/.claude/skills/stator
 
 ---
 
-## Codex (`~/.codex/config.toml`)
+## OpenAI Codex (`~/.codex/config.toml` / `codex mcp add`)
+
+```bash
+codex mcp add stator -- node <STATOR_REPO>/packages/stator-agent/dist/mcp.js
+```
+
+Or add manually to `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.stator]

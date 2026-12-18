@@ -1,17 +1,35 @@
+use notify::{Event, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
-
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
-
-#[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_window_state::StateFlags;
 
 const INPUT_PLACEHOLDER: &str = "__STATOR_INPUT__";
 const OUTPUT_PLACEHOLDER: &str = "__STATOR_OUTPUT__";
+const HARDWARE_ENCODER_CANDIDATES: &[&str] = &[
+    "h264_nvenc",
+    "h264_qsv",
+    "h264_amf",
+    "h264_videotoolbox",
+];
+const SUPPORTED_LOCAL_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "avif", "heic", "heif", "gif", "svg", "bmp", "tiff", "tif",
+    "mp4", "mov", "mkv", "webm", "avi", "m4v", "json",
+];
+
+#[derive(Default)]
+pub struct FfmpegJobState(pub Arc<Mutex<HashMap<String, u32>>>);
+
+#[derive(Default)]
+pub struct AgentWatcherState(pub Mutex<Option<notify::RecommendedWatcher>>);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +41,8 @@ pub struct DesktopDiagnostics {
     pub native_ffmpeg_available: bool,
     pub native_ffmpeg_path: Option<String>,
     pub native_ffmpeg_version: Option<String>,
+    pub hardware_encoders: Vec<String>,
+    pub recommended_encoder: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +75,47 @@ pub struct NativeFfmpegResult {
     pub output_bytes: Vec<u8>,
     pub elapsed_ms: u64,
     pub stderr_tail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeFfmpegPathRequest {
+    pub job_id: String,
+    pub input_path: String,
+    pub output_path: String,
+    pub args: Vec<String>,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FfmpegProgressEvent {
+    pub job_id: String,
+    pub fps: f64,
+    pub speed: String,
+    pub out_time_ms: u64,
+    pub percent: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeFfmpegPathResult {
+    pub output_path: String,
+    pub output_bytes_len: u64,
+    pub elapsed_ms: u64,
+    pub command_line: String,
+    pub stderr_tail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalDirectoryEntry {
+    pub path: String,
+    pub name: String,
+    pub ext: String,
+    pub size_bytes: u64,
+    pub modified_ms: u64,
+    pub has_exif_header: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -105,9 +166,64 @@ pub struct CompleteHandoffResponse {
     pub output_path: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSessionInfo {
+    pub pid: u32,
+    pub client_name: String,
+    pub client_version: Option<String>,
+    pub workspace_dir: Option<String>,
+    pub started_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub active_tool: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentActivityPayload {
+    pub state_dir: String,
+    pub sessions: Vec<AgentSessionInfo>,
+    pub events: Vec<serde_json::Value>,
+    pub pending_handoffs: Vec<AgentHandoffPending>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpClientStatus {
+    pub id: String,
+    pub name: String,
+    pub config_path: String,
+    pub status: String,
+    pub configured_entry: Option<serde_json::Value>,
+    pub issue_reason: Option<String>,
+    pub manual_command: String,
+    pub manual_snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectMcpClientRequest {
+    pub client_id: String,
+    pub mcp_script_path: String,
+    pub node_binary: Option<String>,
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectMcpClientResponse {
+    pub config_path: String,
+    pub backup_path: Option<String>,
+    pub preview_diff: String,
+    pub will_create_file: bool,
+    pub status: String,
+}
+
 fn configure_hidden_command(cmd: &mut Command) {
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let _ = cmd;
@@ -142,9 +258,35 @@ pub fn validate_safe_extension(ext: &str) -> Result<String, String> {
     Ok(clean)
 }
 
+fn validate_local_media_path(raw: &str, label: &str) -> Result<PathBuf, String> {
+    const BLOCKED_PROTOCOLS: &[&str] = &[
+        "http://", "https://", "ftp://", "file:", "pipe:", "concat:", "subfile:",
+    ];
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{label} cannot be empty."));
+    }
+    if trimmed.contains('\0') {
+        return Err(format!("NUL byte rejected in {label}."));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    for proto in BLOCKED_PROTOCOLS {
+        if lower.contains(proto) {
+            return Err(format!("Protocol rejected in {label}: {trimmed}"));
+        }
+    }
+    let p = PathBuf::from(trimmed);
+    if p.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(format!("Path traversal rejected in {label}: {trimmed}"));
+    }
+    Ok(p)
+}
+
 /// Rejects unsafe FFmpeg arguments (protocol URLs, shell meta, or arbitrary host paths).
 pub fn validate_ffmpeg_args(args: &[String]) -> Result<(), String> {
-    const BLOCKED_PROTOCOLS: &[&str] = &["http://", "https://", "ftp://", "file:", "pipe:", "concat:", "subfile:"];
+    const BLOCKED_PROTOCOLS: &[&str] = &[
+        "http://", "https://", "ftp://", "file:", "pipe:", "concat:", "subfile:",
+    ];
     for arg in args {
         if arg.contains('\0') {
             return Err("NUL byte rejected in ffmpeg argument.".to_string());
@@ -152,19 +294,22 @@ pub fn validate_ffmpeg_args(args: &[String]) -> Result<(), String> {
         let lower = arg.to_ascii_lowercase();
         for proto in BLOCKED_PROTOCOLS {
             if lower.contains(proto) {
-                return Err(format!("Network or stream protocol rejected in ffmpeg args: {arg}"));
+                return Err(format!(
+                    "Network or stream protocol rejected in ffmpeg args: {arg}"
+                ));
             }
         }
         if arg.contains("..") && (arg.contains('/') || arg.contains('\\')) {
             return Err(format!("Path traversal rejected in ffmpeg argument: {arg}"));
         }
-        // Only allow placeholders for absolute/relative host file paths when passed via `-i`
         if arg == INPUT_PLACEHOLDER || arg == OUTPUT_PLACEHOLDER {
             continue;
         }
         let path_candidate = Path::new(arg);
         if path_candidate.is_absolute() && arg != "/dev/null" {
-            return Err(format!("Absolute host paths are not permitted in ffmpeg args: {arg}"));
+            return Err(format!(
+                "Absolute host paths are not permitted in ffmpeg args: {arg}"
+            ));
         }
     }
     Ok(())
@@ -175,7 +320,11 @@ fn find_native_ffmpeg() -> (Option<String>, Option<String>) {
         let mut list = vec![PathBuf::from("ffmpeg")];
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
-                list.push(dir.join(if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" }));
+                list.push(dir.join(if cfg!(windows) {
+                    "ffmpeg.exe"
+                } else {
+                    "ffmpeg"
+                }));
             }
         }
         list
@@ -197,6 +346,572 @@ fn find_native_ffmpeg() -> (Option<String>, Option<String>) {
     (None, None)
 }
 
+fn probe_hardware_encoders(ffmpeg_path: &str) -> Vec<String> {
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.args(["-hide_banner", "-encoders"]);
+    configure_hidden_command(&mut cmd);
+    let Ok(output) = cmd.output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut found = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with('V') {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let _flags = parts.next();
+        if let Some(encoder_name) = parts.next() {
+            if HARDWARE_ENCODER_CANDIDATES.contains(&encoder_name)
+                && !found.iter().any(|e| e == encoder_name)
+            {
+                found.push(encoder_name.to_string());
+            }
+        }
+    }
+    found
+}
+
+fn pick_recommended_encoder(hw: &[String]) -> String {
+    hw.first()
+        .cloned()
+        .unwrap_or_else(|| "libx264".to_string())
+}
+
+#[derive(Default)]
+struct ProgressAccumulator {
+    fps: f64,
+    speed: String,
+    out_time_ms: u64,
+}
+
+/// Parses a single `ffmpeg -progress pipe:1` key=value line and emits an event on `progress=...`.
+pub fn parse_ffmpeg_progress_line(
+    line: &str,
+    job_id: &str,
+    duration_ms: Option<u64>,
+    state: &mut ProgressAccumulator,
+) -> Option<FfmpegProgressEvent> {
+    let trimmed = line.trim();
+    let (key, val) = trimmed.split_once('=')?;
+    match key {
+        "fps" => {
+            if let Ok(parsed) = val.trim().parse::<f64>() {
+                state.fps = parsed;
+            }
+        }
+        "speed" => {
+            state.speed = val.trim().to_string();
+        }
+        "out_time_us" => {
+            if let Ok(us) = val.trim().parse::<i64>() {
+                if us >= 0 {
+                    state.out_time_ms = (us as u64) / 1000;
+                }
+            }
+        }
+        "out_time_ms" => {
+            // Note: FFmpeg's `out_time_ms` field in `-progress` is actually microseconds.
+            if let Ok(us) = val.trim().parse::<i64>() {
+                if us >= 0 {
+                    state.out_time_ms = (us as u64) / 1000;
+                }
+            }
+        }
+        "out_time" => {
+            if let Some(ms) = parse_ffmpeg_timestamp_ms(val.trim()) {
+                state.out_time_ms = ms;
+            }
+        }
+        "progress" => {
+            let is_end = val.trim() == "end";
+            let percent = duration_ms.and_then(|dur| {
+                if dur == 0 {
+                    None
+                } else if is_end {
+                    Some(100.0)
+                } else {
+                    Some(((state.out_time_ms as f64 / dur as f64) * 100.0).clamp(0.0, 99.9))
+                }
+            });
+            return Some(FfmpegProgressEvent {
+                job_id: job_id.to_string(),
+                fps: state.fps,
+                speed: if state.speed.is_empty() {
+                    "0x".to_string()
+                } else {
+                    state.speed.clone()
+                },
+                out_time_ms: state.out_time_ms,
+                percent,
+            });
+        }
+        _ => {}
+    }
+    None
+}
+
+fn parse_ffmpeg_timestamp_ms(ts: &str) -> Option<u64> {
+    let mut parts = ts.split(':');
+    let h: f64 = parts.next()?.parse().ok()?;
+    let m: f64 = parts.next()?.parse().ok()?;
+    let s: f64 = parts.next()?.parse().ok()?;
+    let total_ms = (h * 3600.0 + m * 60.0 + s) * 1000.0;
+    if total_ms.is_finite() && total_ms >= 0.0 {
+        Some(total_ms.round() as u64)
+    } else {
+        None
+    }
+}
+
+fn terminate_pid(pid: u32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        configure_hidden_command(&mut cmd);
+        let status = cmd
+            .status()
+            .map_err(|e| format!("Failed invoking taskkill for PID {pid}: {e}"))?;
+        if !status.success() {
+            return Err(format!("taskkill exited with status {status} for PID {pid}"));
+        }
+        return Ok(());
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let status = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .map_err(|e| format!("Failed invoking kill for PID {pid}: {e}"))?;
+        if !status.success() {
+            return Err(format!("kill exited with status {status} for PID {pid}"));
+        }
+        return Ok(());
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        Err(format!("Unsupported platform for canceling PID {pid}"))
+    }
+}
+
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("tasklist");
+        cmd.args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]);
+        configure_hidden_command(&mut cmd);
+        if let Ok(output) = cmd.output() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            return stdout.contains(&format!("\"{pid}\""));
+        }
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return Path::new(&format!("/proc/{pid}")).exists();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(output) = Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "pid="])
+            .output()
+        {
+            return output.status.success() && !String::from_utf8_lossy(&output.stdout).trim().is_empty();
+        }
+        return false;
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        false
+    }
+}
+
+fn peek_exif_header(path: &Path, ext: &str) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut buf = vec![0u8; 65536];
+    let Ok(n) = file.read(&mut buf) else {
+        return false;
+    };
+    let slice = &buf[..n];
+    match ext {
+        "jpg" | "jpeg" => {
+            if slice.len() < 4 || slice[0] != 0xFF || slice[1] != 0xD8 {
+                return false;
+            }
+            let mut i = 2usize;
+            while i + 4 <= slice.len() {
+                if slice[i] != 0xFF {
+                    i += 1;
+                    continue;
+                }
+                let marker = slice[i + 1];
+                if marker == 0xDA || marker == 0xD9 {
+                    break;
+                }
+                if marker == 0xD8 || (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+                    i += 2;
+                    continue;
+                }
+                let seg_len = u16::from_be_bytes([slice[i + 2], slice[i + 3]]) as usize;
+                if seg_len < 2 {
+                    break;
+                }
+                if marker == 0xE1 && i + 10 <= slice.len() && &slice[i + 4..i + 10] == b"Exif\0\0" {
+                    return true;
+                }
+                i += 2 + seg_len;
+            }
+            false
+        }
+        "png" => {
+            const PNG_SIG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+            if slice.len() < 16 || !slice.starts_with(PNG_SIG) {
+                return false;
+            }
+            let mut i = 8usize;
+            while i + 8 <= slice.len() {
+                let len = u32::from_be_bytes([slice[i], slice[i + 1], slice[i + 2], slice[i + 3]]) as usize;
+                let chunk_type = &slice[i + 4..i + 8];
+                if chunk_type == b"eXIf" {
+                    return true;
+                }
+                if chunk_type == b"IDAT" || chunk_type == b"IEND" {
+                    break;
+                }
+                let Some(next) = i.checked_add(12).and_then(|v| v.checked_add(len)) else {
+                    break;
+                };
+                i = next;
+            }
+            false
+        }
+        "webp" => {
+            slice.len() >= 16
+                && &slice[0..4] == b"RIFF"
+                && &slice[8..12] == b"WEBP"
+                && slice.windows(4).any(|w| w == b"EXIF")
+        }
+        _ => false,
+    }
+}
+
+fn resolve_home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(p) = std::env::var_os("USERPROFILE") {
+            return Some(PathBuf::from(p));
+        }
+    }
+    if let Some(p) = std::env::var_os("HOME") {
+        return Some(PathBuf::from(p));
+    }
+    #[cfg(windows)]
+    {
+        if let (Some(drive), Some(path)) = (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH")) {
+            return Some(PathBuf::from(format!(
+                "{}{}",
+                drive.to_string_lossy(),
+                path.to_string_lossy()
+            )));
+        }
+    }
+    None
+}
+
+pub fn resolve_agent_state_dir() -> PathBuf {
+    if let Ok(override_dir) = std::env::var("STATOR_AGENT_STATE_DIR") {
+        if !override_dir.trim().is_empty() {
+            return PathBuf::from(override_dir.trim());
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local).join("Stator").join("agent");
+        }
+        if let Some(home) = resolve_home_dir() {
+            return home.join("AppData").join("Local").join("Stator").join("agent");
+        }
+        return std::env::temp_dir().join("Stator").join("agent");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = resolve_home_dir() {
+            return home
+                .join("Library")
+                .join("Application Support")
+                .join("Stator")
+                .join("agent");
+        }
+        return std::env::temp_dir().join("Stator").join("agent");
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+            let s = xdg.to_string_lossy();
+            if !s.trim().is_empty() {
+                return PathBuf::from(s.trim()).join("stator").join("agent");
+            }
+        }
+        if let Some(home) = resolve_home_dir() {
+            return home.join(".local").join("share").join("stator").join("agent");
+        }
+        std::env::temp_dir().join("stator").join("agent")
+    }
+}
+
+fn read_live_sessions(state_dir: &Path) -> Vec<AgentSessionInfo> {
+    let sessions_dir = state_dir.join("sessions");
+    let Ok(entries) = fs::read_dir(&sessions_dir) else {
+        return Vec::new();
+    };
+    let mut active = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(session) = serde_json::from_str::<AgentSessionInfo>(&raw) else {
+            continue;
+        };
+        if is_pid_alive(session.pid) {
+            active.push(session);
+        } else {
+            let _ = fs::remove_file(&path);
+        }
+    }
+    active
+}
+
+fn client_matches_session(client_id: &str, session_client_name: &str) -> bool {
+    let name = session_client_name.to_ascii_lowercase();
+    match client_id {
+        "antigravity" => name.contains("antigravity") || name.contains("gemini"),
+        "claude-code" => name.contains("claude"),
+        "codex" => name.contains("codex") || name.contains("openai"),
+        _ => false,
+    }
+}
+
+fn escape_toml_basic_string(input: &str) -> String {
+    input.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Merges only `mcpServers.stator` into a JSON MCP config without disturbing existing servers.
+pub fn merge_json_mcp_config(
+    existing: Option<&str>,
+    node_bin: &str,
+    script_path: &str,
+) -> Result<String, String> {
+    let mut root: serde_json::Value = match existing {
+        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(raw)
+            .map_err(|e| format!("Existing JSON config is invalid: {e}"))?,
+        _ => serde_json::json!({}),
+    };
+    let obj = root
+        .as_object_mut()
+        .ok_or_else(|| "Existing JSON config root must be an object.".to_string())?;
+    let servers = obj
+        .entry("mcpServers".to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    let servers_obj = servers
+        .as_object_mut()
+        .ok_or_else(|| "`mcpServers` in config must be an object.".to_string())?;
+    servers_obj.insert(
+        "stator".to_string(),
+        serde_json::json!({
+            "command": node_bin,
+            "args": [script_path]
+        }),
+    );
+    let mut formatted = serde_json::to_string_pretty(&root)
+        .map_err(|e| format!("Failed serializing merged JSON config: {e}"))?;
+    formatted.push('\n');
+    Ok(formatted)
+}
+
+/// Replaces or appends `[mcp_servers.stator]` in Codex's TOML config without touching other tables.
+pub fn merge_codex_toml_config(
+    existing: Option<&str>,
+    node_bin: &str,
+    script_path: &str,
+) -> String {
+    let block = format!(
+        "[mcp_servers.stator]\ncommand = \"{}\"\nargs = [\"{}\"]\n",
+        escape_toml_basic_string(node_bin),
+        escape_toml_basic_string(script_path)
+    );
+    let Some(raw) = existing else {
+        return block;
+    };
+    if raw.trim().is_empty() {
+        return block;
+    }
+
+    let mut out = String::new();
+    let mut skipping = false;
+    let mut replaced = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if trimmed == "[mcp_servers.stator]" {
+                skipping = true;
+                if !replaced {
+                    if !out.is_empty() && !out.ends_with("\n\n") {
+                        out.push('\n');
+                    }
+                    out.push_str(&block);
+                    replaced = true;
+                }
+                continue;
+            }
+            if skipping {
+                skipping = false;
+                if !out.ends_with("\n\n") {
+                    out.push('\n');
+                }
+            }
+        }
+        if !skipping {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+
+    if !replaced {
+        if !out.ends_with("\n\n") {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push('\n');
+        }
+        out.push_str(&block);
+    }
+    out
+}
+
+fn build_line_diff(before: &str, after: &str) -> String {
+    if before == after {
+        return "No changes required.".to_string();
+    }
+    let mut lines = Vec::new();
+    for b in before.lines() {
+        if !after.lines().any(|a| a == b) {
+            lines.push(format!("- {b}"));
+        }
+    }
+    for a in after.lines() {
+        if !before.lines().any(|b| b == a) {
+            lines.push(format!("+ {a}"));
+        }
+    }
+    if lines.is_empty() {
+        after.to_string()
+    } else {
+        lines.join("\n")
+    }
+}
+
+fn write_config_with_backup(config_path: &Path, new_content: &str) -> Result<Option<String>, String> {
+    if let Some(parent) = config_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed creating config directory {}: {e}", parent.display()))?;
+    }
+    let backup_path = if config_path.exists() {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let bak_name = format!(
+            "{}.{ts}.bak",
+            config_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("config")
+        );
+        let bak = config_path.with_file_name(bak_name);
+        fs::copy(config_path, &bak)
+            .map_err(|e| format!("Failed creating backup {}: {e}", bak.display()))?;
+        Some(bak.to_string_lossy().to_string())
+    } else {
+        None
+    };
+
+    let tmp_name = format!(
+        ".{}.stator.tmp",
+        config_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config")
+    );
+    let tmp_path = config_path.with_file_name(tmp_name);
+    fs::write(&tmp_path, new_content)
+        .map_err(|e| format!("Failed writing temp config {}: {e}", tmp_path.display()))?;
+    if let Err(err) = fs::rename(&tmp_path, config_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!(
+            "Failed atomically replacing {}: {err}",
+            config_path.display()
+        ));
+    }
+    Ok(backup_path)
+}
+
+fn extract_codex_stator_block(raw: &str) -> Option<(Option<String>, Vec<String>)> {
+    let mut in_section = false;
+    let mut command: Option<String> = None;
+    let mut args: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_section = trimmed == "[mcp_servers.stator]";
+            continue;
+        }
+        if !in_section || trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(val) = trimmed.strip_prefix("command").and_then(|s| s.trim_start().strip_prefix('=')) {
+            let unquoted = val.trim().trim_matches('"').trim_matches('\'');
+            command = Some(unquoted.replace("\\\\", "\\"));
+        } else if let Some(val) = trimmed.strip_prefix("args").and_then(|s| s.trim_start().strip_prefix('=')) {
+            if let Ok(parsed) = serde_json::from_str::<Vec<String>>(val.trim()) {
+                args = parsed;
+            }
+        }
+    }
+    if command.is_some() || !args.is_empty() {
+        Some((command, args))
+    } else {
+        None
+    }
+}
+
+fn inspect_script_target(args: &[String]) -> Option<String> {
+    for arg in args {
+        let lower = arg.to_ascii_lowercase();
+        if lower.ends_with("mcp.js") || lower.ends_with(".js") || lower.ends_with(".mjs") {
+            let p = Path::new(arg);
+            if !p.exists() {
+                return Some(format!("Configured script not found on disk: {arg}"));
+            }
+        }
+    }
+    None
+}
+
 fn unique_temp_dir() -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -205,12 +920,139 @@ fn unique_temp_dir() -> PathBuf {
     std::env::temp_dir().join(format!("stator_native_{}_{}", std::process::id(), nanos))
 }
 
+fn mcp_client_config_path(client_id: &str) -> Result<(String, PathBuf, &'static str), String> {
+    let home = resolve_home_dir().ok_or_else(|| "Could not determine user home directory.".to_string())?;
+    match client_id {
+        "antigravity" => Ok((
+            "Antigravity".to_string(),
+            home.join(".gemini").join("config").join("mcp_config.json"),
+            "json",
+        )),
+        "claude-code" => Ok((
+            "Claude Code".to_string(),
+            home.join(".claude.json"),
+            "json",
+        )),
+        "codex" => Ok((
+            "OpenAI Codex".to_string(),
+            home.join(".codex").join("config.toml"),
+            "toml",
+        )),
+        other => Err(format!("Unsupported MCP client id: {other}")),
+    }
+}
+
+fn build_client_status(client_id: &str, live_sessions: &[AgentSessionInfo]) -> McpClientStatus {
+    let (name, path, kind) = match mcp_client_config_path(client_id) {
+        Ok(v) => v,
+        Err(_) => {
+            return McpClientStatus {
+                id: client_id.to_string(),
+                name: client_id.to_string(),
+                config_path: String::new(),
+                status: "not_configured".to_string(),
+                configured_entry: None,
+                issue_reason: Some("Home directory unavailable.".to_string()),
+                manual_command: String::new(),
+                manual_snippet: String::new(),
+            };
+        }
+    };
+
+    let placeholder_script = "<STATOR_REPO>/packages/stator-agent/dist/mcp.js";
+    let (manual_command, manual_snippet) = match client_id {
+        "claude-code" => (
+            format!("claude mcp add stator -- node {placeholder_script}"),
+            format!(
+                "{{\n  \"mcpServers\": {{\n    \"stator\": {{\n      \"command\": \"node\",\n      \"args\": [\"{placeholder_script}\"]\n    }}\n  }}\n}}"
+            ),
+        ),
+        "codex" => (
+            format!("codex mcp add stator -- node {placeholder_script}"),
+            format!(
+                "[mcp_servers.stator]\ncommand = \"node\"\nargs = [\"{placeholder_script}\"]"
+            ),
+        ),
+        _ => (
+            format!("node {placeholder_script}"),
+            format!(
+                "{{\n  \"mcpServers\": {{\n    \"stator\": {{\n      \"command\": \"node\",\n      \"args\": [\"{placeholder_script}\"]\n    }}\n  }}\n}}"
+            ),
+        ),
+    };
+
+    let is_active_now = live_sessions
+        .iter()
+        .any(|s| client_matches_session(client_id, &s.client_name));
+
+    let raw_opt = fs::read_to_string(&path).ok();
+    let mut configured_entry: Option<serde_json::Value> = None;
+    let mut issue_reason: Option<String> = None;
+
+    if let Some(raw) = raw_opt {
+        if kind == "json" {
+            match serde_json::from_str::<serde_json::Value>(&raw) {
+                Ok(val) => {
+                    if let Some(entry) = val.get("mcpServers").and_then(|s| s.get("stator")) {
+                        configured_entry = Some(entry.clone());
+                        let args_vec: Vec<String> = entry
+                            .get("args")
+                            .and_then(|a| a.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        issue_reason = inspect_script_target(&args_vec);
+                    }
+                }
+                Err(e) => {
+                    issue_reason = Some(format!("Malformed JSON config: {e}"));
+                }
+            }
+        } else if let Some((cmd, args)) = extract_codex_stator_block(&raw) {
+            configured_entry = Some(serde_json::json!({
+                "command": cmd.unwrap_or_else(|| "node".to_string()),
+                "args": args,
+            }));
+            issue_reason = inspect_script_target(&args);
+        }
+    }
+
+    let status = if is_active_now {
+        "active_now"
+    } else if issue_reason.is_some() {
+        "path_issue"
+    } else if configured_entry.is_some() {
+        "configured_idle"
+    } else {
+        "not_configured"
+    };
+
+    McpClientStatus {
+        id: client_id.to_string(),
+        name,
+        config_path: path.to_string_lossy().to_string(),
+        status: status.to_string(),
+        configured_entry,
+        issue_reason,
+        manual_command,
+        manual_snippet,
+    }
+}
+
 mod commands {
     use super::*;
 
     #[tauri::command]
     pub(crate) fn get_desktop_diagnostics() -> DesktopDiagnostics {
         let (native_ffmpeg_path, native_ffmpeg_version) = find_native_ffmpeg();
+        let hardware_encoders = native_ffmpeg_path
+            .as_deref()
+            .map(probe_hardware_encoders)
+            .unwrap_or_default();
+        let recommended_encoder = pick_recommended_encoder(&hardware_encoders);
         let cpu_cores = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1);
@@ -223,6 +1065,8 @@ mod commands {
             native_ffmpeg_available: native_ffmpeg_path.is_some(),
             native_ffmpeg_path,
             native_ffmpeg_version,
+            hardware_encoders,
+            recommended_encoder,
         }
     }
 
@@ -324,9 +1168,385 @@ mod commands {
             })
         })();
 
-        // Always clean up temporary files regardless of success or error
         let _ = fs::remove_dir_all(&work_dir);
         result
+    }
+
+    #[tauri::command]
+    pub(crate) async fn run_native_ffmpeg_path(
+        request: NativeFfmpegPathRequest,
+        on_progress: Channel<FfmpegProgressEvent>,
+        state: State<'_, FfmpegJobState>,
+    ) -> Result<NativeFfmpegPathResult, String> {
+        let input_path = validate_local_media_path(&request.input_path, "inputPath")?;
+        let output_path = validate_local_media_path(&request.output_path, "outputPath")?;
+        if !input_path.is_file() {
+            return Err(format!("Input file does not exist: {}", input_path.display()));
+        }
+        validate_ffmpeg_args(&request.args)?;
+
+        let (ffmpeg_path_opt, _) = find_native_ffmpeg();
+        let ffmpeg_path = ffmpeg_path_opt
+            .ok_or_else(|| "Native ffmpeg executable not found on PATH.".to_string())?;
+
+        if let Some(parent) = output_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed creating output directory: {e}"))?;
+            }
+        }
+
+        let input_str = input_path.to_string_lossy().to_string();
+        let output_str = output_path.to_string_lossy().to_string();
+        let mut final_args: Vec<String> = vec![
+            "-y".to_string(),
+            "-hide_banner".to_string(),
+            "-nostats".to_string(),
+            "-progress".to_string(),
+            "pipe:1".to_string(),
+        ];
+
+        let has_in_placeholder = request.args.iter().any(|a| a == INPUT_PLACEHOLDER);
+        let has_out_placeholder = request.args.iter().any(|a| a == OUTPUT_PLACEHOLDER);
+        if !has_in_placeholder {
+            final_args.push("-i".to_string());
+            final_args.push(input_str.clone());
+        }
+        for arg in &request.args {
+            if arg == INPUT_PLACEHOLDER {
+                final_args.push(input_str.clone());
+            } else if arg == OUTPUT_PLACEHOLDER {
+                final_args.push(output_str.clone());
+            } else {
+                final_args.push(arg.clone());
+            }
+        }
+        if !has_out_placeholder {
+            final_args.push(output_str.clone());
+        }
+
+        let command_line = format!(
+            "{} {}",
+            ffmpeg_path,
+            final_args
+                .iter()
+                .map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a.clone() })
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+
+        let jobs = state.0.clone();
+        let job_id = request.job_id.clone();
+        let duration_ms = request.duration_ms;
+
+        tauri::async_runtime::spawn_blocking(move || {
+            let start = Instant::now();
+            let mut cmd = Command::new(&ffmpeg_path);
+            cmd.args(&final_args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            configure_hidden_command(&mut cmd);
+
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| format!("Failed spawning native ffmpeg: {e}"))?;
+            let pid = child.id();
+
+            if let Ok(mut map) = jobs.lock() {
+                map.insert(job_id.clone(), pid);
+            }
+
+            let stderr_handle = child.stderr.take().map(|stderr| {
+                thread::spawn(move || {
+                    let mut buf = String::new();
+                    let _ = BufReader::new(stderr).read_to_string(&mut buf);
+                    buf
+                })
+            });
+
+            if let Some(stdout) = child.stdout.take() {
+                let reader = BufReader::new(stdout);
+                let mut acc = ProgressAccumulator::default();
+                for line in reader.lines().map_while(Result::ok) {
+                    if let Some(evt) = parse_ffmpeg_progress_line(&line, &job_id, duration_ms, &mut acc) {
+                        let _ = on_progress.send(evt);
+                    }
+                }
+            }
+
+            let status = child
+                .wait()
+                .map_err(|e| format!("Failed waiting for ffmpeg process: {e}"));
+
+            if let Ok(mut map) = jobs.lock() {
+                map.remove(&job_id);
+            }
+
+            let stderr_raw = stderr_handle
+                .and_then(|h| h.join().ok())
+                .unwrap_or_default();
+            let stderr_lines: Vec<&str> = stderr_raw.lines().collect();
+            let start_idx = stderr_lines.len().saturating_sub(24);
+            let stderr_tail = stderr_lines[start_idx..].join("\n");
+
+            let exit_status = status?;
+            let elapsed_ms = start.elapsed().as_millis() as u64;
+            if !exit_status.success() {
+                return Err(format!("Native ffmpeg exited with error: {stderr_tail}"));
+            }
+
+            let output_bytes_len = fs::metadata(&output_path)
+                .map(|m| m.len())
+                .map_err(|e| format!("Failed reading output metadata: {e}"))?;
+
+            Ok(NativeFfmpegPathResult {
+                output_path: output_str,
+                output_bytes_len,
+                elapsed_ms,
+                command_line,
+                stderr_tail,
+            })
+        })
+        .await
+        .map_err(|e| format!("FFmpeg task join error: {e}"))?
+    }
+
+    #[tauri::command]
+    pub(crate) fn cancel_ffmpeg_job(
+        job_id: String,
+        state: State<'_, FfmpegJobState>,
+    ) -> Result<bool, String> {
+        let pid_opt = state
+            .0
+            .lock()
+            .map_err(|_| "Job state mutex poisoned.".to_string())?
+            .remove(&job_id);
+        match pid_opt {
+            Some(pid) => {
+                terminate_pid(pid)?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    #[tauri::command]
+    pub(crate) fn read_local_directory(dir_path: String) -> Result<Vec<LocalDirectoryEntry>, String> {
+        let dir = validate_local_media_path(&dir_path, "dirPath")?;
+        if !dir.is_dir() {
+            return Err(format!("Directory does not exist: {}", dir.display()));
+        }
+        let read = fs::read_dir(&dir)
+            .map_err(|e| format!("Failed reading directory {}: {e}", dir.display()))?;
+
+        let mut entries = Vec::new();
+        for item in read.flatten() {
+            let path = item.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(ext_raw) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            let ext = ext_raw.to_ascii_lowercase();
+            if !SUPPORTED_LOCAL_EXTS.contains(&ext.as_str()) {
+                continue;
+            }
+            let Ok(meta) = item.metadata() else {
+                continue;
+            };
+            let modified_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let name = item.file_name().to_string_lossy().to_string();
+            let has_exif_header = peek_exif_header(&path, &ext);
+            entries.push(LocalDirectoryEntry {
+                path: path.to_string_lossy().to_string(),
+                name,
+                ext,
+                size_bytes: meta.len(),
+                modified_ms,
+                has_exif_header,
+            });
+        }
+
+        entries.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+        Ok(entries)
+    }
+
+    #[tauri::command]
+    pub(crate) fn reveal_in_folder(app: AppHandle, path: String) -> Result<(), String> {
+        let target = validate_local_media_path(&path, "path")?;
+        app.opener()
+            .reveal_item_in_dir(&target)
+            .map_err(|e| format!("Could not reveal item: {e}"))
+    }
+
+    #[tauri::command]
+    pub(crate) fn get_agent_state_dir() -> String {
+        resolve_agent_state_dir().to_string_lossy().to_string()
+    }
+
+    #[tauri::command]
+    pub(crate) fn get_agent_activity() -> Result<AgentActivityPayload, String> {
+        let state_dir = resolve_agent_state_dir();
+        let sessions = read_live_sessions(&state_dir);
+
+        let mut events: Vec<serde_json::Value> = Vec::new();
+        let mut workspaces: HashSet<String> = HashSet::new();
+        for s in &sessions {
+            if let Some(ws) = &s.workspace_dir {
+                if !ws.trim().is_empty() {
+                    workspaces.insert(ws.clone());
+                }
+            }
+        }
+
+        let events_path = state_dir.join("events.jsonl");
+        if let Ok(raw) = fs::read_to_string(&events_path) {
+            let lines: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
+            let start = lines.len().saturating_sub(200);
+            for line in lines[start..].iter().rev() {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
+                    if let Some(ws) = val.get("workspaceDir").and_then(|v| v.as_str()) {
+                        if !ws.trim().is_empty() {
+                            workspaces.insert(ws.to_string());
+                        }
+                    }
+                    events.push(val);
+                }
+            }
+        }
+
+        let mut pending_handoffs = Vec::new();
+        for ws in workspaces {
+            let pending_path = PathBuf::from(&ws).join(".stator").join("handoff").join("pending.json");
+            if let Ok(raw) = fs::read_to_string(&pending_path) {
+                if let Ok(pending) = serde_json::from_str::<AgentHandoffPending>(&raw) {
+                    pending_handoffs.push(pending);
+                }
+            }
+        }
+
+        Ok(AgentActivityPayload {
+            state_dir: state_dir.to_string_lossy().to_string(),
+            sessions,
+            events,
+            pending_handoffs,
+        })
+    }
+
+    #[tauri::command]
+    pub(crate) fn start_agent_watcher(
+        app: AppHandle,
+        watcher_state: State<'_, AgentWatcherState>,
+    ) -> Result<String, String> {
+        let state_dir = resolve_agent_state_dir();
+        fs::create_dir_all(state_dir.join("sessions"))
+            .map_err(|e| format!("Failed creating agent state dir: {e}"))?;
+
+        let mut slot = watcher_state
+            .0
+            .lock()
+            .map_err(|_| "Agent watcher state mutex poisoned.".to_string())?;
+        if slot.is_some() {
+            return Ok(state_dir.to_string_lossy().to_string());
+        }
+
+        let last_emit = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
+        let app_handle = app.clone();
+        let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
+            if res.is_err() {
+                return;
+            }
+            let should_emit = if let Ok(mut last) = last_emit.lock() {
+                if last.elapsed() >= Duration::from_millis(180) {
+                    *last = Instant::now();
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if should_emit {
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let _ = app_handle.emit("stator:agent-activity", serde_json::json!({ "ts": ts }));
+            }
+        })
+        .map_err(|e| format!("Failed initializing file watcher: {e}"))?;
+
+        watcher
+            .watch(&state_dir, RecursiveMode::Recursive)
+            .map_err(|e| format!("Failed watching agent state directory: {e}"))?;
+
+        *slot = Some(watcher);
+        Ok(state_dir.to_string_lossy().to_string())
+    }
+
+    #[tauri::command]
+    pub(crate) fn detect_mcp_clients() -> Vec<McpClientStatus> {
+        let state_dir = resolve_agent_state_dir();
+        let live_sessions = read_live_sessions(&state_dir);
+        vec![
+            build_client_status("antigravity", &live_sessions),
+            build_client_status("claude-code", &live_sessions),
+            build_client_status("codex", &live_sessions),
+        ]
+    }
+
+    #[tauri::command]
+    pub(crate) fn connect_mcp_client(
+        request: ConnectMcpClientRequest,
+    ) -> Result<ConnectMcpClientResponse, String> {
+        let script_path = validate_local_media_path(&request.mcp_script_path, "mcpScriptPath")?;
+        if !script_path.is_file() {
+            return Err(format!(
+                "MCP script path does not exist: {}",
+                script_path.display()
+            ));
+        }
+        let node_bin = request
+            .node_binary
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("node");
+        let (_, config_path, kind) = mcp_client_config_path(&request.client_id)?;
+        let will_create_file = !config_path.exists();
+        let existing = fs::read_to_string(&config_path).ok();
+        let script_str = script_path.to_string_lossy().to_string();
+
+        let merged = if kind == "json" {
+            merge_json_mcp_config(existing.as_deref(), node_bin, &script_str)?
+        } else {
+            merge_codex_toml_config(existing.as_deref(), node_bin, &script_str)
+        };
+
+        let preview_diff = build_line_diff(existing.as_deref().unwrap_or(""), &merged);
+        if request.dry_run {
+            return Ok(ConnectMcpClientResponse {
+                config_path: config_path.to_string_lossy().to_string(),
+                backup_path: None,
+                preview_diff,
+                will_create_file,
+                status: "preview".to_string(),
+            });
+        }
+
+        let backup_path = write_config_with_backup(&config_path, &merged)?;
+        Ok(ConnectMcpClientResponse {
+            config_path: config_path.to_string_lossy().to_string(),
+            backup_path,
+            preview_diff,
+            will_create_file,
+            status: "connected".to_string(),
+        })
     }
 
     #[tauri::command]
@@ -394,13 +1614,54 @@ mod commands {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let window_state_flags =
+        StateFlags::all().difference(StateFlags::VISIBLE | StateFlags::DECORATIONS);
+
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }))
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(window_state_flags)
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(FfmpegJobState::default())
+        .manage(AgentWatcherState::default())
+        .setup(|app| {
+            if let Some(win) = app.get_webview_window("main") {
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = win.set_decorations(false);
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = win.set_title_bar_style(tauri::TitleBarStyle::Overlay);
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_desktop_diagnostics,
             commands::write_batch_outputs,
             commands::run_native_ffmpeg,
+            commands::run_native_ffmpeg_path,
+            commands::cancel_ffmpeg_job,
+            commands::read_local_directory,
+            commands::reveal_in_folder,
+            commands::get_agent_state_dir,
+            commands::get_agent_activity,
+            commands::start_agent_watcher,
+            commands::detect_mcp_clients,
+            commands::connect_mcp_client,
             commands::read_agent_handoff,
             commands::complete_agent_handoff,
         ])
@@ -419,7 +1680,18 @@ mod tests {
         assert!(validate_safe_filename("a\\b.png").is_err());
         assert!(validate_safe_filename("..").is_err());
         assert!(validate_safe_filename("   ").is_err());
-        assert_eq!(validate_safe_filename("hero_clean.webp").unwrap(), "hero_clean.webp");
+        assert_eq!(
+            validate_safe_filename("hero_clean.webp").unwrap(),
+            "hero_clean.webp"
+        );
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_protocols_in_local_paths() {
+        assert!(validate_local_media_path("https://example.com/a.mp4", "input").is_err());
+        assert!(validate_local_media_path("../secret.png", "input").is_err());
+        assert!(validate_local_media_path("", "input").is_err());
+        assert!(validate_local_media_path("sample.mp4", "input").is_ok());
     }
 
     #[test]
@@ -442,6 +1714,76 @@ mod tests {
 
         let bad_trav = vec!["-i".to_string(), "../../etc/passwd".to_string()];
         assert!(validate_ffmpeg_args(&bad_trav).is_err());
+    }
+
+    #[test]
+    fn parses_ffmpeg_progress_lines() {
+        let mut acc = ProgressAccumulator::default();
+        assert!(parse_ffmpeg_progress_line("fps=48.5", "job-1", Some(10_000), &mut acc).is_none());
+        assert!(parse_ffmpeg_progress_line("speed=2.4x", "job-1", Some(10_000), &mut acc).is_none());
+        assert!(parse_ffmpeg_progress_line("out_time_us=5000000", "job-1", Some(10_000), &mut acc).is_none());
+        let evt = parse_ffmpeg_progress_line("progress=continue", "job-1", Some(10_000), &mut acc)
+            .expect("expected continue event");
+        assert_eq!(evt.job_id, "job-1");
+        assert!((evt.fps - 48.5).abs() < 0.01);
+        assert_eq!(evt.speed, "2.4x");
+        assert_eq!(evt.out_time_ms, 5000);
+        assert_eq!(evt.percent, Some(50.0));
+
+        let end_evt = parse_ffmpeg_progress_line("progress=end", "job-1", Some(10_000), &mut acc)
+            .expect("expected end event");
+        assert_eq!(end_evt.percent, Some(100.0));
+    }
+
+    #[test]
+    fn merges_json_mcp_config_without_clobbering_existing_servers() {
+        let existing = r#"{
+  "mcpServers": {
+    "other": { "command": "npx", "args": ["other-mcp"] }
+  }
+}"#;
+        let merged = merge_json_mcp_config(Some(existing), "node", "/repo/dist/mcp.js").unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(parsed["mcpServers"]["other"]["command"], "npx");
+        assert_eq!(parsed["mcpServers"]["stator"]["command"], "node");
+        assert_eq!(parsed["mcpServers"]["stator"]["args"][0], "/repo/dist/mcp.js");
+    }
+
+    #[test]
+    fn merges_codex_toml_config_and_replaces_existing_stator_block() {
+        let existing = r#"model = "o3"
+
+[mcp_servers.other]
+command = "npx"
+args = ["other"]
+
+[mcp_servers.stator]
+command = "node"
+args = ["old/mcp.js"]
+
+[profiles.fast]
+model = "o4-mini"
+"#;
+        let merged = merge_codex_toml_config(Some(existing), "node", "C:\\Stator\\mcp.js");
+        assert!(merged.contains("[mcp_servers.other]"));
+        assert!(merged.contains("[profiles.fast]"));
+        assert!(merged.contains("args = [\"C:\\\\Stator\\\\mcp.js\"]"));
+        assert!(!merged.contains("old/mcp.js"));
+    }
+
+    #[test]
+    fn writes_backup_copy_before_replacing_config() {
+        let dir = unique_temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("mcp_config.json");
+        fs::write(&cfg, "{\"mcpServers\":{}}\n").unwrap();
+        let backup = write_config_with_backup(&cfg, "{\"mcpServers\":{\"stator\":{}}}\n").unwrap();
+        assert!(backup.is_some());
+        let bak_path = PathBuf::from(backup.unwrap());
+        assert!(bak_path.exists());
+        assert_eq!(fs::read_to_string(&bak_path).unwrap(), "{\"mcpServers\":{}}\n");
+        assert!(fs::read_to_string(&cfg).unwrap().contains("stator"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

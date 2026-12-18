@@ -2,12 +2,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   NATIVE_INPUT_PLACEHOLDER,
   NATIVE_OUTPUT_PLACEHOLDER,
+  buildOutputPathPreview,
+  classifyMcpStatusLabel,
   exportFilesToDirectory,
+  formatBytesCompact,
+  formatFfmpegEta,
+  formatProgressSummary,
   getDesktopDiagnostics,
+  isDesktopPreviewMode,
   isDesktopRuntime,
   openAgentHandoffFile,
   pickExportDirectory,
   prepareNativeFfmpegArgs,
+  shouldLoadDesktopWorkstation,
 } from '../lib/runtimeAdapter.ts';
 
 afterEach(() => {
@@ -69,5 +76,49 @@ describe('runtimeAdapter', () => {
       'output_1.mp4'
     );
     expect(sidecar).toBeNull();
+  });
+
+  it('strictly restricts desktop preview mode to localhost', () => {
+    vi.stubGlobal('window', {
+      location: { hostname: 'localhost', search: '?statorDesktopPreview=1' },
+    });
+    expect(isDesktopPreviewMode()).toBe(true);
+    expect(shouldLoadDesktopWorkstation()).toBe(true);
+
+    vi.stubGlobal('window', {
+      location: { hostname: '127.0.0.1', search: '?statorDesktopPreview=1' },
+    });
+    expect(isDesktopPreviewMode()).toBe(true);
+
+    vi.stubGlobal('window', {
+      location: { hostname: 'ayyu945.github.io', search: '?statorDesktopPreview=1' },
+    });
+    expect(isDesktopPreviewMode()).toBe(false);
+    expect(shouldLoadDesktopWorkstation()).toBe(false);
+  });
+
+  it('formats FFmpeg progress, ETA, output templates, and MCP client statuses', () => {
+    expect(formatBytesCompact(0)).toBe('0 B');
+    expect(formatBytesCompact(1536)).toBe('1.5 KB');
+    expect(formatBytesCompact(2_621_440)).toBe('2.5 MB');
+    expect(formatFfmpegEta(50, 5000)).toBe('ETA 5s');
+    expect(formatFfmpegEta(25, 30000)).toBe('ETA 1m 30s');
+    expect(formatFfmpegEta(null, 5000)).toBe('ETA --');
+
+    expect(
+      formatProgressSummary(
+        { jobId: 'j1', fps: 60.4, speed: '2.5x', outTimeMs: 4000, percent: 40 },
+        4000
+      )
+    ).toBe('40.0% | 60.4 fps | 2.5x | ETA 6s');
+
+    expect(classifyMcpStatusLabel('active_now')).toBe('Active Now');
+    expect(classifyMcpStatusLabel('configured_idle')).toBe('Configured (Idle)');
+    expect(classifyMcpStatusLabel('path_issue')).toBe('Path Issue');
+    expect(classifyMcpStatusLabel('not_configured')).toBe('Not Configured');
+
+    expect(
+      buildOutputPathPreview('{dir}/out/{name}.{ext}', 'C:\\media\\clip.mov', 'mp4')
+    ).toBe('C:/media/out/clip.mp4');
   });
 });

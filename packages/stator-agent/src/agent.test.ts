@@ -5,6 +5,13 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  appendAgentEvent,
+  endSessionHeartbeat,
+  resolveAgentStateDir,
+  setActiveTool,
+  startSessionHeartbeat,
+} from './telemetry.js';
+import {
   runDoctor,
   statorDesktopHandoff,
   statorExtractTokens,
@@ -345,6 +352,61 @@ describe('stator-agent tools', () => {
       expect(text).toContain('oklch(');
     } finally {
       child.kill();
+    }
+  });
+
+  it('writes and cleans up session heartbeat and records events.jsonl via STATOR_AGENT_STATE_DIR', async () => {
+    const stateDir = path.join(tmpDir, 'agent-state');
+    const prevEnv = process.env.STATOR_AGENT_STATE_DIR;
+    process.env.STATOR_AGENT_STATE_DIR = stateDir;
+
+    try {
+      expect(resolveAgentStateDir()).toBe(stateDir);
+      startSessionHeartbeat({ clientName: 'antigravity', clientVersion: '1.0.0', workspaceDir: tmpDir });
+      const sessionPath = path.join(stateDir, 'sessions', `${process.pid}.json`);
+      const initial = JSON.parse(await fs.readFile(sessionPath, 'utf8')) as {
+        pid: number;
+        clientName: string;
+        activeTool: string | null;
+      };
+      expect(initial.pid).toBe(process.pid);
+      expect(initial.clientName).toBe('antigravity');
+      expect(initial.activeTool).toBeNull();
+
+      setActiveTool('stator_visual_qa');
+      const updated = JSON.parse(await fs.readFile(sessionPath, 'utf8')) as { activeTool: string | null };
+      expect(updated.activeTool).toBe('stator_visual_qa');
+
+      appendAgentEvent({
+        id: 'evt-1',
+        timestamp: new Date().toISOString(),
+        pid: process.pid,
+        clientName: 'antigravity',
+        tool: 'stator_visual_qa',
+        status: 'completed',
+        durationMs: 42,
+        workspaceDir: tmpDir,
+        inputPaths: [beforePng, afterPng],
+        outputPaths: [path.join(tmpDir, 'vision-diff-strip.png')],
+        previewPath: path.join(tmpDir, 'vision-diff-strip.png'),
+        metrics: { pass: false, psnrDb: 28.4, changedPct: 1.9 },
+        args: { beforePath: beforePng },
+      });
+
+      const lines = (await fs.readFile(path.join(stateDir, 'events.jsonl'), 'utf8'))
+        .trim()
+        .split(/\r?\n/);
+      expect(lines.length).toBe(1);
+      const parsed = JSON.parse(lines[0]) as { tool: string; status: string; metrics: { psnrDb: number } };
+      expect(parsed.tool).toBe('stator_visual_qa');
+      expect(parsed.status).toBe('completed');
+      expect(parsed.metrics.psnrDb).toBe(28.4);
+
+      endSessionHeartbeat();
+      await expect(fs.stat(sessionPath)).rejects.toThrow();
+    } finally {
+      if (prevEnv === undefined) delete process.env.STATOR_AGENT_STATE_DIR;
+      else process.env.STATOR_AGENT_STATE_DIR = prevEnv;
     }
   });
 });

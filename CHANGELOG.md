@@ -4,6 +4,18 @@ All notable changes to Stator will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-18 - Native Desktop Workstation, Zero-Copy FFmpeg Streaming & Agents Control Center
+
+### Added
+* **Dedicated 4-Zone Desktop Workstation (`src/desktop/`):** Replaced the wrapped webpage shell on Desktop with a locked `100vh` Monochrome Luxe workstation (integrated `36px` custom titlebar with tabs/controls, `44px` mode rail for `Library` / `Edit` / `QA & Diff` / `Agents` / `History`, resizable left explorer, pan/zoom center canvas with hold-`Space` peek, `280px` inspector with scrubbable controls, collapsible `Queue`/`Console` bottom drawer, and `24px` status bar). Lazily loaded strictly in desktop runtimes (`isDesktopRuntime()`) or localhost-only `?statorDesktopPreview=1`, leaving Web Studio unchanged.
+* **Tauri v2 Native Plugins & Custom Chrome (`src-tauri/`):** Registered `tauri-plugin-single-instance`, `tauri-plugin-window-state` (excluding `VISIBLE` and `DECORATIONS` flags), `tauri-plugin-clipboard-manager`, `tauri-plugin-opener`, and `notify = "8"`. Configured hidden-until-first-paint window reveal, `decorations(false)` on Windows/Linux, and `TitleBarStyle::Overlay` on macOS.
+* **Zero-Copy FFmpeg Streaming & GPU Probing:** Extended `get_desktop_diagnostics` to probe hardware encoders (`h264_nvenc`, `h264_qsv`, `h264_amf`, `h264_videotoolbox`) and added `run_native_ffmpeg_path` (`Channel<FfmpegProgressEvent>` with `-progress pipe:1 -nostats` and managed PID map) plus cross-platform `cancel_ffmpeg_job`, `read_local_directory` (with fast EXIF header peek), and `reveal_in_folder`.
+* **Zero-Daemon Agents Control Center:** Added best-effort file telemetry (`packages/stator-agent/src/telemetry.ts`) writing PID session heartbeats and bounded `events.jsonl` logs under OS `Stator/agent/` with zero daemons or ports. Added `get_agent_activity`, debounced `notify` `start_agent_watcher`, `detect_mcp_clients`, and `connect_mcp_client` (safe JSON/TOML merge with diff preview and timestamped `.bak` backups) for **Antigravity**, **Claude Code**, and **OpenAI Codex**.
+
+### Changed
+* Synced version `2.1.0` across root `package.json`, `packages/stator-agent/package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
+* Updated `community/skills/stator/INSTALL.md` with `~/.gemini/config/mcp_config.json`, `~/.claude.json`, and `~/.codex/config.toml` setup instructions.
+
 ## [2.0.0] - 2026-12-18 - Desktop Studio (Tauri v2), Native FFmpeg & Release Matrix
 
 ### Added

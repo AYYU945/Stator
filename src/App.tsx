@@ -32,6 +32,12 @@ import {
   WorkspaceSkeleton,
 } from './components/ui/MotionPrimitives.tsx';
 
+import { isDesktopPreviewMode, shouldLoadDesktopWorkstation } from './lib/runtimeAdapter.ts';
+
+const DesktopWorkstation = lazy(() =>
+  import('./desktop/DesktopWorkstation.tsx').then((m) => ({ default: m.DesktopWorkstation }))
+);
+
 const GifStudioPanel = lazy(() =>
   import('./components/GifStudioPanel.tsx').then((m) => ({ default: m.GifStudioPanel }))
 );
@@ -374,8 +380,12 @@ export default function App() {
     }
   };
 
+  const isDesktopWorkstationActive = shouldLoadDesktopWorkstation();
+  const desktopPreviewMode = isDesktopPreviewMode();
+
   // Global Cmd/Ctrl+K + Ctrl/Cmd+Z / Shift+Z
   useEffect(() => {
+    if (isDesktopWorkstationActive) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -407,13 +417,14 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeNav, viewMode, handleUndoEdit, handleRedoEdit]);
+  }, [isDesktopWorkstationActive, activeNav, viewMode, handleUndoEdit, handleRedoEdit]);
 
   // Global Cmd/Ctrl+V clipboard media paste
   const openFilesSmartRef = useRef(projectWorkspace.openFilesInSmartProject);
   openFilesSmartRef.current = projectWorkspace.openFilesInSmartProject;
 
   useEffect(() => {
+    if (isDesktopWorkstationActive) return;
     const handlePaste = (e: ClipboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
@@ -431,7 +442,7 @@ export default function App() {
     };
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [showToast]);
+  }, [isDesktopWorkstationActive, showToast]);
 
   const handleSelectNav = (id: NavToolId) => {
     exitLegalRoute();
@@ -712,6 +723,23 @@ export default function App() {
         onToast={showToast}
         onShowUndoToast={showUndoToast}
       >
+      {isDesktopWorkstationActive ? (
+        <Suspense
+          fallback={
+            <div className="h-screen w-screen bg-[var(--stator-canvas)] text-[var(--stator-fg)]" />
+          }
+        >
+          <DesktopWorkstation
+            isDark={isDark}
+            previewMode={desktopPreviewMode}
+            onToggleTheme={() => {
+              const next = isDark ? 'light' : 'dark';
+              setTheme(next);
+              updateSettings({ theme: next });
+            }}
+          />
+        </Suspense>
+      ) : (
       <div className="min-h-screen bg-[var(--stator-canvas)] text-[var(--stator-fg)] flex font-sans selection:bg-[var(--stator-cta-bg)] selection:text-[var(--stator-cta-fg)]">
         <input
           ref={globalFileInputRef}
@@ -1274,6 +1302,7 @@ export default function App() {
           </AnimatePresence>
         </div>
       </div>
+      )}
       </SharedMediaProvider>
     </MotionConfig>
   );
