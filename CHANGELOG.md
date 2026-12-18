@@ -4,6 +4,36 @@ All notable changes to Stator will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-18 — Desktop Studio (Tauri v2), Native FFmpeg & Release Matrix
+
+### Added
+* **Tauri v2 Native Desktop Studio (`src-tauri/`):** Scaffolded a least-privilege Rust shell (`tauri 2.13.1`, `tauri-plugin-dialog`, `tauri-plugin-fs`) with strict zero-egress CSP (`ipc:` / `http://ipc.localhost` / `asset:` only), generated native icons (`.ico`, `.icns`, PNGs, Store logos) from `public/favicon.svg`, and Rust unit tests (`#[cfg(test)]`).
+* **Typed Native Rust Commands:** Added `get_desktop_diagnostics`, `write_batch_outputs` (traversal-hardened direct folder export), `run_native_ffmpeg` (direct argv `std::process::Command` with Windows `CREATE_NO_WINDOW`, protocol blocking, and unconditional temp cleanup), `read_agent_handoff`, and `complete_agent_handoff`.
+* **Runtime Adapter & Desktop UX:** Added `src/lib/runtimeAdapter.ts` (`isDesktopRuntime()`-gated) wiring direct folder export in `useConversionQueue.ts`, native multi-core FFmpeg acceleration with WASM fallback in `ffmpegManager.ts`, Desktop Runtime diagnostics in `SettingsView.tsx` and `GuideWorkspaceView.tsx`, and the **Open Handoff** / **Return to Agent** banner in `StatorStudio.tsx`.
+* **6th Agent Tool (`stator_desktop_handoff` / `stator handoff`):** Writes `.stator/handoff/pending.json` and optionally polls for `result.json` across both CLI and `stdio` MCP server.
+* **Cross-Platform CI & Release Matrix:** Added `rust-desktop-check` to `.github/workflows/ci.yml` and created `.github/workflows/release-desktop.yml` building installers for macOS (`arm64` & `x64`), Linux (`ubuntu-22.04`), and Windows (`x64`) on `v*` tags.
+
+### Fixed
+* Scoped all five `#[tauri::command]` functions inside `mod commands` in `src-tauri/src/lib.rs` to eliminate Tauri macro re-export collisions (`E0255`).
+* Matched `calculateReductionBadge().badge` typing in `ffmpegManager.ts` native acceleration path and added unit tests in `src/__tests__/runtimeAdapter.test.ts` (`19` root test files / `139` tests; `8` `stator-agent` tests).
+
+## [1.4.0] - 2026-12-18 — In-App Agent Handoffs, `stator-agent` Workspace & Community Ecosystem
+
+### Added
+* **In-App Agent Handoffs (Zero-Network Web Studio):**
+  * **Markup Studio:** Optional per-annotation defect notes, clamped 2x zoom crop regions, **Copy Agent Brief** (Markdown + JSON), and **Download Brief ZIP** (`annotated.png`, `crop-01.png ...`, `brief.json`, `prompt.md`).
+  * **Image Diff:** Coarse-grid BFS connected diff-region bounding boxes (`diffRegions`), **Copy QA JSON**, and **Export Vision Diff Strip** (`Before | After | Diff Heatmap`).
+  * **Color Palette:** **Copy @theme + Contrast JSON** emitting OKLCH + Hex Tailwind v4 `@theme` variables alongside a pairwise WCAG AA/AAA contrast matrix.
+* **Local `packages/stator-agent` Workspace:** Added npm workspace shipping `stator` CLI (`--json`) and `stator-mcp` (`stdio` MCP server via `@modelcontextprotocol/sdk`), using Windows-safe prebuilt `sharp` + `exifr` + local `ffmpeg`: `stator_visual_qa`, `stator_video_to_frames`, `stator_ship_web_assets`, `stator_extract_tokens`, `stator_scrub_exif`, and `stator doctor`.
+* **Community Ecosystem (`community/`):** Added `community/skills/stator/{SKILL.md,INSTALL.md}`, starter Smart Pipeline recipes (`github-readme-demo.stator.json`, `web-hero-avif-pack.stator.json`), and CC0 `monochrome-darkroom.cube` 3D LUT.
+* **Repository Hygiene:** Added root `.gitattributes` (`public/wasm/** -text`) to stop Windows LF/CRLF churn in `public/wasm/`.
+
+## [1.3.0] - 2026-12-15 — GitHub Pages Subpath Routing & CI
+
+### Added
+* Added `import.meta.env.BASE_URL` asset resolution (`resolvePublicAsset`) and `dist/404.html` SPA fallback for `/Stator/` GitHub Pages deployments.
+* Added `.github/workflows/deploy-pages.yml` and expanded CI verification for both root and `/Stator/` subpath builds.
+
 ## [1.2.0] - 2026-12-12 — Stator 1.2 (Studio Polish, Batch Workflows & Redesigned Launch)
 
 ### Added
