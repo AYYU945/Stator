@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import {
+  statorDesktopHandoff,
   statorExtractTokens,
   statorScrubExif,
   statorShipWebAssets,
@@ -20,7 +21,7 @@ function textResult(data: unknown, isError = false) {
 export function createStatorMcpServer(): McpServer {
   const server = new McpServer({
     name: 'stator-mcp',
-    version: '1.4.0',
+    version: '2.0.0',
   });
 
   server.registerTool(
@@ -121,6 +122,28 @@ export function createStatorMcpServer(): McpServer {
     async (args) => {
       try {
         return textResult(await statorScrubExif(args));
+      } catch (err) {
+        return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
+      }
+    }
+  );
+
+  server.registerTool(
+    'stator_desktop_handoff',
+    {
+      description:
+        'Write a local .stator/handoff/pending.json task for human refinement in Stator Desktop Studio and optionally poll for result.json.',
+      inputSchema: {
+        imagePath: z.string().describe('Path to the local image for human review/edit'),
+        workspaceDir: z.string().describe('Workspace directory holding .stator/handoff/'),
+        instruction: z.string().describe('Short instruction shown inside Stator Desktop Studio'),
+        mode: z.enum(['markup', 'bg-remover', 'studio']).optional().describe('Target studio mode (default studio)'),
+        timeoutSec: z.number().min(0).max(600).optional().describe('Seconds to wait for result.json (default 0 = return immediately)'),
+      },
+    },
+    async (args) => {
+      try {
+        return textResult(await statorDesktopHandoff(args));
       } catch (err) {
         return textResult({ error: err instanceof Error ? err.message : String(err) }, true);
       }

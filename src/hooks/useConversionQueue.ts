@@ -27,6 +27,11 @@ import {
 import { ffmpegManager, WasmStatus } from '../utils/ffmpegManager.ts';
 import { imageWorkerPool } from '../utils/imageWorkerPool.ts';
 import {
+  exportFilesToDirectory,
+  isDesktopRuntime,
+  pickExportDirectory,
+} from '../lib/runtimeAdapter.ts';
+import {
   getStoredGlobalPreset,
   saveGlobalPreset,
   globalPresetToSettings,
@@ -1629,6 +1634,29 @@ export function useConversionQueue(options?: ConversionQueueOptions) {
       if (candidates.length === 0) {
         showToast('No completed exports ready to save.');
         return;
+      }
+
+      if (isDesktopRuntime()) {
+        try {
+          const dir = await pickExportDirectory();
+          if (!dir) return;
+          const filesToWrite = await Promise.all(
+            candidates.map(async (item) => {
+              const leafName = item.outputName || computeFormattedOutputName(item.name, item.targetFormat);
+              const bytes = new Uint8Array(await item.outputBlob!.arrayBuffer());
+              return { filename: leafName, bytes };
+            })
+          );
+          const result = await exportFilesToDirectory(dir, filesToWrite);
+          showToast(
+            `Saved ${result.writtenCount} converted file${result.writtenCount === 1 ? '' : 's'} to ${dir}`
+          );
+          return;
+        } catch (err: any) {
+          showToast(err?.message || 'Native folder write failed. Falling back to ZIP download.');
+          await exportOutputsZip(itemIds, preserveFolderStructure);
+          return;
+        }
       }
 
       const picker = (window as any).showDirectoryPicker;

@@ -18,6 +18,7 @@ import {
 import { StatorSettings } from '../types/settings.ts';
 import { ThemeMode } from '../lib/theme.ts';
 import { probeBrowserCapabilities, BrowserCapabilitiesReport } from '../utils/capabilities.ts';
+import { DesktopDiagnostics, getDesktopDiagnostics, isDesktopRuntime } from '../lib/runtimeAdapter.ts';
 import { getProjectStorageFootprint } from '../utils/projectStorage.ts';
 import { formatFileSize } from '../types/queue.ts';
 import { getStoredGlobalPreset, saveGlobalPreset } from '../lib/presets.ts';
@@ -65,6 +66,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onNavigateLegal,
 }) => {
   const [caps, setCaps] = useState<BrowserCapabilitiesReport | null>(null);
+  const [desktopDiag, setDesktopDiag] = useState<DesktopDiagnostics | null>(null);
   const [footprint, setFootprint] = useState<{
     projectCount: number;
     cachedAssetBytes: number;
@@ -76,6 +78,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     probeBrowserCapabilities().then(setCaps);
     getProjectStorageFootprint().then(setFootprint);
+    if (isDesktopRuntime()) {
+      void getDesktopDiagnostics().then(setDesktopDiag);
+    }
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
@@ -375,6 +380,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
         </div>
+
+        {desktopDiag && (
+          <div className="p-3 rounded-lg bg-[var(--stator-surface-2)] border border-[var(--stator-border)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+            <span className="font-semibold text-[var(--stator-fg)]">
+              Desktop Native Runtime (Tauri v2)
+            </span>
+            <span className="text-[var(--stator-fg-muted)]">
+              {desktopDiag.platform}/{desktopDiag.arch} | {desktopDiag.cpuCores} cores | FFmpeg:{' '}
+              <span className={desktopDiag.nativeFfmpegAvailable ? 'text-[var(--stator-success)]' : 'text-[var(--stator-fg)]'}>
+                {desktopDiag.nativeFfmpegAvailable ? 'Active' : 'WASM Fallback'}
+              </span>
+            </span>
+          </div>
+        )}
 
         {caps ? (
           <motion.div

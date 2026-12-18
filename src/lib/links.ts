@@ -1,5 +1,5 @@
 export const STATOR_VERSION =
-  typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim() ? __APP_VERSION__ : '1.3.0';
+  typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim() ? __APP_VERSION__ : '2.0.0';
 export const STATOR_REPO_URL = 'https://github.com/AYYU945/Stator';
 export const STATOR_REPO_GIT_URL = 'https://github.com/AYYU945/Stator.git';
 export const STATOR_LICENSE_URL = 'https://github.com/AYYU945/Stator/blob/main/LICENSE';

@@ -1248,3 +1248,98 @@ export async function runDoctor(): Promise<DoctorReport> {
     ok: sharpOk && exifrOk,
   };
 }
+
+// ---------------------------------------------------------------------------
+// 7. stator_desktop_handoff
+// ---------------------------------------------------------------------------
+
+export interface DesktopHandoffInput {
+  imagePath: string;
+  workspaceDir: string;
+  instruction: string;
+  mode?: 'markup' | 'bg-remover' | 'studio';
+  timeoutSec?: number;
+}
+
+export interface DesktopHandoffOutput {
+  id: string;
+  handoffDir: string;
+  handoffPath: string;
+  resultPath: string;
+  status: 'pending' | 'completed' | 'timeout';
+  instructions: string;
+  result?: Record<string, unknown>;
+}
+
+export async function statorDesktopHandoff(
+  input: DesktopHandoffInput
+): Promise<DesktopHandoffOutput> {
+  const mode = input.mode ?? 'studio';
+  const timeoutSec = Math.max(0, input.timeoutSec ?? 0);
+  const absImage = path.resolve(input.imagePath);
+  const absWorkspace = path.resolve(input.workspaceDir);
+  const handoffDir = path.join(absWorkspace, '.stator', 'handoff');
+  const handoffPath = path.join(handoffDir, 'pending.json');
+  const resultPath = path.join(handoffDir, 'result.json');
+
+  await fs.mkdir(handoffDir, { recursive: true });
+  // Remove stale result.json from any previous handoff before writing pending.json
+  await fs.rm(resultPath, { force: true });
+
+  const id = `handoff_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const pending = {
+    schema: 'stator.handoff.pending.v1',
+    id,
+    imagePath: absImage,
+    workspaceDir: absWorkspace,
+    instruction: input.instruction.trim(),
+    mode,
+    createdAt: new Date().toISOString(),
+  };
+
+  await fs.writeFile(handoffPath, JSON.stringify(pending, null, 2), 'utf8');
+
+  const instructions = `Open Stator Desktop Studio, click "Open Handoff", select "${handoffDir}", complete the edit, and click "Return to Agent".`;
+
+  if (timeoutSec <= 0) {
+    return {
+      id,
+      handoffDir,
+      handoffPath,
+      resultPath,
+      status: 'pending',
+      instructions,
+    };
+  }
+
+  const deadline = Date.now() + timeoutSec * 1000;
+  while (Date.now() < deadline) {
+    try {
+      const raw = await fs.readFile(resultPath, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed.id === id) {
+        return {
+          id,
+          handoffDir,
+          handoffPath,
+          resultPath,
+          status: 'completed',
+          instructions,
+          result: parsed,
+        };
+      }
+    } catch {
+      // Waiting for desktop studio to write result.json
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+
+  return {
+    id,
+    handoffDir,
+    handoffPath,
+    resultPath,
+    status: 'timeout',
+    instructions,
+  };
+}

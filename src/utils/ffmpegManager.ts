@@ -20,6 +20,12 @@ import {
   DecodedAnimationFrame,
   extractFramesWithImageDecoder,
 } from './spriteAndFrameTools.ts';
+import {
+  getDesktopDiagnostics,
+  isDesktopRuntime,
+  prepareNativeFfmpegArgs,
+  transcodeWithNativeFfmpeg,
+} from '../lib/runtimeAdapter.ts';
 
 export type WasmStatus = 'loading' | 'active' | 'ready' | 'idle' | 'error';
 
@@ -460,6 +466,81 @@ class FFmpegManager {
       const cleanTarget = targetFormat.toUpperCase().split(' ')[0].replace(/[^A-Z0-9]/g, '');
       const ext = cleanTarget.toLowerCase();
       const outputFilename = buildOutputFilename(file.name, cleanTarget);
+      const nativeInputExt = sanitizeFfmpegExtension(file.name.split('.').pop(), 'bin');
+
+      // Prefer native multi-core FFmpeg inside Tauri Desktop Studio when no WASM-only sidecars are needed
+      if (isDesktopRuntime()) {
+        const diag = await getDesktopDiagnostics();
+        const hasSidecar =
+          Boolean(preset?.subtitleCues && preset.subtitleCues.length > 0) ||
+          hasActiveWatermark(preset?.watermark);
+        if (diag?.nativeFfmpegAvailable && !hasSidecar) {
+          try {
+            const tempIn = `input_native.${nativeInputExt}`;
+            const tempOut = `output_native.${ext}`;
+            const { transcodeArgs } = buildFFmpegTranscodeArgs({
+              inputName: tempIn,
+              outputName: tempOut,
+              inputExt: nativeInputExt,
+              targetFormat: cleanTarget,
+              preset,
+              threads: Math.max(1, diag.cpuCores),
+              durationSeconds,
+            });
+            const nativeArgs = prepareNativeFfmpegArgs(transcodeArgs, tempIn, tempOut);
+            if (nativeArgs) {
+              this.pushEngineLog('ffmpeg', 'info', `Using native multi-core FFmpeg (${diag.cpuCores} cores) for ${file.name}`);
+              onProgress(20, { workers: diag.cpuCores });
+              const inputBytes = new Uint8Array(await file.arrayBuffer());
+              const nativeRes = await transcodeWithNativeFfmpeg({
+                inputBytes,
+                inputExt: nativeInputExt,
+                outputExt: ext,
+                args: nativeArgs,
+              });
+              const mimeMap: Record<string, string> = {
+                mp4: 'video/mp4',
+                webm: 'video/webm',
+                mov: 'video/quicktime',
+                mkv: 'video/x-matroska',
+                avi: 'video/x-msvideo',
+                mp3: 'audio/mpeg',
+                wav: 'audio/wav',
+                aac: 'audio/aac',
+                ogg: 'audio/ogg',
+                flac: 'audio/flac',
+                m4a: 'audio/mp4',
+                opus: 'audio/opus',
+                gif: 'image/gif',
+              };
+              const blob = new Blob([nativeRes.outputBytes.buffer as ArrayBuffer], {
+                type: mimeMap[ext] || 'application/octet-stream',
+              });
+              const verified = await verifyOutputBlob(blob, cleanTarget);
+              if (verified.ok) {
+                const elapsedSec = Math.max(0.1, nativeRes.elapsedMs / 1000);
+                const streamMetadata = parseFFmpegStreamMetadata(nativeRes.stderrTail.split(/\r?\n/));
+                onProgress(100, { speed: 'native', workers: diag.cpuCores });
+                return {
+                  blob,
+                  url: URL.createObjectURL(blob),
+                  sizeBytes: blob.size,
+                  outputName: outputFilename,
+                  reductionBadge: calculateReductionBadge(file.size, blob.size).badge,
+                  duration: `${elapsedSec.toFixed(1)}s`,
+                  streamMetadata,
+                };
+              }
+            }
+          } catch (nativeErr: any) {
+            this.pushEngineLog(
+              'ffmpeg',
+              'warn',
+              `Native FFmpeg fallback to WASM: ${nativeErr?.message || String(nativeErr)}`
+            );
+          }
+        }
+      }
 
       // Race WASM initialization against AbortSignal so cancelling during initial 31 MB fetch rejects immediately
       const loadWithAbort = async (): Promise<FFmpeg> => {

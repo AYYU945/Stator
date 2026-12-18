@@ -2,7 +2,7 @@
 
 **Local media studio. Zero uploads.**
 
-[![Release](https://img.shields.io/badge/release-v1.4.0-18181B?style=flat-square)](https://github.com/AYYU945/Stator/releases)
+[![Release](https://img.shields.io/badge/release-v2.0.0-18181B?style=flat-square)](https://github.com/AYYU945/Stator/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-18181B?style=flat-square)](./LICENSE)
 [![Network Egress](https://img.shields.io/badge/network_egress-0_bytes-18181B?style=flat-square)](#privacy--zero-egress-architecture)
 [![Runtime](https://img.shields.io/badge/runtime-WebCodecs_%2B_Local_WASM-18181B?style=flat-square)](#architecture)
@@ -149,9 +149,26 @@ Universal darkroom transcoder, adaptive compressor, video/audio editor, and batc
 
 ---
 
-## AI Agent Companion (`stator-mcp` & CLI)
+## Three-Tier Architecture: Web Studio, Desktop Studio & Agent Companion
 
-Stator v1.4.0 ships a 100% local Node workspace at [`packages/stator-agent/`](./packages/stator-agent) exposing five builder tools identically over the `stator` CLI (`--json`) and the `stator-mcp` `stdio` MCP server:
+Stator `v2.0.0` runs 100% locally across three interchangeable surfaces sharing one codebase:
+
+| Surface | Runtime | Key Capabilities |
+| --- | --- | --- |
+| **Web Studio (PWA)** | Browser (WebCodecs + WASM) | Zero-egress offline workstation (`connect-src 'self' blob:`), 6 workspaces, GitHub Pages `/Stator/` support. |
+| **Desktop Studio (Tauri v2)** | Native Rust shell (`src-tauri/`) | Direct multi-file folder export (`write_batch_outputs`), native multi-core FFmpeg acceleration (`run_native_ffmpeg`), and `.stator/handoff/` agent round-trips. |
+| **Agent Companion (`stator-mcp` & CLI)** | Node (`packages/stator-agent/`) | 6 local builder tools exposed identically over `stator` CLI (`--json`) and `stator-mcp` `stdio` MCP server. |
+
+### Desktop Studio Scripts
+
+```bash
+npm run desktop:dev    # Launch native Tauri v2 Desktop Studio against local Vite server
+npm run desktop:build  # Build production frontend + native OS installer bundles
+```
+
+Native installers for macOS (`arm64` & `x64`), Linux (`ubuntu-22.04`), and Windows are built automatically via [`.github/workflows/release-desktop.yml`](./.github/workflows/release-desktop.yml) on every `v*` tag.
+
+### Agent Companion Tools (`stator-mcp` & CLI)
 
 | Tool | CLI Command | Purpose |
 | --- | --- | --- |
@@ -160,6 +177,7 @@ Stator v1.4.0 ships a 100% local Node workspace at [`packages/stator-agent/`](./
 | `stator_ship_web_assets` | `stator ship-web-assets` | Strips metadata and builds `favicon.ico`, PWA PNGs, responsive `WebP`/`AVIF` ladders, LQIP blur, and HTML snippets. |
 | `stator_extract_tokens` | `stator extract-tokens` | Dominant OKLCH/Hex palette extraction, pairwise WCAG AA/AAA matrix, and Tailwind v4 `@theme` CSS. |
 | `stator_scrub_exif` | `stator scrub-exif` | Inspect/strip EXIF, IPTC, XMP, and GPS tags with 0-residual verification (`--check-only` for pre-commit CI). |
+| `stator_desktop_handoff` | `stator handoff` | Write `.stator/handoff/pending.json` for human review in Desktop Studio and optionally poll for `result.json`. |
 
 Setup guides for **Antigravity**, **Claude Code**, **Codex**, and shell-only CLI usage live in [`community/skills/stator/INSTALL.md`](./community/skills/stator/INSTALL.md). Shareable Agent Skills, Smart Pipeline recipes (`.stator.json`), and CC0 `.cube` LUTs live in [`community/`](./community/).
 

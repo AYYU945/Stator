@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   runDoctor,
+  statorDesktopHandoff,
   statorExtractTokens,
   statorScrubExif,
   statorShipWebAssets,
@@ -214,6 +215,49 @@ describe('stator-agent tools', () => {
     expect(parsed.sharp.ok).toBe(true);
   });
 
+  it('writes .stator/handoff/pending.json and resolves when result.json appears', async () => {
+    const ws = path.join(tmpDir, 'handoff-ws');
+    const pendingRes = await statorDesktopHandoff({
+      imagePath: palettePng,
+      workspaceDir: ws,
+      instruction: 'Refine edge feathering',
+      mode: 'bg-remover',
+      timeoutSec: 0,
+    });
+    expect(pendingRes.status).toBe('pending');
+    const rawPending = JSON.parse(await fs.readFile(pendingRes.handoffPath, 'utf8')) as {
+      id: string;
+      instruction: string;
+      mode: string;
+    };
+    expect(rawPending.instruction).toBe('Refine edge feathering');
+    expect(rawPending.mode).toBe('bg-remover');
+
+    // Simulate Stator Desktop Studio writing result.json concurrently while polling
+    const waitPromise = statorDesktopHandoff({
+      imagePath: palettePng,
+      workspaceDir: ws,
+      instruction: 'Check cutout',
+      mode: 'studio',
+      timeoutSec: 3,
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    const activePending = JSON.parse(await fs.readFile(pendingRes.handoffPath, 'utf8')) as { id: string };
+    await fs.writeFile(
+      pendingRes.resultPath,
+      JSON.stringify({
+        schema: 'stator.handoff.result.v1',
+        id: activePending.id,
+        status: 'completed',
+        note: 'Done',
+      }),
+      'utf8'
+    );
+    const doneRes = await waitPromise;
+    expect(doneRes.status).toBe('completed');
+    expect(doneRes.result?.note).toBe('Done');
+  });
+
   it('stator-mcp responds over stdio to tools/list and tools/call', async () => {
     const mcpPath = path.resolve(process.cwd(), 'dist/mcp.js');
     const child = spawn(process.execPath, [mcpPath], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -282,6 +326,7 @@ describe('stator-agent tools', () => {
           'stator_ship_web_assets',
           'stator_extract_tokens',
           'stator_scrub_exif',
+          'stator_desktop_handoff',
         ])
       );
 

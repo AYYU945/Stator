@@ -38,6 +38,11 @@ Call before committing user-provided images, docs screenshots, or release assets
 - Audit first with `checkOnly: true` in CI/pre-commit workflows; fail if `dirtyCount > 0`.
 - Scrub with `inPlace: true` (atomic overwrite) or specify `outDir`, and confirm `verifiedCleanCount === scannedCount` (`afterTagCount === 0`).
 
+### 6. `stator_desktop_handoff` (Human-in-the-Loop Desktop Bridge)
+Call when a visual edit needs human judgment inside Stator Desktop Studio (Tauri v2):
+- Inputs: `imagePath`, `workspaceDir`, `instruction`, optional `mode` (`"markup"`, `"bg-remover"`, `"studio"`), `timeoutSec` (default `0`).
+- Writes `<workspaceDir>/.stator/handoff/pending.json` and returns instructions for opening it in Stator Desktop Studio. If `timeoutSec > 0`, polls until `result.json` arrives.
+
 ## CLI Fallback
 
 When MCP is unavailable, invoke the identical commands with `--json`:
@@ -49,4 +54,5 @@ stator video-to-frames --video bug.mp4 --out .frames --json
 stator ship-web-assets --input hero.png --out public/assets --mode all --json
 stator extract-tokens --image ref.png --count 6 --json
 stator scrub-exif --target docs/images --check-only --json
+stator handoff --image cutout.png --workspace . --instruction "Feather hair edges" --mode bg-remover --json
 ```

@@ -29,6 +29,7 @@ import {
   resolvePublicAsset,
 } from '../lib/links.ts';
 import { BrowserCapabilitiesReport, probeBrowserCapabilities } from '../utils/capabilities.ts';
+import { DesktopDiagnostics, getDesktopDiagnostics, isDesktopRuntime } from '../lib/runtimeAdapter.ts';
 import { EngineLogEntry, EngineLogLevel, EngineLogSource, ffmpegManager, WasmStatus } from '../utils/ffmpegManager.ts';
 import { getWasmCodecCacheStatus, WasmCodecCacheStatus } from '../utils/wasmImageCodecs.ts';
 import { formatFileSize } from '../types/queue.ts';
@@ -82,6 +83,7 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
   onToast,
 }) => {
   const [caps, setCaps] = useState<BrowserCapabilitiesReport | null>(null);
+  const [desktopDiag, setDesktopDiag] = useState<DesktopDiagnostics | null>(null);
   const [codecCache, setCodecCache] = useState<WasmCodecCacheStatus[]>([]);
   const [probing, setProbing] = useState(false);
   const [wasmStatus, setWasmStatus] = useState<WasmStatus>(() => ffmpegManager.getStatus());
@@ -97,12 +99,14 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
   const runProbe = async () => {
     setProbing(true);
     try {
-      const [report, codecs] = await Promise.all([
+      const [report, codecs, dDiag] = await Promise.all([
         probeBrowserCapabilities(),
         getWasmCodecCacheStatus(),
+        isDesktopRuntime() ? getDesktopDiagnostics(true) : Promise.resolve(null),
       ]);
       setCaps(report);
       setCodecCache(codecs);
+      setDesktopDiag(dDiag);
     } finally {
       setProbing(false);
     }
@@ -362,6 +366,20 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
               v{STATOR_VERSION} · Local Tab Probe
             </span>
           </div>
+
+          {desktopDiag && (
+            <div className="px-4 py-2.5 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)]/60 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+              <span className="font-semibold text-[var(--stator-fg)]">
+                Desktop Native Runtime (Tauri v2)
+              </span>
+              <span className="text-[var(--stator-fg-muted)]">
+                {desktopDiag.platform}/{desktopDiag.arch} | {desktopDiag.cpuCores} cores | Native FFmpeg:{' '}
+                <span className={desktopDiag.nativeFfmpegAvailable ? 'text-[var(--stator-success)]' : 'text-[var(--stator-fg)]'}>
+                  {desktopDiag.nativeFfmpegAvailable ? 'Active' : 'WASM Fallback'}
+                </span>
+              </span>
+            </div>
+          )}
 
           {caps && !caps.crossOriginIsolated && (
             <div

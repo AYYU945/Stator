@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {
   runDoctor,
+  statorDesktopHandoff,
   statorExtractTokens,
   statorScrubExif,
   statorShipWebAssets,
@@ -54,7 +55,7 @@ function flagBool(flags: Record<string, string | boolean>, ...keys: string[]): b
 
 function usage(): string {
   return [
-    'stator v1.4.0 - Local media engineering CLI (zero uploads)',
+    'stator v2.0.0 - Local media engineering CLI (zero uploads)',
     '',
     'Commands:',
     '  doctor                                        Check Node, sharp/codecs, exifr, and ffmpeg',
@@ -67,6 +68,8 @@ function usage(): string {
     '  extract-tokens --image IMG [--count 6]        Dominant OKLCH + Tailwind v4 @theme + WCAG matrix',
     '  scrub-exif --target PATH [--out DIR]          Inspect/strip EXIF/IPTC/XMP/GPS & verify 0 tags',
     '             [--in-place] [--check-only]',
+    '  handoff --image IMG --workspace DIR           Write .stator/handoff/pending.json for Desktop Studio',
+    '          --instruction TEXT [--mode studio|markup|bg-remover] [--timeout 0]',
     '',
     'Global flags:',
     '  --json                                        Emit structured JSON output',
@@ -198,6 +201,29 @@ async function main(): Promise<void> {
         `EXIF Audit: scanned=${res.scannedCount}, dirty=${res.dirtyCount}, scrubbed=${res.scrubbedCount}, verifiedClean=${res.verifiedCleanCount}`
       );
       if (checkOnly && res.dirtyCount > 0) process.exitCode = 1;
+      return;
+    }
+
+    case 'handoff': {
+      const imagePath = flagStr(flags, 'image', 'imagePath');
+      const workspaceDir = flagStr(flags, 'workspace', 'workspaceDir') ?? '.';
+      const instruction = flagStr(flags, 'instruction') ?? 'Review and refine asset in Stator Desktop Studio';
+      const modeRaw = flagStr(flags, 'mode') ?? 'studio';
+      if (!imagePath) throw new Error('Required: --image <path>');
+      if (modeRaw !== 'markup' && modeRaw !== 'bg-remover' && modeRaw !== 'studio') {
+        throw new Error('Invalid --mode: expected markup, bg-remover, or studio.');
+      }
+      const res = await statorDesktopHandoff({
+        imagePath,
+        workspaceDir,
+        instruction,
+        mode: modeRaw,
+        timeoutSec: flagNum(flags, 'timeout', 'timeoutSec'),
+      });
+      emit(res, asJson, () =>
+        [`Handoff (${res.status}): ${res.handoffPath}`, `  Result: ${res.resultPath}`, `  ${res.instructions}`].join('\n')
+      );
+      if (res.status === 'timeout') process.exitCode = 1;
       return;
     }
 

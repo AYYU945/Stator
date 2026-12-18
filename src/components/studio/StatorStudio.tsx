@@ -86,6 +86,12 @@ import {
 import type { LandingLaunchTarget } from '../landing/landingData.ts';
 
 import { DroppedMediaFile, extractFilesFromDataTransfer } from '../../utils/folderDrop.ts';
+import {
+  AgentHandoffPayload,
+  completeAgentHandoff,
+  isDesktopRuntime,
+  openAgentHandoffFile,
+} from '../../lib/runtimeAdapter.ts';
 
 export interface StatorStudioProps {
   activeTool: NavToolId;
@@ -212,6 +218,51 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
   const hudTimerRef = useRef<number | null>(null);
   const [sendToMenuOpen, setSendToMenuOpen] = useState(false);
   const sendToMenuRef = useRef<HTMLDivElement>(null);
+  const [activeHandoff, setActiveHandoff] = useState<AgentHandoffPayload | null>(null);
+  const [handoffReturning, setHandoffReturning] = useState(false);
+  const desktopMode = isDesktopRuntime();
+
+  const handleLoadDesktopHandoff = async () => {
+    try {
+      const payload = await openAgentHandoffFile();
+      if (!payload) return;
+      setActiveHandoff(payload);
+      if (payload.imageBytes && payload.imageBytes.length > 0) {
+        const name = payload.pending.imagePath.split(/[\\/]/).pop() || 'handoff.png';
+        const ext = name.split('.').pop()?.toLowerCase() || 'png';
+        const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png';
+        const file = new File([new Uint8Array(payload.imageBytes)], name, { type: mime });
+        onFilesDropped([file]);
+      }
+      onToast(`Loaded agent handoff: ${payload.pending.instruction}`);
+    } catch (err: any) {
+      onToast(err?.message || 'Could not load .stator/handoff folder.');
+    }
+  };
+
+  const handleReturnToAgent = async () => {
+    if (!activeHandoff) return;
+    setHandoffReturning(true);
+    try {
+      const sourceBlob = activeItem?.outputBlob || activeItem?.file;
+      const outputFilename = activeItem?.outputName || activeItem?.name || undefined;
+      const outputBytes = sourceBlob ? new Uint8Array(await sourceBlob.arrayBuffer()) : undefined;
+      await completeAgentHandoff({
+        handoffDir: activeHandoff.handoffDir,
+        id: activeHandoff.pending.id,
+        note: `Completed in Stator Desktop Studio (${activeHandoff.pending.mode})`,
+        outputFilename,
+        outputBytes,
+      });
+      setActiveHandoff(null);
+      playUiSound('success');
+      onToast('Returned refined asset to agent handoff folder.');
+    } catch (err: any) {
+      onToast(err?.message || 'Failed writing result.json to handoff folder.');
+    } finally {
+      setHandoffReturning(false);
+    }
+  };
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchViewMode, setBatchViewMode] = useState<'contact-sheet' | 'table'>(() =>
     activeTool === 'batch' ? 'contact-sheet' : 'table'
@@ -983,6 +1034,16 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
+            {desktopMode && (
+              <button
+                type="button"
+                onClick={() => void handleLoadDesktopHandoff()}
+                className="h-8 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border-control)] text-xs font-medium text-[var(--stator-fg)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Open Handoff</span>
+              </button>
+            )}
             {/* Mobile/Tablet Inspector Drawer Trigger */}
             <button
               type="button"
@@ -1112,6 +1173,36 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
             )}
           </div>
         </div>
+
+        {/* Agent Handoff Return Bar (Desktop Studio only when pending.json is loaded) */}
+        {desktopMode && activeHandoff && (
+          <div className="px-4 py-2 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="min-w-0 flex items-center gap-2">
+              <span className="font-mono text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[var(--stator-fg)] shrink-0">
+                Handoff
+              </span>
+              <span className="text-[var(--stator-fg)] truncate">{activeHandoff.pending.instruction}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={handoffReturning}
+                onClick={() => void handleReturnToAgent()}
+                className="h-7 px-3 rounded-md bg-[var(--stator-cta-bg)] hover:bg-[var(--stator-cta-hover)] text-[var(--stator-cta-fg)] text-[11px] font-medium cursor-pointer disabled:opacity-50 transition-colors"
+              >
+                {handoffReturning ? 'Returning...' : 'Return to Agent'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveHandoff(null)}
+                aria-label="Dismiss handoff banner"
+                className="h-7 w-7 rounded-md hover:bg-[var(--stator-border)] text-[var(--stator-fg-muted)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Live Active Edits Strip (Instant visual diff of every non-default edit with 1-click revert) */}
         {activeItem && (() => {
