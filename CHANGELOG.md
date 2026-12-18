@@ -4,7 +4,7 @@ All notable changes to Stator will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.0] - 2026-12-18 — Desktop Studio (Tauri v2), Native FFmpeg & Release Matrix
+## [2.0.0] - 2026-12-18 - Desktop Studio (Tauri v2), Native FFmpeg & Release Matrix
 
 ### Added
 * **Tauri v2 Native Desktop Studio (`src-tauri/`):** Scaffolded a least-privilege Rust shell (`tauri 2.13.1`, `tauri-plugin-dialog`, `tauri-plugin-fs`) with strict zero-egress CSP (`ipc:` / `http://ipc.localhost` / `asset:` only), generated native icons (`.ico`, `.icns`, PNGs, Store logos) from `public/favicon.svg`, and Rust unit tests (`#[cfg(test)]`).
@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 * Scoped all five `#[tauri::command]` functions inside `mod commands` in `src-tauri/src/lib.rs` to eliminate Tauri macro re-export collisions (`E0255`).
 * Matched `calculateReductionBadge().badge` typing in `ffmpegManager.ts` native acceleration path and added unit tests in `src/__tests__/runtimeAdapter.test.ts` (`19` root test files / `139` tests; `8` `stator-agent` tests).
 
-## [1.4.0] - 2026-12-18 — In-App Agent Handoffs, `stator-agent` Workspace & Community Ecosystem
+## [1.4.0] - 2026-12-18 - In-App Agent Handoffs, `stator-agent` Workspace & Community Ecosystem
 
 ### Added
 * **In-App Agent Handoffs (Zero-Network Web Studio):**
@@ -28,13 +28,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 * **Community Ecosystem (`community/`):** Added `community/skills/stator/{SKILL.md,INSTALL.md}`, starter Smart Pipeline recipes (`github-readme-demo.stator.json`, `web-hero-avif-pack.stator.json`), and CC0 `monochrome-darkroom.cube` 3D LUT.
 * **Repository Hygiene:** Added root `.gitattributes` (`public/wasm/** -text`) to stop Windows LF/CRLF churn in `public/wasm/`.
 
-## [1.3.0] - 2026-12-15 — GitHub Pages Subpath Routing & CI
+## [1.3.0] - 2026-12-15 - GitHub Pages Subpath Routing & CI
 
 ### Added
 * Added `import.meta.env.BASE_URL` asset resolution (`resolvePublicAsset`) and `dist/404.html` SPA fallback for `/Stator/` GitHub Pages deployments.
 * Added `.github/workflows/deploy-pages.yml` and expanded CI verification for both root and `/Stator/` subpath builds.
 
-## [1.2.0] - 2026-12-12 — Stator 1.2 (Studio Polish, Batch Workflows & Redesigned Launch)
+## [1.2.0] - 2026-12-12 - Stator 1.2 (Studio Polish, Batch Workflows & Redesigned Launch)
 
 ### Added
 * **Direct Canvas Watermark Drag/Resize & Auto-Trim Whitespace:** Position and resize image/text watermarks directly on the Studio preview canvas, and automatically trim uniform surrounding whitespace before export.
@@ -51,7 +51,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 * Hardened reliability, accessibility, keyboard navigation, and edge-case handling across Studio Inspector, Labs, worker pools, and batch conversion pipelines (`17 test suites / 130 tests` passing).
 
-## [1.0.0] - 2026-11-21 — Stator 1.0 (Release Candidate)
+## [1.0.0] - 2026-11-21 - Stator 1.0 (Release Candidate)
 
 ### Added
 * **Multi-Workspace Studio Architecture:** Unified persistent sidebar (`Sidebar`), contextual workspace header (`TopBar`), Home dashboard, Saved Projects (`IndexedDB`), Adaptive Studio (`StatorStudio`), GIF & Animation Studio, Quality Lab, Smart Pipelines, History & Cache, Settings, Engine Diagnostics, and Command Palette (`Cmd/Ctrl+K`).
