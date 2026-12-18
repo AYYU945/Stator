@@ -121,9 +121,21 @@ npm run preview
 
 ### 2. Desktop Studio (Tauri v2)
 
-**Option A — Prebuilt Native Installers:** Download installers for **macOS (ARM64 & x64)**, **Linux (`ubuntu-22.04`)**, and **Windows (x64)** from [GitHub Releases](https://github.com/AYYU945/Stator/releases). Every `v*` tag triggers [`.github/workflows/release-desktop.yml`](./.github/workflows/release-desktop.yml).
+**Option A — WinGet (Windows, pending catalog merge):**
 
-**Option B — Build Desktop from Source:**
+> Submission to `microsoft/winget-pkgs` is prepared under [`packaging/winget/`](./packaging/winget/). Once merged:
+
+```powershell
+winget install AYYU945.Stator
+```
+
+**Option B — Prebuilt Native Installers:** Download installers for **macOS (ARM64 & x64)**, **Linux (`ubuntu-22.04`)**, and **Windows (x64)** from [GitHub Releases](https://github.com/AYYU945/Stator/releases). Every `v*` tag triggers [`.github/workflows/release-desktop.yml`](./.github/workflows/release-desktop.yml).
+
+- **Windows SmartScreen Note:** Stator's `.exe` and `.msi` installers are built directly from public source code on GitHub Actions and are currently unsigned (no paid Authenticode certificate yet). Windows Defender SmartScreen shows `"Windows protected your PC / Unknown publisher"` as a false positive on new unsigned hashes. You can verify the published SHA-256 checksum on GitHub Releases (`Get-FileHash <file> -Algorithm SHA256`), then choose **More info -> Run anyway**.
+- **macOS Gatekeeper:** Builds are unsigned; if macOS blocks launch, verify the checksum and run `xattr -cr /Applications/Stator.app`.
+- **Linux:** For `.AppImage` run `chmod +x Stator_*.AppImage && ./Stator_*.AppImage`; for `.deb` run `sudo dpkg -i Stator_*_amd64.deb` (or `sudo apt install ./Stator_*_amd64.deb`).
+
+**Option C — Build Desktop from Source:**
 
 Prerequisites: **Node.js 20+**, **Rust stable (`cargo` / `rustc`)**, and OS Tauri prerequisites (MSVC Build Tools + WebView2 on Windows; Xcode CLI Tools on macOS; `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf` on Ubuntu/Debian). Optional: `ffmpeg` on `PATH` for native multi-core acceleration (falls back seamlessly to WASM when absent).
 

@@ -68,7 +68,15 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: 'Stator v__VERSION__'
-          releaseBody: 'See CHANGELOG.md for release notes. Unsigned open-source builds: on Windows choose More info -> Run anyway; on macOS run xattr -cr /Applications/Stator.app if Gatekeeper prompts.'
+          releaseBody: |
+            See [CHANGELOG.md](https://github.com/AYYU945/Stator/blob/main/CHANGELOG.md) for release notes.
+
+            ### Install & Unsigned Build Notes
+
+            - **Windows (WinGet, pending catalog merge):** `winget install AYYU945.Stator`
+            - **Windows SmartScreen Note:** Stator's `.exe` and `.msi` installers are built directly from public source code on GitHub Actions and are currently unsigned (no paid Authenticode certificate yet). Windows Defender SmartScreen may display **"Windows protected your PC / Unknown publisher"** as a false positive on new hashes. Verify the SHA-256 checksum with `Get-FileHash <file> -Algorithm SHA256` and choose **More info -> Run anyway**.
+            - **macOS Gatekeeper:** If Gatekeeper prompts on an unsigned build, run `xattr -cr /Applications/Stator.app`.
+            - **Linux:** For `.AppImage` run `chmod +x Stator_*.AppImage`; for `.deb` run `sudo apt install ./Stator_*_amd64.deb`.
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
