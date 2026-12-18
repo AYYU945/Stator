@@ -227,6 +227,89 @@ describe('Image Background Remover Engine', () => {
     expect(res.alphaMask[cy * w + (cx + 14)]).toBe(255);
     expect(res.alphaMask[cy * w + cx]).toBe(255);
   });
+
+  it('preserves 100% of a white circle interior with a thin light-gray border on pure white background and flags low edge contrast', () => {
+    const w = 160;
+    const h = 160;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    const cx = 80;
+    const cy = 80;
+    const radius = 44;
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = (y * w + x) * 4;
+        const dx = x - cx;
+        const dy = y - cy;
+        const dist = Math.hypot(dx, dy);
+
+        // Pure white background AND pure white circle interior, separated only by a thin 1.5px gray outline
+        // (with a tiny 1px faint gap at the right edge to stress-test pre-flood morphological barrier sealing)
+        const isTinyGap = Math.abs(dy) < 0.8 && dx > 0;
+        const isThinBorder = !isTinyGap && Math.abs(dist - radius) <= 1.1;
+
+        if (isThinBorder) {
+          rgba[p] = 195;
+          rgba[p + 1] = 195;
+          rgba[p + 2] = 198;
+        } else {
+          rgba[p] = 255;
+          rgba[p + 1] = 255;
+          rgba[p + 2] = 255;
+        }
+        rgba[p + 3] = 255;
+      }
+    }
+
+    const res = computeBackgroundRemovalMask(rgba, w, h, {
+      mode: 'smart-matting',
+      sensitivity: 36,
+      edgeSoftness: 0,
+      despillStrength: 40,
+      edgeProtect: 55,
+    });
+
+    // Outer white corners must be cleanly removed
+    expect(res.alphaMask[2 * w + 2]).toBe(0);
+    expect(res.alphaMask[2 * w + (w - 3)]).toBe(0);
+    expect(res.alphaMask[(h - 3) * w + 2]).toBe(0);
+    expect(res.alphaMask[(h - 3) * w + (w - 3)]).toBe(0);
+
+    // Every single pixel safely inside the white circle (r <= radius - 4) must remain 100% opaque (zero leaked holes)
+    let interiorPixels = 0;
+    let intactPixels = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dist = Math.hypot(x - cx, y - cy);
+        if (dist <= radius - 4) {
+          interiorPixels++;
+          if (res.alphaMask[y * w + x] === 255) intactPixels++;
+        }
+      }
+    }
+    expect(interiorPixels).toBeGreaterThan(4000);
+    expect(intactPixels).toBe(interiorPixels);
+    expect(res.lowEdgeContrast).toBe(true);
+  });
+
+  it('cleanly isolates a normal dark-on-light asset without triggering low edge contrast warning', () => {
+    const w = 480;
+    const h = 320;
+    const rgba = makeSyntheticSubjectRgba(w, h, [248, 248, 245], [24, 28, 36]);
+
+    const res = computeBackgroundRemovalMask(rgba, w, h, {
+      mode: 'smart-matting',
+      sensitivity: 36,
+      edgeSoftness: 1,
+      despillStrength: 40,
+      edgeProtect: 55,
+    });
+
+    expect(res.alphaMask[2 * w + 2]).toBe(0);
+    expect(res.alphaMask[Math.floor(h / 2) * w + Math.floor(w / 2)]).toBe(255);
+    expect(res.lowEdgeContrast).toBe(false);
+    expect(res.boundaryContrastScore).toBeGreaterThan(50);
+  });
 });
 
 describe('Screenshot Mockup & Collage Engines', () => {

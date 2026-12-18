@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { SegmentedControl } from './ui/Primitives.tsx';
+import { ScrollableTabStrip, SegmentedControl } from './ui/Primitives.tsx';
 import { TabPanelTransition } from './ui/MotionPrimitives.tsx';
 import { BgRemoverTab } from './design-lab/BgRemoverTab.tsx';
 import { MockupStudioTab } from './design-lab/MockupStudioTab.tsx';
@@ -62,8 +62,8 @@ export const DesignLabPanel: React.FC<DesignLabPanelProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
+      <div className="space-y-3">
+        <div className="space-y-0.5">
           <h2 className="text-lg font-semibold tracking-tight text-[var(--stator-fg)]">
             Design Lab
           </h2>
@@ -71,7 +71,7 @@ export const DesignLabPanel: React.FC<DesignLabPanelProps> = ({
             100% local image cutout, screenshot markup, color grading &amp; curves, vector tracing, QR codes, mockups, collages, SVG studio, and color palettes.
           </p>
         </div>
-        <div className="overflow-x-auto pb-0.5 max-w-full">
+        <ScrollableTabStrip ariaLabel="Design Lab tool tabs">
           <SegmentedControl
             layoutId="stator-design-lab-tabs"
             ariaLabel="Design Lab tool tabs"
@@ -89,7 +89,7 @@ export const DesignLabPanel: React.FC<DesignLabPanelProps> = ({
               { value: 'palette', label: 'Palette' },
             ]}
           />
-        </div>
+        </ScrollableTabStrip>
       </div>
 
       <TabPanelTransition activeKey={activeTab} direction={tabDirection}>

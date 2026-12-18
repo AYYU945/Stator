@@ -248,7 +248,12 @@ class FFmpegManager {
     });
 
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const basePath = `${origin}/wasm/${variant === 'mt' ? 'core-mt' : 'core-st'}`;
+    const rawBase =
+      typeof import.meta !== 'undefined' && (import.meta as any).env?.BASE_URL
+        ? String((import.meta as any).env.BASE_URL)
+        : '/';
+    const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+    const basePath = `${origin}${normalizedBase}wasm/${variant === 'mt' ? 'core-mt' : 'core-st'}`;
     const coreURL = `${basePath}/ffmpeg-core.js`;
     const wasmURL = await this.fetchWasmAsBlobURLWithProgress(`${basePath}/ffmpeg-core.wasm`, variant);
 

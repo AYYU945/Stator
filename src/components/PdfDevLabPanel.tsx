@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { SegmentedControl } from './ui/Primitives.tsx';
+import { ScrollableTabStrip, SegmentedControl } from './ui/Primitives.tsx';
 import { TabPanelTransition } from './ui/MotionPrimitives.tsx';
 import { PdfToolkitTab } from './pdf-dev-lab/PdfToolkitTab.tsx';
 import { DevAssetsTab } from './pdf-dev-lab/DevAssetsTab.tsx';
@@ -46,8 +46,8 @@ export const PdfDevLabPanel: React.FC<PdfDevLabPanelProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
+      <div className="space-y-3">
+        <div className="space-y-0.5">
           <h2 className="text-lg font-semibold tracking-tight text-[var(--stator-fg)]">
             PDF &amp; Developer Lab
           </h2>
@@ -55,7 +55,7 @@ export const PdfDevLabPanel: React.FC<PdfDevLabPanelProps> = ({
             Merge, split, sign, watermark, and compose PDFs; inspect &amp; scrub EXIF/GPS metadata; run pixel image diffs; and generate Base64/srcset assets.
           </p>
         </div>
-        <div className="overflow-x-auto pb-0.5 max-w-full">
+        <ScrollableTabStrip ariaLabel="PDF and Developer Lab tool tabs">
           <SegmentedControl
             layoutId="stator-pdf-dev-tabs"
             ariaLabel="PDF and Developer Lab tool tabs"
@@ -70,7 +70,7 @@ export const PdfDevLabPanel: React.FC<PdfDevLabPanelProps> = ({
               { value: 'analyzer', label: 'Stream Analyzer' },
             ]}
           />
-        </div>
+        </ScrollableTabStrip>
       </div>
 
       <TabPanelTransition activeKey={activeTab} direction={tabDirection}>

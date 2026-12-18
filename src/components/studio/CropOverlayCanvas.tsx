@@ -99,6 +99,7 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
   const [liveSplitActive, setLiveSplitActive] = useState(false);
   const [liveSplitPct, setLiveSplitPct] = useState(50);
   const [naturalDims, setNaturalDims] = useState<{ w: number; h: number } | null>(null);
+  const [stageBounds, setStageBounds] = useState<{ w: number; h: number } | null>(null);
   const [liveEffectUrl, setLiveEffectUrl] = useState<string | null>(null);
   const [wmSnapGuides, setWmSnapGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
   const [wmDragging, setWmDragging] = useState(false);
@@ -106,6 +107,24 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
   const stageViewportRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+
+  useEffect(() => {
+    const el = stageViewportRef.current;
+    if (!el) return;
+    const updateBounds = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageBounds({
+          w: Math.max(120, Math.floor(rect.width - 16)),
+          h: Math.max(120, Math.floor(rect.height - 16)),
+        });
+      }
+    };
+    updateBounds();
+    const ro = new ResizeObserver(updateBounds);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const activeCrop = cropRect || { x: 0.08, y: 0.08, w: 0.84, h: 0.84 };
   const censorRegions = effects?.censorRegions || [];
@@ -564,9 +583,9 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
   const previewBorderRadius = Math.min(64, Math.round((effects?.borderRadiusPx || 0) * 0.45));
 
   return (
-    <div className="space-y-2.5 w-full">
+    <div className="flex-1 min-h-0 flex flex-col gap-2.5 w-full">
       {/* Darkroom Canvas Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -750,9 +769,10 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
       {/* Interactive Darkroom Image Viewport */}
       <div
         ref={stageViewportRef}
+        data-testid="studio-image-stage-viewport"
         onPointerDown={handleStagePointerDown}
         onWheel={handleStageWheel}
-        className={`relative w-full h-[300px] sm:h-[375px] rounded-xl border border-[#313338] overflow-hidden flex items-center justify-center select-none ${
+        className={`relative w-full flex-1 min-h-[260px] rounded-xl border border-[#313338] overflow-hidden flex items-center justify-center p-2 select-none ${
           effectiveCheckerboard ? 'stator-checkerboard' : 'bg-[#101112]'
         } ${
           zoom > 1 && !eyedropperActive && !liveSplitActive
@@ -787,9 +807,11 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
               });
             }}
             onClick={handleImageClickEyedropper}
-            style={
-              holdingOriginal
-                ? undefined
+            style={{
+              maxWidth: stageBounds ? `${stageBounds.w}px` : '100%',
+              maxHeight: stageBounds ? `${stageBounds.h}px` : '100%',
+              ...(holdingOriginal
+                ? {}
                 : {
                     filter: filterCss === 'none' ? undefined : filterCss,
                     borderRadius: previewBorderRadius > 0 ? `${previewBorderRadius}px` : undefined,
@@ -802,9 +824,9 @@ export const CropOverlayCanvas: React.FC<CropOverlayCanvasProps> = ({
                         ? `${previewBorderWidth}px solid ${effects?.borderColor || '#FFFFFF'}`
                         : undefined,
                     outlineOffset: previewBorderWidth > 0 ? `-${previewBorderWidth}px` : undefined,
-                  }
-            }
-            className={`max-h-[280px] sm:max-h-[355px] max-w-full object-contain select-none ${
+                  }),
+            }}
+            className={`max-w-full max-h-full object-contain select-none ${
               eyedropperActive ? 'cursor-crosshair' : ''
             }`}
           />

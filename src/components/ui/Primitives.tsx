@@ -7,7 +7,7 @@ import {
   useSpring,
   useTransform,
 } from 'motion/react';
-import { AlertTriangle, Check, RotateCcw, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, RotateCcw, X } from 'lucide-react';
 import {
   REDUCED_FADE,
   STATOR_SPRING,
@@ -611,6 +611,107 @@ export function SegmentedControl<T extends string>({
     </LayoutGroup>
   );
 }
+
+export interface ScrollableTabStripProps {
+  children: React.ReactNode;
+  ariaLabel?: string;
+  className?: string;
+}
+
+/**
+ * Full-width secondary tab strip container with overflow detection, subtle edge fade gradients,
+ * and clickable left/right chevron buttons so lab tabs are never silently clipped off-screen.
+ */
+export const ScrollableTabStrip: React.FC<ScrollableTabStripProps> = ({
+  children,
+  ariaLabel = 'Scrollable tabs',
+  className = '',
+}) => {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateScrollState = () => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(maxScroll - el.scrollLeft > 4);
+  };
+
+  useEffect(() => {
+    updateScrollState();
+    const el = scrollerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => updateScrollState());
+    ro.observe(el);
+    if (el.firstElementChild) {
+      ro.observe(el.firstElementChild);
+    }
+    window.addEventListener('resize', updateScrollState);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', updateScrollState);
+    };
+  }, []);
+
+  const nudge = (dir: -1 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    playUiSound('tick');
+    el.scrollBy({ left: dir * 220, behavior: 'smooth' });
+  };
+
+  return (
+    <div
+      data-testid="scrollable-tab-strip"
+      aria-label={ariaLabel}
+      className={`relative w-full min-w-0 flex items-center ${className}`}
+    >
+      {canScrollLeft && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-0 top-0 bottom-0 w-10 z-10 bg-gradient-to-r from-[var(--stator-bg)] via-[var(--stator-bg)]/85 to-transparent"
+          />
+          <button
+            type="button"
+            onClick={() => nudge(-1)}
+            aria-label="Scroll tabs left"
+            className="absolute left-0.5 z-20 h-7 w-7 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] inline-flex items-center justify-center shadow-xs cursor-pointer"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+        </>
+      )}
+
+      <div
+        ref={scrollerRef}
+        onScroll={updateScrollState}
+        className="w-full overflow-x-auto no-scrollbar pb-0.5"
+      >
+        <div className="inline-flex min-w-max">{children}</div>
+      </div>
+
+      {canScrollRight && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute right-0 top-0 bottom-0 w-10 z-10 bg-gradient-to-l from-[var(--stator-bg)] via-[var(--stator-bg)]/85 to-transparent"
+          />
+          <button
+            type="button"
+            onClick={() => nudge(1)}
+            aria-label="Scroll tabs right"
+            className="absolute right-0.5 z-20 h-7 w-7 rounded-md bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[var(--stator-fg)] hover:bg-[var(--stator-surface-2)] inline-flex items-center justify-center shadow-xs cursor-pointer"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </>
+      )}
+    </div>
+  );
+};
 
 export interface PrecisionSliderProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'onChange' | 'value'> {

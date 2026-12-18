@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { SegmentedControl } from './ui/Primitives.tsx';
+import { ScrollableTabStrip, SegmentedControl } from './ui/Primitives.tsx';
 import { TabPanelTransition } from './ui/MotionPrimitives.tsx';
 import { VoiceRecorderTab } from './audio-lab/VoiceRecorderTab.tsx';
 import { PitchLoopTab } from './audio-lab/PitchLoopTab.tsx';
@@ -42,8 +42,8 @@ export const AudioLabPanel: React.FC<AudioLabPanelProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
+      <div className="space-y-3">
+        <div className="space-y-0.5">
           <h2 className="text-lg font-semibold tracking-tight text-[var(--stator-fg)]">
             Audio Workshop
           </h2>
@@ -51,7 +51,7 @@ export const AudioLabPanel: React.FC<AudioLabPanelProps> = ({
             Voiceover capture, live spectrogram, BPM detection, 10-band EQ mastering, silence chapter splitting, and pitch/loop tools.
           </p>
         </div>
-        <div className="overflow-x-auto pb-0.5 max-w-full">
+        <ScrollableTabStrip ariaLabel="Audio Workshop tool tabs">
           <SegmentedControl
             layoutId="stator-audio-lab-tabs"
             ariaLabel="Audio Workshop tool tabs"
@@ -64,7 +64,7 @@ export const AudioLabPanel: React.FC<AudioLabPanelProps> = ({
               { value: 'pitch-loop', label: 'Pitch & Loop' },
             ]}
           />
-        </div>
+        </ScrollableTabStrip>
       </div>
 
       <TabPanelTransition activeKey={activeTab} direction={tabDirection}>

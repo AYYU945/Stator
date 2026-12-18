@@ -290,20 +290,52 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
     [queue, activeItemId]
   );
 
-  // Create safe ObjectURLs for active video/audio files
-  const [mediaObjectUrl, setMediaObjectUrl] = useState<string | null>(null);
+  // Create safe item-scoped ObjectURLs for active video/audio files so a newly selected
+  // item never mounts <video>/<audio> with the previous item's about-to-be-revoked blob URL.
+  const [mediaObjectState, setMediaObjectState] = useState<{
+    itemId: string;
+    file: File;
+    url: string;
+  } | null>(null);
+
+  const mediaObjectUrl =
+    activeItem?.file &&
+    (activeItem.typeCategory === 'video' || activeItem.typeCategory === 'audio') &&
+    mediaObjectState &&
+    mediaObjectState.itemId === activeItem.id &&
+    mediaObjectState.file === activeItem.file
+      ? mediaObjectState.url
+      : null;
+
   useEffect(() => {
     setMediaCurrentSec(0);
-    if (!activeItem?.file) {
-      setMediaObjectUrl(null);
+    setVideoPlaying(false);
+    if (
+      !activeItem?.file ||
+      (activeItem.typeCategory !== 'video' && activeItem.typeCategory !== 'audio')
+    ) {
+      setMediaObjectState(null);
       return;
     }
-    if (activeItem.typeCategory === 'video' || activeItem.typeCategory === 'audio') {
-      const url = URL.createObjectURL(activeItem.file);
-      setMediaObjectUrl(url);
-      return () => URL.revokeObjectURL(url);
-    }
-    setMediaObjectUrl(null);
+    const url = URL.createObjectURL(activeItem.file);
+    setMediaObjectState({ itemId: activeItem.id, file: activeItem.file, url });
+    return () => {
+      if (videoRef.current && videoRef.current.src === url) {
+        try {
+          videoRef.current.pause();
+          videoRef.current.removeAttribute('src');
+          videoRef.current.load();
+        } catch {}
+      }
+      if (audioRef.current && audioRef.current.src === url) {
+        try {
+          audioRef.current.pause();
+          audioRef.current.removeAttribute('src');
+          audioRef.current.load();
+        } catch {}
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 100);
+    };
   }, [activeItem?.id, activeItem?.file, activeItem?.typeCategory]);
 
   // Switch back to split compare automatically when a newly converted image finishes
@@ -573,7 +605,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
           }
         });
       }}
-      className="flex-1 flex flex-col lg:flex-row min-h-[calc(100vh-3.5rem)] w-full overflow-hidden relative"
+      className="flex-1 min-h-0 flex flex-col lg:flex-row w-full lg:overflow-hidden relative"
     >
       <h1 className="sr-only">{project?.name || 'Stator Studio'}</h1>
       <AnimatePresence>
@@ -876,7 +908,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
       </AnimatePresence>
 
       {/* CENTER WORKSPACE (CANVAS + CONTEXT-AWARE BOTTOM WORKSPACE) */}
-      <div className="flex-1 flex flex-col min-w-0 bg-[var(--stator-bg)] overflow-y-auto">
+      <div className="flex-1 min-h-0 flex flex-col min-w-0 bg-[var(--stator-bg)] overflow-y-auto">
         {/* Studio Canvas Toolbar */}
         <div className="px-4 py-2 border-b border-[var(--stator-border)] bg-[var(--stator-surface)] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -1198,7 +1230,7 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
         )}
 
         {/* Central Media Viewport */}
-        <div className="p-4 sm:p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col p-3.5 sm:p-4 gap-3">
           {activeTool === 'compressor' && queue.length > 0 && (
             <div className="rounded-xl bg-[var(--stator-surface)] border border-[var(--stator-border)] stator-surface-elevated px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -1246,6 +1278,13 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
             initial={{ opacity: 0.85 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className={
+              activeItem && !activeItem.needsReconnect && activeItem.typeCategory === 'image'
+                ? queue.length > 1
+                  ? 'shrink-0 h-[340px] sm:h-[390px] flex flex-col overflow-hidden'
+                  : 'flex-1 min-h-0 flex flex-col'
+                : 'shrink-0'
+            }
           >
           {!activeItem ? (
             <div className="rounded-xl border border-dashed border-[var(--stator-border-control)] bg-[var(--stator-surface)] stator-surface-elevated py-16 px-6 text-center space-y-3">
@@ -1299,16 +1338,16 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
               </label>
             </div>
           ) : activeItem.typeCategory === 'image' && activeItem.previewUrl ? (
-            <div className="relative rounded-xl bg-[var(--stator-stage)] border border-[var(--stator-stage-border)] specular-card p-3.5 sm:p-4 overflow-hidden">
+            <div className="relative flex-1 min-h-[300px] flex flex-col rounded-xl bg-[var(--stator-stage)] border border-[var(--stator-stage-border)] specular-card p-3.5 sm:p-4 overflow-hidden">
               <div aria-hidden="true" className="pointer-events-none absolute inset-0 stator-micro-grain" />
-              <div className="relative z-10">
+              <div className="relative z-10 flex-1 min-h-0 flex flex-col">
               {compareMode === 'split' && activeItem.outputUrl ? (
                 <BeforeAfterSlider
                   originalUrl={activeItem.previewUrl}
                   convertedUrl={activeItem.outputUrl}
                   originalLabel={`Original · ${activeItem.sizeFormatted}`}
                   convertedLabel={`${activeItem.targetFormat} · ${activeItem.outputSizeFormatted || ''}`}
-                  heightClass="h-[300px] sm:h-[380px]"
+                  heightClass="flex-1 min-h-[280px] h-full"
                 />
               ) : (
                 <CropOverlayCanvas

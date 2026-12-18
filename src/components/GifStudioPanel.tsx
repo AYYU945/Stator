@@ -44,6 +44,7 @@ import {
   MorphIcon,
   PrecisionSlider,
   ProgressBar,
+  ScrollableTabStrip,
   SegmentedControl,
 } from './ui/Primitives.tsx';
 import { TabPanelTransition } from './ui/MotionPrimitives.tsx';
@@ -533,7 +534,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
       </div>
 
       {/* 7-Tab Unified Ezgif Sub-Navigation */}
-      <div className="overflow-x-auto no-scrollbar pb-0.5">
+      <ScrollableTabStrip ariaLabel="GIF & Animation Studio tools">
         <SegmentedControl<GifStudioTabId>
           layoutId="gif-studio-workspace-tabs"
           ariaLabel="GIF & Animation Studio tools"
@@ -550,7 +551,7 @@ export const GifStudioPanel: React.FC<GifStudioPanelProps> = ({
             { value: 'repair', label: 'Repair' },
           ]}
         />
-      </div>
+      </ScrollableTabStrip>
 
       {/* Active Sub-Workspace */}
       <TabPanelTransition activeKey={activeTab} direction={tabDirection}>

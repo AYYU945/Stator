@@ -143,6 +143,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   const [showExifModal, setShowExifModal] = useState(false);
   const [avifSupported, setAvifSupported] = useState(true);
   const [webpSupported, setWebpSupported] = useState(true);
+  const [isAnimatedImageSource, setIsAnimatedImageSource] = useState(false);
+  const [enableStaticAnimatedOutput, setEnableStaticAnimatedOutput] = useState(false);
   const [scanningBlackBars, setScanningBlackBars] = useState(false);
   const [targetMbClampNote, setTargetMbClampNote] = useState<string | null>(null);
   const clampTimerRef = useRef<number | null>(null);
@@ -163,6 +165,29 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
     probeImageEncoderSupport('image/webp').then(setWebpSupported);
   }, []);
 
+  const activeItemId = item?.id;
+  const activeItemFile = item?.file;
+  const activeItemCategory = item?.typeCategory;
+
+  useEffect(() => {
+    setEnableStaticAnimatedOutput(false);
+    if (!activeItemFile || activeItemCategory !== 'image') {
+      setIsAnimatedImageSource(false);
+      return;
+    }
+    let cancelled = false;
+    void isAnimatedImageFile(activeItemFile)
+      .then((animated) => {
+        if (!cancelled) setIsAnimatedImageSource(Boolean(animated));
+      })
+      .catch(() => {
+        if (!cancelled) setIsAnimatedImageSource(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeItemId, activeItemFile, activeItemCategory]);
+
   if (!item) {
     return (
       <div className="p-5 text-center space-y-2">
@@ -178,7 +203,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   const adjustments = preset.adjustments || { ...DEFAULT_ADJUSTMENTS };
   const effects = preset.effects || { ...DEFAULT_MEDIA_EFFECTS };
   const isAnimTarget = ['GIF', 'APNG', 'WEBP', 'AVIF'].includes(item.targetFormat);
-  const isSourceAnimated = item.file ? isAnimatedImageFile(item.file) : false;
+  const isAnimatedSource = item.typeCategory === 'video' || isAnimatedImageSource;
   const watermark = preset.watermark || {
     enabled: false,
     mode: 'text' as const,
@@ -490,12 +515,17 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     1-Click
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5" data-testid="destination-presets-grid">
                   {destinationPresets.map((dp) => {
                     const isMatched =
                       item.targetFormat === dp.targetFormat &&
                       (!dp.patch.imageQuality || preset.imageQuality === dp.patch.imageQuality) &&
-                      (!dp.patch.compressionGoal || preset.compressionGoal === dp.patch.compressionGoal);
+                      (!dp.patch.compressionGoal || preset.compressionGoal === dp.patch.compressionGoal) &&
+                      (!dp.patch.imageResize || preset.imageResize === dp.patch.imageResize) &&
+                      (!dp.patch.cropRect ||
+                        (Boolean(preset.cropRect) &&
+                          Math.abs((preset.cropRect?.w ?? 0) - dp.patch.cropRect.w) < 0.02 &&
+                          Math.abs((preset.cropRect?.h ?? 0) - dp.patch.cropRect.h) < 0.02));
                     return (
                       <button
                         key={dp.id}
@@ -511,17 +541,17 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                           onStudioFeedback?.('Preset Applied', dp.name);
                         }}
                         title={dp.subtitle}
-                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer active:scale-[0.985] ${
+                        className={`px-2.5 py-2 rounded-lg border text-left transition-all cursor-pointer active:scale-[0.985] min-w-0 ${
                           isMatched
                             ? 'bg-[var(--stator-cta-bg)] border-transparent text-[var(--stator-cta-fg)] stator-surface-elevated'
                             : 'bg-[var(--stator-surface-2)]/70 hover:bg-[var(--stator-surface-2)] border-[var(--stator-border)] text-[var(--stator-fg)]'
                         }`}
                       >
-                        <div className="text-[11px] font-semibold leading-tight truncate">
+                        <div className="text-[11px] font-semibold leading-snug break-words">
                           {dp.name}
                         </div>
                         <div
-                          className={`text-[11px] leading-tight mt-0.5 truncate ${
+                          className={`text-[10px] leading-snug mt-0.5 break-words ${
                             isMatched ? 'opacity-80' : 'text-[var(--stator-fg-muted)]'
                           }`}
                         >
@@ -564,12 +594,23 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   );
                 })}
               </select>
-              {item.typeCategory === 'image' && (!avifSupported || !webpSupported) && (
-                <p className="mt-1 text-[11px] text-[var(--stator-fg-subtle)] leading-snug">
-                  {!avifSupported && !webpSupported
-                    ? 'AVIF uses Stator’s lazy-cached libaom WASM encoder; native WebP canvas encoding is unavailable in this browser.'
-                    : !avifSupported
-                    ? 'AVIF exports automatically via Stator’s self-hosted libaom WASM encoder (cached locally after first use).'
+              {item.typeCategory === 'image' && item.targetFormat === 'AVIF' && (
+                <p
+                  data-testid="codec-encoder-note"
+                  className="mt-1 text-[11px] text-[var(--stator-fg-subtle)] leading-snug"
+                >
+                  {avifSupported
+                    ? 'Native browser AVIF encoder available locally.'
+                    : 'AVIF exports automatically via Stator’s self-hosted libaom WASM encoder (cached locally after first use).'}
+                </p>
+              )}
+              {item.typeCategory === 'image' && item.targetFormat === 'WEBP' && (
+                <p
+                  data-testid="codec-encoder-note"
+                  className="mt-1 text-[11px] text-[var(--stator-fg-subtle)] leading-snug"
+                >
+                  {webpSupported
+                    ? 'Native local WebP encoder active (supports alpha transparency and adjustable quality).'
                     : 'Native WebP canvas encoding is unavailable in this browser runtime.'}
                 </p>
               )}
@@ -1007,18 +1048,22 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     </span>
                   </button>
                 </div>
-                {onOpenInGifStudio && (isSourceAnimated || isAnimTarget) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenInGifStudio(isSourceAnimated ? 'optimizer' : 'maker')
-                    }
-                    className="w-full h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-[11px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Film className="w-3 h-3" />
-                    <span>Open Full Animation Suite (Split / Optimize)</span>
-                  </button>
-                )}
+                {onOpenInGifStudio &&
+                  (isAnimatedSource ||
+                    item.targetFormat === 'GIF' ||
+                    item.targetFormat === 'APNG' ||
+                    enableStaticAnimatedOutput) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenInGifStudio(isAnimatedSource ? 'optimizer' : 'maker')
+                      }
+                      className="w-full h-7 px-2.5 rounded-md bg-[var(--stator-surface-2)] hover:bg-[var(--stator-border)] border border-[var(--stator-border)] text-[11px] font-medium text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Film className="w-3 h-3" />
+                      <span>Open Full Animation Suite (Split / Optimize)</span>
+                    </button>
+                  )}
               </div>
             )}
           </section>
@@ -1883,10 +1928,33 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
         )}
 
         {/* GRANULAR ANIMATION OUTPUT SETTINGS (Output Tab) */}
+        {inspectorTab === 'output' && isAnimTarget && !isAnimatedSource && (
+          <section className="pt-3 border-t border-[var(--stator-border)]">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-medium text-[var(--stator-fg-muted)]">
+                  Animated output
+                </p>
+                <p className="text-[10px] text-[var(--stator-fg-subtle)]">
+                  Optional timing controls for single-frame images
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={enableStaticAnimatedOutput}
+                onChange={setEnableStaticAnimatedOutput}
+                ariaLabel="Animated output"
+              />
+            </div>
+          </section>
+        )}
+
         {inspectorTab === 'output' &&
-          (item.typeCategory === 'video' || isSourceAnimated || item.targetFormat === 'GIF' || item.targetFormat === 'APNG') &&
-          isAnimTarget && (
-            <section className="space-y-2.5 pt-3 border-t border-[var(--stator-border)]">
+          isAnimTarget &&
+          (isAnimatedSource || enableStaticAnimatedOutput) && (
+            <section
+              data-testid="animation-controls-section"
+              className="space-y-2.5 pt-3 border-t border-[var(--stator-border)]"
+            >
               <p className="text-[11px] font-medium text-[var(--stator-fg-muted)]">
                 {item.targetFormat} Animation Controls
               </p>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { SegmentedControl } from './ui/Primitives.tsx';
+import { ScrollableTabStrip, SegmentedControl } from './ui/Primitives.tsx';
 import { TabPanelTransition } from './ui/MotionPrimitives.tsx';
 import { TimedTextTab } from './motion-lab/TimedTextTab.tsx';
 import { StoryboardTab } from './motion-lab/StoryboardTab.tsx';
@@ -54,8 +54,8 @@ export const MotionLabPanel: React.FC<MotionLabPanelProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
+      <div className="space-y-3">
+        <div className="space-y-0.5">
           <h2 className="text-lg font-semibold tracking-tight text-[var(--stator-fg)]">
             Motion Lab
           </h2>
@@ -63,7 +63,7 @@ export const MotionLabPanel: React.FC<MotionLabPanelProps> = ({
             Multi-clip video stitching, SRT/VTT subtitling, timed caption burn-in, contact sheets, PiP compositing, and audiograms.
           </p>
         </div>
-        <div className="overflow-x-auto pb-0.5 max-w-full">
+        <ScrollableTabStrip ariaLabel="Motion Lab tool tabs">
           <SegmentedControl
             layoutId="stator-motion-lab-tabs"
             ariaLabel="Motion Lab tool tabs"
@@ -79,7 +79,7 @@ export const MotionLabPanel: React.FC<MotionLabPanelProps> = ({
               { value: 'waveform-video', label: 'Waveform MP4' },
             ]}
           />
-        </div>
+        </ScrollableTabStrip>
       </div>
 
       <TabPanelTransition activeKey={activeTab} direction={tabDirection}>

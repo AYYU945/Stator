@@ -13,7 +13,7 @@ import {
 import { HeroSpatialStage } from './HeroSpatialStage.tsx';
 import { LandingSections } from './LandingSections.tsx';
 import { LandingLaunchTarget } from './landingData.ts';
-import { LegalRoute, STATOR_REPO_URL } from '../../lib/links.ts';
+import { LegalRoute, STATOR_REPO_URL, STATOR_VERSION } from '../../lib/links.ts';
 import {
   REDUCED_FADE,
   STATOR_EASE,
@@ -315,7 +315,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div>
                   <span className="inline-flex items-center gap-2 rounded-md border border-[var(--stator-border-strong)] bg-[var(--stator-surface)] px-2.5 py-1 text-[11px] font-mono tabular-nums text-[var(--stator-fg-muted)] stator-surface-elevated">
                     <Lock className="w-3 h-3 text-[var(--stator-fg)] shrink-0" strokeWidth={1.6} />
-                    <span className="text-[var(--stator-fg)] font-medium">v1.2.0</span>
+                    <span className="text-[var(--stator-fg)] font-medium">v{STATOR_VERSION}</span>
                     <span aria-hidden="true">·</span>
                     <span>MIT Open Source</span>
                     <span aria-hidden="true">·</span>

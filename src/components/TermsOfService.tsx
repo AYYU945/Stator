@@ -10,6 +10,7 @@ import {
   STATOR_REPO_URL,
   STATOR_THIRD_PARTY_NOTICES_URL,
   STATOR_VERSION,
+  resolvePublicAsset,
 } from '../lib/links.ts';
 
 export interface TermsOfServiceProps {
@@ -157,7 +158,7 @@ export const TermsOfService: React.FC<TermsOfServiceProps> = ({ onBack, onNaviga
               <code className="font-mono text-xs">@jsquash/oxipng</code> (Apache-2.0 / BSD-2-Clause /
               MIT), self-hosted OFL-1.1 fonts, and MIT/ISC packages. See{' '}
               <a
-                href="/THIRD_PARTY_NOTICES.md"
+                href={resolvePublicAsset('THIRD_PARTY_NOTICES.md')}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-[var(--stator-fg)] underline underline-offset-4 hover:opacity-80"

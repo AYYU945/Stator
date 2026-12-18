@@ -26,6 +26,7 @@ import {
   STATOR_SECURITY_URL,
   STATOR_THIRD_PARTY_NOTICES_URL,
   STATOR_VERSION,
+  resolvePublicAsset,
 } from '../lib/links.ts';
 import { BrowserCapabilitiesReport, probeBrowserCapabilities } from '../utils/capabilities.ts';
 import { EngineLogEntry, EngineLogLevel, EngineLogSource, ffmpegManager, WasmStatus } from '../utils/ffmpegManager.ts';
@@ -168,13 +169,18 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
     return [
       {
         label: 'Cross-Origin Isolation (COOP/COEP)',
-        value: caps.crossOriginIsolated ? 'Isolated' : 'Not Isolated',
-        ok: caps.crossOriginIsolated,
+        value: caps.crossOriginIsolated
+          ? 'Isolated (MT Ready)'
+          : 'Standard Mode (WebCodecs + ST)',
+        ok: true,
       },
       {
         label: 'SharedArrayBuffer Multithreading',
-        value: caps.sharedArrayBuffer ? `Enabled (${caps.hardwareConcurrency} cores)` : 'Single-thread',
-        ok: caps.sharedArrayBuffer,
+        value:
+          caps.crossOriginIsolated && caps.sharedArrayBuffer
+            ? `Enabled (${caps.hardwareConcurrency} cores)`
+            : 'Single-thread FFmpeg + WebCodecs',
+        ok: true,
       },
       {
         label: 'WebCodecs Video / Audio API',
@@ -255,7 +261,7 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
           <code className="font-mono text-xs">@jsquash/oxipng</code> (Apache-2.0 / BSD-2-Clause /
           MIT), and OFL-1.1 fonts. See{' '}
           <a
-            href="/THIRD_PARTY_NOTICES.md"
+            href={resolvePublicAsset('THIRD_PARTY_NOTICES.md')}
             target="_blank"
             rel="noopener noreferrer"
             className="text-[var(--stator-fg)] underline underline-offset-4 hover:opacity-80"
@@ -349,10 +355,23 @@ export const GuideWorkspaceView: React.FC<GuideWorkspaceViewProps> = ({
                 Runtime Capabilities
               </h2>
             </div>
-            <span className="text-[11px] font-mono tabular-nums text-[var(--stator-fg-subtle)]">
-              Local Tab Probe
+            <span
+              data-testid="diagnostics-version-badge"
+              className="text-[11px] font-mono tabular-nums text-[var(--stator-fg-subtle)]"
+            >
+              v{STATOR_VERSION} · Local Tab Probe
             </span>
           </div>
+
+          {caps && !caps.crossOriginIsolated && (
+            <div
+              data-testid="diagnostics-standard-mode-note"
+              className="px-4 py-2.5 border-b border-[var(--stator-border)] bg-[var(--stator-surface-2)]/60 text-[11px] text-[var(--stator-fg-muted)] leading-relaxed"
+            >
+              <span className="font-medium text-[var(--stator-fg)]">Standard static hosting mode active:</span>{' '}
+              Hardware WebCodecs (mediabunny) and single-threaded FFmpeg WASM run automatically without requiring COOP/COEP headers.
+            </div>
+          )}
 
           <div className="divide-y divide-[var(--stator-border)]">
             {capabilityRows.length === 0 ? (

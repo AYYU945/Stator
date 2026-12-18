@@ -81,7 +81,8 @@ export const SharedMediaTray: React.FC<SharedMediaTrayProps> = ({
           registerFiles(dropped, true);
         }
       }}
-      className={`sticky bottom-0 lg:bottom-[30px] z-20 w-full border-t transition-colors duration-150 ${
+      data-testid="shared-media-tray"
+      className={`relative z-20 w-full shrink-0 border-t transition-colors duration-150 ${
         dragOver
           ? 'border-[var(--stator-cta-bg)] bg-[var(--stator-surface-2)] stator-border-flow-active'
           : 'border-[var(--stator-border)] bg-[var(--stator-shell)]'

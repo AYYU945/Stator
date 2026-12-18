@@ -384,7 +384,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-[var(--stator-border)] text-[11px] font-mono"
           >
             {[
-              { label: 'COOP/COEP MT', ok: caps.crossOriginIsolated && caps.sharedArrayBuffer },
+              {
+                label:
+                  caps.crossOriginIsolated && caps.sharedArrayBuffer
+                    ? 'COOP/COEP MT'
+                    : 'Standard ST + WebCodecs',
+                ok: true,
+              },
               { label: 'OffscreenCanvas', ok: caps.offscreenCanvas },
               { label: 'WebP Encode', ok: caps.webpEncode },
               { label: 'AVIF Encode', ok: caps.avifEncode },

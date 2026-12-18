@@ -32,7 +32,7 @@ import {
 import { NavToolId } from '../../types/settings.ts';
 import { REDUCED_FADE, STATOR_SPRING, STATOR_TRANSITION, useStatorReducedMotion } from '../../lib/motion.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
-import { STATOR_ISSUES_URL } from '../../lib/links.ts';
+import { STATOR_ISSUES_URL, STATOR_VERSION } from '../../lib/links.ts';
 import { navToolToUnifiedMode } from '../../lib/sharedMediaContext.tsx';
 import { usePWAInstall } from '../../hooks/usePWAInstall.ts';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap.ts';
@@ -592,7 +592,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               showRailTooltip(
                 {
                   key: 'brand',
-                  label: 'Stator 1.0',
+                  label: `Stator ${STATOR_VERSION}`,
                   hint: onOpenLandingPage ? 'Return to Landing Overview' : 'Return to Home dashboard',
                   icon: Home,
                   isActive: false,
@@ -635,8 +635,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span className="font-semibold tracking-tight text-[var(--stator-fg)] text-[16px] leading-none">
                   Stator
                 </span>
-                <span className="font-mono text-[11px] tabular-nums text-[var(--stator-fg-muted)]">
-                  1.0
+                <span
+                  data-testid="sidebar-version-badge"
+                  className="font-mono text-[11px] tabular-nums text-[var(--stator-fg-muted)]"
+                >
+                  {STATOR_VERSION}
                 </span>
               </div>
             )}

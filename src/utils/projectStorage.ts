@@ -269,6 +269,9 @@ export async function saveProjectRecord(project: ProjectRecord): Promise<void> {
   const normalized = migrateProjectRecord(project);
   if (!normalized) return;
 
+  let persistedToIdb = false;
+  let lastError: unknown = null;
+
   const db = await openStatorDB();
   if (db) {
     try {
@@ -276,14 +279,18 @@ export async function saveProjectRecord(project: ProjectRecord): Promise<void> {
         const tx = db.transaction(PROJECTS_STORE_NAME, 'readwrite');
         tx.objectStore(PROJECTS_STORE_NAME).put(normalized);
         tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
+        tx.onerror = () => reject(tx.error || new Error('IndexedDB project write failed'));
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB project write aborted'));
       });
+      persistedToIdb = true;
     } catch (err) {
+      lastError = err;
       console.warn('IndexedDB project write failed:', err);
     }
   }
 
   // Update lightweight localStorage mirror directly (no redundant IndexedDB read, no base64 thumbnails)
+  let persistedToMirror = false;
   try {
     const mirrorItem = stripThumbnailsForMirror(normalized);
     let existingMirror: ProjectRecord[] = [];
@@ -299,7 +306,14 @@ export async function saveProjectRecord(project: ProjectRecord): Promise<void> {
     }
     const merged = [mirrorItem, ...existingMirror.filter((p) => p.id !== mirrorItem.id)].slice(0, 60);
     localStorage.setItem(PROJECTS_LS_KEY, JSON.stringify(merged));
-  } catch {}
+    persistedToMirror = true;
+  } catch (err) {
+    if (!lastError) lastError = err;
+  }
+
+  if (!persistedToIdb && !persistedToMirror) {
+    throw lastError instanceof Error ? lastError : new Error('Local project persistence failed');
+  }
 }
 
 export async function deleteProjectRecord(projectId: string): Promise<void> {
@@ -451,7 +465,8 @@ export async function cacheProjectAssetFile(
       }
 
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB asset cache write failed'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB asset cache write aborted'));
     });
     return true;
   } catch (err) {

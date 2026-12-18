@@ -8,6 +8,8 @@
  * and cached via Workbox CacheFirst runtime caching + Cache Storage fallback.
  */
 
+import { resolvePublicAsset } from '../lib/links.ts';
+
 export interface WasmCodecAssetInfo {
   id: 'avif' | 'oxipng' | 'heif';
   label: string;
@@ -15,24 +17,28 @@ export interface WasmCodecAssetInfo {
   path: string;
 }
 
+const AVIF_WASM_PATH = resolvePublicAsset('wasm/codecs/avif_enc.wasm');
+const OXIPNG_WASM_PATH = resolvePublicAsset('wasm/codecs/squoosh_oxipng_bg.wasm');
+const HEIF_WASM_PATH = resolvePublicAsset('wasm/codecs/libheif.wasm');
+
 export const WASM_CODEC_ASSETS: WasmCodecAssetInfo[] = [
   {
     id: 'avif',
     label: 'AVIF Encoder (libaom)',
     role: 'Universal AVIF export fallback',
-    path: '/wasm/codecs/avif_enc.wasm',
+    path: AVIF_WASM_PATH,
   },
   {
     id: 'oxipng',
     label: 'OxiPNG Optimizer',
     role: 'Lossless PNG recompression',
-    path: '/wasm/codecs/squoosh_oxipng_bg.wasm',
+    path: OXIPNG_WASM_PATH,
   },
   {
     id: 'heif',
     label: 'HEIC / HEIF Decoder (libheif)',
     role: 'Apple HEIC/HEIF decode',
-    path: '/wasm/codecs/libheif.wasm',
+    path: HEIF_WASM_PATH,
   },
 ];
 
@@ -139,7 +145,7 @@ async function getAvifModule(): Promise<any> {
   if (!avifModulePromise) {
     avifModulePromise = (async () => {
       const [wasmBytes, factoryMod] = await Promise.all([
-        fetchSelfHostedWasmBytes('/wasm/codecs/avif_enc.wasm'),
+        fetchSelfHostedWasmBytes(AVIF_WASM_PATH),
         import('@jsquash/avif/codec/enc/avif_enc.js'),
       ]);
       const wasmModule = await WebAssembly.compile(wasmBytes);
@@ -210,7 +216,7 @@ async function getOxipngModule() {
   if (!oxipngReadyPromise) {
     oxipngReadyPromise = (async () => {
       const [wasmBytes, oxiMod] = await Promise.all([
-        fetchSelfHostedWasmBytes('/wasm/codecs/squoosh_oxipng_bg.wasm'),
+        fetchSelfHostedWasmBytes(OXIPNG_WASM_PATH),
         import('@jsquash/oxipng/codec/pkg/squoosh_oxipng.js'),
       ]);
       const initFn = (oxiMod as any).default;
@@ -282,7 +288,7 @@ async function getHeifModule(): Promise<any> {
   if (!heifModulePromise) {
     heifModulePromise = (async () => {
       const [wasmBytes, libheifMod] = await Promise.all([
-        fetchSelfHostedWasmBytes('/wasm/codecs/libheif.wasm'),
+        fetchSelfHostedWasmBytes(HEIF_WASM_PATH),
         import('libheif-js/libheif-wasm/libheif.js'),
       ]);
       const factory = (libheifMod as any).default || libheifMod;

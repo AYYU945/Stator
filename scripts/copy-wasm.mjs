@@ -58,9 +58,11 @@ const noticeCopies = [
   },
 ];
 
+const missingAssets = [];
+
 for (const { srcDir, destDir, files } of copies) {
   if (!fs.existsSync(srcDir)) {
-    console.warn(`[copy-wasm] Source directory not found: ${srcDir}`);
+    missingAssets.push(`Source directory not found: ${srcDir}`);
     continue;
   }
   fs.mkdirSync(destDir, { recursive: true });
@@ -68,7 +70,7 @@ for (const { srcDir, destDir, files } of copies) {
     const src = path.join(srcDir, file);
     const dest = path.join(destDir, file);
     if (!fs.existsSync(src)) {
-      console.warn(`[copy-wasm] Missing asset: ${src}`);
+      missingAssets.push(`Missing WASM asset: ${src}`);
       continue;
     }
     fs.copyFileSync(src, dest);
@@ -77,11 +79,19 @@ for (const { srcDir, destDir, files } of copies) {
 
 for (const { src, dest } of noticeCopies) {
   if (!fs.existsSync(src)) {
-    console.warn(`[copy-wasm] Missing license notice: ${src}`);
+    missingAssets.push(`Missing license notice: ${src}`);
     continue;
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(src, dest);
+}
+
+if (missingAssets.length > 0) {
+  console.error('[copy-wasm] Fatal error — required WASM binaries or license notices are missing:');
+  for (const entry of missingAssets) {
+    console.error(`  - ${entry}`);
+  }
+  process.exit(1);
 }
 
 console.log(

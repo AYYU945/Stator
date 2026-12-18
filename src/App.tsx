@@ -368,8 +368,9 @@ export default function App() {
 
   const exitLegalRoute = () => {
     setLegalRoute('none');
-    if (window.location.pathname !== '/') {
-      window.history.pushState({}, '', '/');
+    const homePath = legalRouteToPath('none');
+    if (window.location.pathname !== homePath) {
+      window.history.pushState({}, '', homePath);
     }
   };
 
@@ -773,7 +774,7 @@ export default function App() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-          className="flex-1 flex min-w-0 min-h-screen"
+          className="flex-1 flex min-w-0 min-h-screen lg:h-[100dvh] lg:overflow-hidden"
         >
         <a href="#main-content" className="stator-skip-link">
           Skip to main content
@@ -802,7 +803,7 @@ export default function App() {
         />
 
         {/* Main Shell Column */}
-        <div className="flex-1 flex flex-col min-w-0 min-h-screen">
+        <div className="flex-1 flex flex-col min-w-0 min-h-screen lg:min-h-0 lg:h-full lg:overflow-hidden">
           <TopBar
             viewTitle={
               legalRoute === 'privacy'
@@ -873,11 +874,13 @@ export default function App() {
             />
           )}
 
-          <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col min-w-0 focus:outline-none">
+          <main id="main-content" tabIndex={-1} className="flex-1 min-h-0 flex flex-col min-w-0 lg:overflow-hidden focus:outline-none">
             <RouteTransition
               routeKey={legalRoute !== 'none' ? legalRoute : isStudioView ? 'studio' : activeNav}
               direction={routeDirection}
-              className="flex-1 flex flex-col min-w-0"
+              className={`flex-1 min-h-0 flex flex-col min-w-0 ${
+                isStudioView ? 'lg:overflow-hidden' : 'lg:overflow-y-auto'
+              }`}
             >
             <ErrorBoundary
               scopeLabel={NAV_ITEMS.find((n) => n.id === activeNav)?.label || 'Workspace'}

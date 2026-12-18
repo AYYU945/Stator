@@ -57,11 +57,12 @@ export function useProjectWorkspace(opts: ProjectWorkspaceOptions) {
 
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
-  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'ephemeral' | 'unsaved'>('saved');
+  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'ephemeral' | 'unsaved' | 'error'>('saved');
 
   const cachedIdsRef = useRef<Set<string>>(new Set());
   const thumbMapRef = useRef<Map<string, string>>(new Map());
   const autosaveTimerRef = useRef<number | null>(null);
+  const saveSeqRef = useRef<number>(0);
   const projectsRef = useRef<ProjectRecord[]>(projects);
   projectsRef.current = projects;
   const queueRef = useRef<QueueItem[]>(queue);
@@ -84,6 +85,8 @@ export function useProjectWorkspace(opts: ProjectWorkspaceOptions) {
       setSaveStatus('ephemeral');
     } else if (!autosaveProjects) {
       setSaveStatus('unsaved');
+    } else {
+      setSaveStatus((prev) => (prev === 'ephemeral' || prev === 'unsaved' ? 'saved' : prev));
     }
   }, [ephemeralMode, autosaveProjects]);
 
@@ -149,27 +152,66 @@ export function useProjectWorkspace(opts: ProjectWorkspaceOptions) {
 
   // Autosave active project only when persistent project assets or settings change
   useEffect(() => {
-    if (!activeProjectId || ephemeralMode || !autosaveProjects) return;
-    if (!projectsRef.current.some((p) => p.id === activeProjectId)) return;
+    if (ephemeralMode) {
+      setSaveStatus('ephemeral');
+      return;
+    }
+    if (!autosaveProjects) {
+      setSaveStatus('unsaved');
+      return;
+    }
+    if (!activeProjectId || !projectsRef.current.some((p) => p.id === activeProjectId)) {
+      setSaveStatus((prev) => (prev === 'saving' ? 'saved' : prev));
+      return;
+    }
 
     const fullSig = `${activeProjectId}::${filenameTemplate}::${persistentQueueSignature}`;
-    if (lastAutosaveSigRef.current === fullSig) return;
+    if (lastAutosaveSigRef.current === fullSig) {
+      setSaveStatus((prev) => (prev === 'saving' ? 'saved' : prev));
+      return;
+    }
 
     if (autosaveTimerRef.current) {
       window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
     }
 
-    let cancelled = false;
+    const seq = ++saveSeqRef.current;
     setSaveStatus('saving');
+
     autosaveTimerRef.current = window.setTimeout(async () => {
+      autosaveTimerRef.current = null;
+      const runWithTimeout = async <T,>(task: Promise<T>, timeoutMs: number): Promise<T> => {
+        let timerId: number | null = null;
+        try {
+          return await Promise.race([
+            task,
+            new Promise<T>((_, reject) => {
+              timerId = window.setTimeout(
+                () => reject(new Error('Project save timed out')),
+                timeoutMs
+              );
+            }),
+          ]);
+        } finally {
+          if (timerId !== null) window.clearTimeout(timerId);
+        }
+      };
+
       try {
         const snapshotQueue = queueRef.current;
-        const assetMetas = await queueToAssetMetas(activeProjectId, snapshotQueue);
-        if (cancelled) return;
+        const assetMetas = await runWithTimeout(
+          queueToAssetMetas(activeProjectId, snapshotQueue),
+          8000
+        );
+        if (seq !== saveSeqRef.current) return;
 
         // Read the LATEST project record from projectsRef so concurrent renames/pins/snapshots are never reverted
         const latestCurrent = projectsRef.current.find((p) => p.id === activeProjectId);
-        if (!latestCurrent) return;
+        if (!latestCurrent) {
+          setSaveStatus('saved');
+          return;
+        }
 
         const leadThumb =
           assetMetas.find((a) => Boolean(a.thumbnailDataUrl))?.thumbnailDataUrl ||
@@ -187,8 +229,8 @@ export function useProjectWorkspace(opts: ProjectWorkspaceOptions) {
             filenameTemplate,
           },
         };
-        await saveProjectRecord(nextRecord);
-        if (cancelled) return;
+        await runWithTimeout(saveProjectRecord(nextRecord), 8000);
+        if (seq !== saveSeqRef.current) return;
 
         lastAutosaveSigRef.current = fullSig;
         setProjects((prev) =>
@@ -208,15 +250,18 @@ export function useProjectWorkspace(opts: ProjectWorkspaceOptions) {
             .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastOpenedAt - a.lastOpenedAt)
         );
         setSaveStatus('saved');
-      } catch {
-        if (!cancelled) setSaveStatus('unsaved');
+      } catch (err) {
+        console.warn('Stator autosave failed:', err);
+        if (seq === saveSeqRef.current) {
+          setSaveStatus('error');
+        }
       }
     }, 450);
 
     return () => {
-      cancelled = true;
       if (autosaveTimerRef.current) {
         window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
       }
     };
   }, [activeProjectId, persistentQueueSignature, autosaveProjects, ephemeralMode, filenameTemplate, queueToAssetMetas]);
@@ -356,7 +401,14 @@ export function useProjectWorkspace(opts: ProjectWorkspaceOptions) {
         snapshots: [],
       };
       if (!ephemeralMode) {
-        await saveProjectRecord(record);
+        try {
+          await saveProjectRecord(record);
+          setSaveStatus('saved');
+        } catch {
+          setSaveStatus('error');
+        }
+      } else {
+        setSaveStatus('ephemeral');
       }
       setProjects((prev) => [record, ...prev]);
       setActiveProjectId(record.id);

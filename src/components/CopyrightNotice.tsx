@@ -11,6 +11,7 @@ import {
   STATOR_REPO_URL,
   STATOR_THIRD_PARTY_NOTICES_URL,
   STATOR_VERSION,
+  resolvePublicAsset,
 } from '../lib/links.ts';
 
 export interface CopyrightNoticeProps {
@@ -114,7 +115,7 @@ export const CopyrightNotice: React.FC<CopyrightNoticeProps> = ({ onBack, onNavi
               MIT), alongside self-hosted OFL-1.1 fonts and MIT/ISC packages. Complete license
               details, bundled license texts, and upstream source links are maintained in{' '}
               <a
-                href="/THIRD_PARTY_NOTICES.md"
+                href={resolvePublicAsset('THIRD_PARTY_NOTICES.md')}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-[var(--stator-fg)] underline underline-offset-4 hover:opacity-80"

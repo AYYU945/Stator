@@ -19,6 +19,7 @@ import {
   Loader2,
   Shield,
   CircleDot,
+  AlertCircle,
 } from 'lucide-react';
 import { ThemeMode } from '../../lib/theme.ts';
 import { REDUCED_FADE, STATOR_SPRING, STATOR_TRANSITION, useStatorReducedMotion } from '../../lib/motion.ts';
@@ -52,7 +53,7 @@ export interface TopBarProps {
   projectName?: string;
   onRenameProject?: (nextName: string) => void;
   onNavigateHome: () => void;
-  saveStatus: 'saved' | 'saving' | 'ephemeral' | 'unsaved';
+  saveStatus: 'saved' | 'saving' | 'ephemeral' | 'unsaved' | 'error';
   canUndo: boolean;
   canRedo: boolean;
   undoLabel?: string;
@@ -297,16 +298,24 @@ export const TopBar: React.FC<TopBarProps> = ({
             <div
               role="status"
               aria-live="polite"
+              data-testid="topbar-save-status"
+              data-save-status={saveStatus}
               title={
                 saveStatus === 'ephemeral'
                   ? 'Private session: files and project state are not saved to browser storage'
                   : saveStatus === 'saving'
                   ? 'Saving changes locally to browser storage'
+                  : saveStatus === 'error'
+                  ? 'Could not write project changes to local browser storage'
                   : saveStatus === 'unsaved'
                   ? 'Local edits pending save'
                   : 'All project edits saved locally on this device'
               }
-              className="hidden md:inline-flex items-center whitespace-nowrap shrink-0 text-xs text-[var(--stator-fg-muted)] ml-1"
+              className={`hidden md:inline-flex items-center whitespace-nowrap shrink-0 text-xs ml-1 ${
+                saveStatus === 'error'
+                  ? 'text-[var(--stator-danger)]'
+                  : 'text-[var(--stator-fg-muted)]'
+              }`}
             >
               <span className="mr-1.5 opacity-60">·</span>
               <span className="inline-flex items-center gap-1.5">
@@ -317,6 +326,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <Loader2 className="w-3 h-3 animate-spin text-[var(--stator-fg-muted)]" />
                   ) : saveStatus === 'ephemeral' ? (
                     <Shield className="w-3 h-3 text-[var(--stator-fg-muted)]" />
+                  ) : saveStatus === 'error' ? (
+                    <AlertCircle className="w-3 h-3 text-[var(--stator-danger)]" />
                   ) : (
                     <CircleDot className="w-3 h-3 text-[var(--stator-warning)]" />
                   )}
@@ -326,6 +337,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                     ? 'Private session'
                     : saveStatus === 'saving'
                     ? 'Saving…'
+                    : saveStatus === 'error'
+                    ? 'Save failed'
                     : saveStatus === 'unsaved'
                     ? 'Unsaved edits'
                     : 'Saved'}

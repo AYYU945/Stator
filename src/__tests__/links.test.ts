@@ -9,8 +9,10 @@ import {
   STATOR_REPO_URL,
   STATOR_SECURITY_URL,
   STATOR_THIRD_PARTY_NOTICES_URL,
+  STATOR_VERSION,
   legalRouteToPath,
   parseLegalRoute,
+  resolvePublicAsset,
 } from '../lib/links.ts';
 
 describe('legal routing and repository links', () => {
@@ -25,6 +27,24 @@ describe('legal routing and repository links', () => {
     expect(parseLegalRoute('/unknown')).toBe('none');
   });
 
+  it('parses and formats subpath-hosted GitHub Pages (/Stator/) legal routes and assets', () => {
+    expect(parseLegalRoute('/Stator/', '', '/Stator/')).toBe('none');
+    expect(parseLegalRoute('/Stator/privacy', '', '/Stator/')).toBe('privacy');
+    expect(parseLegalRoute('/Stator/terms/', '', '/Stator/')).toBe('terms');
+    expect(parseLegalRoute('/Stator/dmca', '', '/Stator/')).toBe('dmca');
+    expect(legalRouteToPath('none', '/Stator/')).toBe('/Stator/');
+    expect(legalRouteToPath('privacy', '/Stator/')).toBe('/Stator/privacy');
+    expect(legalRouteToPath('terms', '/Stator/')).toBe('/Stator/terms');
+    expect(legalRouteToPath('dmca', '/Stator/')).toBe('/Stator/dmca');
+    expect(resolvePublicAsset('wasm/codecs/avif_enc.wasm', '/')).toBe('/wasm/codecs/avif_enc.wasm');
+    expect(resolvePublicAsset('/wasm/codecs/avif_enc.wasm', '/Stator/')).toBe(
+      '/Stator/wasm/codecs/avif_enc.wasm'
+    );
+    expect(resolvePublicAsset('THIRD_PARTY_NOTICES.md', '/Stator/')).toBe(
+      '/Stator/THIRD_PARTY_NOTICES.md'
+    );
+  });
+
   it('maps legal routes back to canonical paths', () => {
     expect(legalRouteToPath('none')).toBe('/');
     expect(legalRouteToPath('privacy')).toBe('/privacy');
@@ -32,7 +52,8 @@ describe('legal routing and repository links', () => {
     expect(legalRouteToPath('dmca')).toBe('/dmca');
   });
 
-  it('exposes valid AYYU945/Stator, maintainer, and GitHub DMCA policy URLs', () => {
+  it('exposes valid AYYU945/Stator, maintainer, version, and GitHub DMCA policy URLs', () => {
+    expect(STATOR_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
     expect(STATOR_MAINTAINER).toBe('AYYU945');
     expect(STATOR_MAINTAINER_URL).toBe('https://github.com/AYYU945');
     expect(STATOR_REPO_URL).toBe('https://github.com/AYYU945/Stator');
