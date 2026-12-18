@@ -11,6 +11,14 @@ export interface ImageDiffOptions {
   dimUnchanged: boolean;
 }
 
+export interface DiffRegionBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  changedPct: number;
+}
+
 export interface ImageDiffReport {
   width: number;
   height: number;
@@ -20,7 +28,139 @@ export interface ImageDiffReport {
   mse: number;
   psnrDb: number;
   maxDelta: number;
+  diffRegions: DiffRegionBox[];
   heatmapRgba: Uint8ClampedArray;
+}
+
+/**
+ * Clusters changed pixels into tight axis-aligned bounding boxes using coarse-grid BFS
+ * so nearby sub-pixel shifts collapse into one actionable defect region.
+ */
+export function clusterDiffRegions(
+  changedMask: Uint8Array,
+  width: number,
+  height: number,
+  cellSize?: number,
+  maxRegions: number = 24
+): DiffRegionBox[] {
+  if (width <= 0 || height <= 0) return [];
+  const totalPixels = width * height;
+  const cell = Math.max(4, Math.min(16, cellSize ?? Math.max(4, Math.floor(Math.min(width, height) / 64))));
+  const cols = Math.ceil(width / cell);
+  const rows = Math.ceil(height / cell);
+  const active = new Uint8Array(cols * rows);
+
+  for (let cy = 0; cy < rows; cy++) {
+    const y0 = cy * cell;
+    const y1 = Math.min(height, y0 + cell);
+    for (let cx = 0; cx < cols; cx++) {
+      const x0 = cx * cell;
+      const x1 = Math.min(width, x0 + cell);
+      let found = false;
+      for (let y = y0; y < y1 && !found; y++) {
+        const rowOff = y * width;
+        for (let x = x0; x < x1; x++) {
+          if (changedMask[rowOff + x]) {
+            found = true;
+            break;
+          }
+        }
+      }
+      if (found) active[cy * cols + cx] = 1;
+    }
+  }
+
+  const visited = new Uint8Array(cols * rows);
+  const regions: DiffRegionBox[] = [];
+  const queue: number[] = [];
+
+  for (let sy = 0; sy < rows; sy++) {
+    for (let sx = 0; sx < cols; sx++) {
+      const start = sy * cols + sx;
+      if (!active[start] || visited[start]) continue;
+      visited[start] = 1;
+      queue.length = 0;
+      queue.push(start);
+
+      let minX = width;
+      let minY = height;
+      let maxX = -1;
+      let maxY = -1;
+      let clusterPixels = 0;
+
+      for (let head = 0; head < queue.length; head++) {
+        const idx = queue[head];
+        const cx = idx % cols;
+        const cy = (idx - cx) / cols;
+
+        const x0 = cx * cell;
+        const y0 = cy * cell;
+        const x1 = Math.min(width, x0 + cell);
+        const y1 = Math.min(height, y0 + cell);
+
+        for (let y = y0; y < y1; y++) {
+          const rowOff = y * width;
+          for (let x = x0; x < x1; x++) {
+            if (changedMask[rowOff + x]) {
+              clusterPixels++;
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+
+        // 8-neighborhood connects diagonal UI edges cleanly
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = cy + dy;
+          if (ny < 0 || ny >= rows) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = cx + dx;
+            if (nx < 0 || nx >= cols) continue;
+            const nIdx = ny * cols + nx;
+            if (active[nIdx] && !visited[nIdx]) {
+              visited[nIdx] = 1;
+              queue.push(nIdx);
+            }
+          }
+        }
+      }
+
+      if (clusterPixels > 0 && maxX >= minX && maxY >= minY) {
+        regions.push({
+          x: minX,
+          y: minY,
+          w: maxX - minX + 1,
+          h: maxY - minY + 1,
+          changedPct: Number(((clusterPixels / totalPixels) * 100).toFixed(3)),
+        });
+      }
+    }
+  }
+
+  regions.sort((a, b) => b.changedPct - a.changedPct);
+  return regions.slice(0, maxRegions);
+}
+
+export function buildImageDiffQaJson(
+  report: ImageDiffReport,
+  meta?: { before?: string; after?: string; tolerance?: number }
+) {
+  return {
+    schema: 'stator.visual-qa.v1',
+    before: meta?.before ?? null,
+    after: meta?.after ?? null,
+    dimensions: { width: report.width, height: report.height },
+    tolerance: meta?.tolerance ?? null,
+    psnrDb: report.psnrDb,
+    mse: report.mse,
+    changedPct: report.diffPercent,
+    changedPixels: report.changedPixels,
+    maxChannelDelta: report.maxDelta,
+    diffRegions: report.diffRegions,
+  };
 }
 
 /**
@@ -35,6 +175,7 @@ export function computePixelImageDiff(
 ): ImageDiffReport {
   const totalPixels = Math.max(1, width * height);
   const heatmapRgba = new Uint8ClampedArray(width * height * 4);
+  const changedMask = new Uint8Array(width * height);
   const tol = Math.max(0, options.tolerance);
   const [hr, hg, hb] = options.highlightRgb;
 
@@ -55,6 +196,7 @@ export function computePixelImageDiff(
 
     if (dist > tol) {
       changedPixels++;
+      changedMask[i] = 1;
       const intensity = Math.min(1, 0.45 + (dist / 255) * 0.55);
       heatmapRgba[p] = Math.round(hr * intensity + rgbaB[p] * (1 - intensity) * 0.2);
       heatmapRgba[p + 1] = Math.round(hg * intensity + rgbaB[p + 1] * (1 - intensity) * 0.2);
@@ -78,6 +220,7 @@ export function computePixelImageDiff(
   const mse = sumSq / totalPixels;
   const psnrDb = mse <= 1e-9 ? 99.9 : Number((10 * Math.log10((255 * 255) / mse)).toFixed(2));
   const diffPercent = Number(((changedPixels / totalPixels) * 100).toFixed(3));
+  const diffRegions = changedPixels > 0 ? clusterDiffRegions(changedMask, width, height) : [];
 
   return {
     width,
@@ -88,6 +231,7 @@ export function computePixelImageDiff(
     mse: Number(mse.toFixed(3)),
     psnrDb,
     maxDelta: Number(maxDelta.toFixed(1)),
+    diffRegions,
     heatmapRgba,
   };
 }

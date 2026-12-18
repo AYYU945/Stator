@@ -14,9 +14,12 @@ import {
   EyeOff,
   Search,
   Send,
+  FileArchive,
 } from 'lucide-react';
+import JSZip from 'jszip';
 import { LabDropZone } from '../ui/LabDropZone.tsx';
 import {
+  buildMarkupAgentBrief,
   clamp01,
   getNextStepNumber,
   hitTestAnnotations,
@@ -28,6 +31,7 @@ import {
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useAutoSyncSharedFile } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl } from '../ui/Primitives.tsx';
+import { CopyFeedbackButton } from '../ui/MotionPrimitives.tsx';
 
 export interface MarkupStudioTabProps {
   onOpenFileInStudio?: (file: File) => void;
@@ -293,7 +297,11 @@ export const MarkupStudioTab: React.FC<MarkupStudioTabProps> = ({
     playUiSound('tick');
   };
 
-  const renderFullResolutionBlob = async (): Promise<{ blob: Blob; filename: string } | null> => {
+  const updateAnnotationNote = (id: string, note: string) => {
+    setAnnotations((prev) => prev.map((a) => (a.id === id ? { ...a, note } : a)));
+  };
+
+  const renderAnnotatedCanvas = (): HTMLCanvasElement | null => {
     const bmp = bitmapRef.current;
     if (!bmp || !imageDims || !sourceFile) return null;
     const canvas = document.createElement('canvas');
@@ -302,6 +310,13 @@ export const MarkupStudioTab: React.FC<MarkupStudioTabProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     renderMarkupScene(ctx, bmp, annotations, imageDims.w, imageDims.h, null);
+    return canvas;
+  };
+
+  const renderFullResolutionBlob = async (): Promise<{ blob: Blob; filename: string } | null> => {
+    if (!sourceFile) return null;
+    const canvas = renderAnnotatedCanvas();
+    if (!canvas) return null;
 
     const mime = exportFormat === 'WEBP' ? 'image/webp' : 'image/png';
     const ext = exportFormat === 'WEBP' ? 'webp' : 'png';
@@ -310,6 +325,66 @@ export const MarkupStudioTab: React.FC<MarkupStudioTabProps> = ({
     const stem = sourceFile.name.replace(/\.[^/.]+$/, '') || 'annotated';
     return { blob, filename: `${stem}_markup.${ext}` };
   };
+
+  const handleDownloadBriefZip = async () => {
+    if (!sourceFile || !imageDims) return;
+    const fullCanvas = renderAnnotatedCanvas();
+    if (!fullCanvas) return;
+
+    const zip = new JSZip();
+    const annotatedBlob = await new Promise<Blob | null>((res) =>
+      fullCanvas.toBlob(res, 'image/png')
+    );
+    if (!annotatedBlob) return;
+    zip.file('annotated.png', await annotatedBlob.arrayBuffer());
+
+    const { brief, markdown } = buildMarkupAgentBrief(
+      annotations,
+      imageDims.w,
+      imageDims.h,
+      sourceFile.name
+    );
+
+    const cropCanvas = document.createElement('canvas');
+    const cropCtx = cropCanvas.getContext('2d');
+    if (cropCtx) {
+      for (const region of brief.regions) {
+        const { x, y, w, h } = region.cropRect;
+        cropCanvas.width = Math.max(2, w * 2);
+        cropCanvas.height = Math.max(2, h * 2);
+        cropCtx.imageSmoothingEnabled = true;
+        cropCtx.imageSmoothingQuality = 'high';
+        cropCtx.clearRect(0, 0, cropCanvas.width, cropCanvas.height);
+        cropCtx.drawImage(fullCanvas, x, y, w, h, 0, 0, cropCanvas.width, cropCanvas.height);
+        const cropBlob = await new Promise<Blob | null>((res) =>
+          cropCanvas.toBlob(res, 'image/png')
+        );
+        if (cropBlob) {
+          zip.file(region.cropFile, await cropBlob.arrayBuffer());
+        }
+      }
+    }
+
+    zip.file('brief.json', JSON.stringify(brief, null, 2));
+    zip.file('prompt.md', markdown);
+
+    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    const stem = sourceFile.name.replace(/\.[^/.]+$/, '') || 'screenshot';
+    const filename = `${stem}_agent_brief.zip`;
+    const url = URL.createObjectURL(zipBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    playUiSound('success');
+    onToast(`Downloaded ${filename} (${brief.regions.length} 2x crops)`);
+  };
+
+  const agentBriefMarkdown =
+    sourceFile && imageDims
+      ? buildMarkupAgentBrief(annotations, imageDims.w, imageDims.h, sourceFile.name).markdown
+      : '';
 
   const handleExport = async () => {
     const res = await renderFullResolutionBlob();
@@ -565,38 +640,51 @@ export const MarkupStudioTab: React.FC<MarkupStudioTabProps> = ({
                   Clear All
                 </button>
               </div>
-              <div className="max-h-36 overflow-y-auto space-y-1">
+              <div className="max-h-56 overflow-y-auto space-y-1.5">
                 {annotations.map((ann, idx) => (
                   <div
                     key={ann.id}
                     onClick={() => setSelectedId(ann.id)}
-                    className={`flex items-center justify-between px-2 py-1.5 rounded-md text-xs cursor-pointer border ${
+                    className={`px-2 py-1.5 rounded-md text-xs cursor-pointer border space-y-1.5 ${
                       selectedId === ann.id
                         ? 'bg-[var(--stator-surface-2)] border-[var(--stator-border-strong)] text-[var(--stator-fg)]'
-                        : 'border-transparent hover:bg-[var(--stator-surface-2)]/60 text-[var(--stator-fg-muted)]'
+                        : 'border-[var(--stator-border)]/70 hover:bg-[var(--stator-surface-2)]/60 text-[var(--stator-fg-muted)]'
                     }`}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: ann.type === 'redact' ? '#6B7280' : ann.color }}
-                      />
-                      <span className="truncate font-medium capitalize">
-                        {idx + 1}. {ann.type === 'step' ? `Step #${ann.stepNumber}` : ann.type === 'text' ? ann.text : ann.type}
-                      </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: ann.type === 'redact' ? '#6B7280' : ann.color }}
+                        />
+                        <span className="truncate font-medium capitalize">
+                          {idx + 1}. {ann.type === 'step' ? `Step #${ann.stepNumber}` : ann.type === 'text' ? ann.text : ann.type}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Delete annotation"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          commitAnnotations(annotations.filter((a) => a.id !== ann.id));
+                          if (selectedId === ann.id) setSelectedId(null);
+                        }}
+                        className="p-0.5 hover:text-red-500 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      aria-label="Delete annotation"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        commitAnnotations(annotations.filter((a) => a.id !== ann.id));
-                        if (selectedId === ann.id) setSelectedId(null);
-                      }}
-                      className="p-0.5 hover:text-red-500 cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
+                    {(ann.type === 'step' || ann.type === 'highlight' || ann.type === 'rect' || selectedId === ann.id) && (
+                      <input
+                        type="text"
+                        value={ann.note ?? ''}
+                        aria-label={`Agent note for annotation ${idx + 1}`}
+                        placeholder="Optional defect note for agent..."
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => updateAnnotationNote(ann.id, e.target.value)}
+                        className="w-full h-7 px-2 rounded bg-[var(--stator-surface)] border border-[var(--stator-border-control)] text-[11px] font-mono text-[var(--stator-fg)] placeholder:text-[var(--stator-fg-muted)]/70 focus:outline-none focus:border-[var(--stator-border-strong)]"
+                      />
+                    )}
                   </div>
                 ))}
               </div>
@@ -632,6 +720,32 @@ export const MarkupStudioTab: React.FC<MarkupStudioTabProps> = ({
             <Download className="w-3.5 h-3.5" />
             <span>Export Full-Res {exportFormat}</span>
           </Button>
+          <div className="grid grid-cols-1 gap-2 pt-1.5 border-t border-[var(--stator-border)]">
+            {sourceFile ? (
+              <CopyFeedbackButton
+                textToCopy={agentBriefMarkdown}
+                label="Copy Agent Brief"
+                copiedLabel="Copied Brief"
+                onCopied={() => onToast('Copied Markdown + JSON agent brief')}
+                size="sm"
+                className="w-full"
+              />
+            ) : (
+              <Button variant="secondary" size="sm" disabled className="w-full">
+                <span>Copy Agent Brief</span>
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!sourceFile}
+              onClick={() => void handleDownloadBriefZip()}
+              className="w-full"
+            >
+              <FileArchive className="w-3.5 h-3.5" />
+              <span>Download Brief ZIP</span>
+            </Button>
+          </div>
           {onOpenFileInStudio && (
             <Button
               variant="secondary"

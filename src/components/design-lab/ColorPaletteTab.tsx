@@ -4,6 +4,7 @@ import {
   ExtractedSwatch,
   extractPaletteFromRgba,
   formatPaletteAsCss,
+  formatPaletteAsTailwindAndContrastJson,
   formatPaletteAsTailwindTheme,
 } from '../../utils/colorPaletteEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
@@ -261,6 +262,14 @@ export const ColorPaletteTab: React.FC<ColorPaletteTabProps> = ({ onToast }) => 
                 label="Copy Tailwind @theme"
                 copiedLabel="Copied Tailwind @theme"
                 onCopied={() => onToast('Copied Tailwind @theme')}
+                size="sm"
+                className="w-full"
+              />
+              <CopyFeedbackButton
+                textToCopy={formatPaletteAsTailwindAndContrastJson(swatches).combined}
+                label="Copy @theme + Contrast JSON"
+                copiedLabel="Copied @theme + Contrast"
+                onCopied={() => onToast('Copied Tailwind v4 @theme + contrast JSON')}
                 size="sm"
                 className="w-full"
               />

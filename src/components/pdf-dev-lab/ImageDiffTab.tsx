@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Upload, Download, Diff, ArrowLeftRight } from 'lucide-react';
+import { Upload, Download, Diff, ArrowLeftRight, LayoutGrid } from 'lucide-react';
 import {
+  buildImageDiffQaJson,
   computePixelImageDiff,
   ImageDiffReport,
 } from '../../utils/qaPrivacyPdfEngine.ts';
 import { playUiSound } from '../../lib/uiSound.ts';
 import { useSharedMedia } from '../../lib/sharedMediaContext.tsx';
 import { Button, PrecisionSlider, SegmentedControl, ToggleSwitch } from '../ui/Primitives.tsx';
+import { CopyFeedbackButton } from '../ui/MotionPrimitives.tsx';
 import { LabDropZone } from '../ui/LabDropZone.tsx';
 
 export interface ImageDiffTabProps {
@@ -179,6 +181,93 @@ export const ImageDiffTab: React.FC<ImageDiffTabProps> = ({ onToast }) => {
     }, 'image/png');
   };
 
+  const handleExportVisionStrip = () => {
+    const bufs = buffersRef.current;
+    if (!bufs || !report) return;
+
+    const gap = 12;
+    const headerH = 28;
+    const footerH = 28;
+    const pad = 12;
+    const maxPanelW = 560;
+    const scale = Math.min(1, maxPanelW / Math.max(1, bufs.w));
+    const pw = Math.max(80, Math.round(bufs.w * scale));
+    const ph = Math.max(60, Math.round(bufs.h * scale));
+
+    const strip = document.createElement('canvas');
+    strip.width = pad * 2 + pw * 3 + gap * 2;
+    strip.height = headerH + ph + footerH + pad;
+    const ctx = strip.getContext('2d');
+    if (!ctx) return;
+
+    ctx.fillStyle = '#101112';
+    ctx.fillRect(0, 0, strip.width, strip.height);
+
+    const panels: Array<{ label: string; data: Uint8ClampedArray }> = [
+      { label: 'BEFORE', data: bufs.a },
+      { label: 'AFTER', data: bufs.b },
+      { label: 'DIFF HEATMAP', data: report.heatmapRgba },
+    ];
+
+    const tmp = document.createElement('canvas');
+    tmp.width = bufs.w;
+    tmp.height = bufs.h;
+    const tmpCtx = tmp.getContext('2d');
+    if (!tmpCtx) return;
+
+    panels.forEach((panel, idx) => {
+      const px = pad + idx * (pw + gap);
+      const img = tmpCtx.createImageData(bufs.w, bufs.h);
+      img.data.set(panel.data);
+      tmpCtx.putImageData(img, 0, 0);
+
+      ctx.fillStyle = '#E6E7EB';
+      ctx.font = '600 11px "JetBrains Mono Variable", "JetBrains Mono", monospace';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(panel.label, px, headerH / 2 + 2);
+
+      ctx.drawImage(tmp, 0, 0, bufs.w, bufs.h, px, headerH, pw, ph);
+      ctx.strokeStyle = '#313338';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px + 0.5, headerH + 0.5, pw - 1, ph - 1);
+    });
+
+    ctx.fillStyle = '#9A9DA6';
+    ctx.font = '500 11px "JetBrains Mono Variable", "JetBrains Mono", monospace';
+    ctx.textBaseline = 'middle';
+    const psnrText = report.psnrDb >= 99 ? 'Identical' : `${report.psnrDb} dB`;
+    ctx.fillText(
+      `PSNR ${psnrText}  |  MSE ${report.mse}  |  Changed ${report.diffPercent}%  |  Regions ${report.diffRegions.length}`,
+      pad,
+      headerH + ph + footerH / 2 + 4
+    );
+
+    strip.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'vision-diff-strip.png';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      playUiSound('success');
+      onToast('Exported vision-diff-strip.png');
+    }, 'image/png');
+  };
+
+  const qaJsonText = useMemo(() => {
+    if (!report) return '';
+    return JSON.stringify(
+      buildImageDiffQaJson(report, {
+        before: fileA?.name,
+        after: fileB?.name,
+        tolerance,
+      }),
+      null,
+      2
+    );
+  }, [report, fileA, fileB, tolerance]);
+
   return (
     <LabDropZone
       acceptKinds={['image']}
@@ -315,6 +404,26 @@ export const ImageDiffTab: React.FC<ImageDiffTabProps> = ({ onToast }) => {
                 </div>
               </div>
             </div>
+
+            {report.diffRegions.length > 0 && (
+              <div className="pt-2 border-t border-[var(--stator-border)] space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-mono text-[var(--stator-fg-muted)]">
+                  <span>Changed Regions ({report.diffRegions.length})</span>
+                  <span>MSE {report.mse}</span>
+                </div>
+                <div className="max-h-24 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {report.diffRegions.slice(0, 6).map((reg, idx) => (
+                    <div
+                      key={`${reg.x}-${reg.y}-${idx}`}
+                      className="px-2 py-1 rounded bg-[var(--stator-surface-2)] border border-[var(--stator-border-control)] flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--stator-fg)]"
+                    >
+                      <span>{reg.x},{reg.y} ({reg.w}x{reg.h})</span>
+                      <span className="text-[var(--stator-fg-muted)]">{reg.changedPct}%</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         ) : (
           <div className="rounded-xl border border-dashed border-[var(--stator-border-control)] py-16 text-center space-y-2">
@@ -388,15 +497,41 @@ export const ImageDiffTab: React.FC<ImageDiffTabProps> = ({ onToast }) => {
           )}
         </div>
 
-        <Button
-          variant="primary"
-          disabled={!report}
-          onClick={handleDownloadDiffPng}
-          className="w-full"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Download Diff Snapshot PNG</span>
-        </Button>
+        <div className="space-y-2 pt-3 border-t border-[var(--stator-border)]">
+          <Button
+            variant="primary"
+            disabled={!report}
+            onClick={handleDownloadDiffPng}
+            className="w-full"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Download Diff Snapshot PNG</span>
+          </Button>
+          {report ? (
+            <CopyFeedbackButton
+              textToCopy={qaJsonText}
+              label="Copy QA JSON"
+              copiedLabel="Copied QA JSON"
+              onCopied={() => onToast('Copied visual QA JSON report')}
+              size="sm"
+              className="w-full"
+            />
+          ) : (
+            <Button variant="secondary" size="sm" disabled className="w-full">
+              <span>Copy QA JSON</span>
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={!report}
+            onClick={handleExportVisionStrip}
+            className="w-full"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>Export Vision Diff Strip</span>
+          </Button>
+        </div>
       </div>
     </LabDropZone>
   );

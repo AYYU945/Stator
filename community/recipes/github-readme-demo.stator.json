@@ -1,0 +1,37 @@
+{
+  "id": "community-github-readme-demo",
+  "name": "GitHub README Demo GIF",
+  "category": "video",
+  "targetFormat": "GIF",
+  "description": "Compact 720p 15fps looping GIF tuned for crisp UI demos inside GitHub READMEs with metadata stripped.",
+  "createdAt": 1734541200000,
+  "steps": [
+    {
+      "id": "r1",
+      "kind": "resize",
+      "label": "Constrain to 720p",
+      "enabled": true,
+      "summary": "720p",
+      "patch": {
+        "videoResolution": "720p"
+      }
+    },
+    {
+      "id": "r2",
+      "kind": "compress-encode",
+      "label": "15fps GIF Palette & Clean Tags",
+      "enabled": true,
+      "summary": "15fps · 128 colors · Strip EXIF",
+      "patch": {
+        "gifFps": "15",
+        "gifDither": "sierra2_4a",
+        "gifMaxColors": 128,
+        "gifLoopMode": "loop",
+        "gifLoopCount": 0,
+        "gifLossyLevel": 25,
+        "gifTransparencyOpt": true,
+        "stripMetadata": true
+      }
+    }
+  ]
+}

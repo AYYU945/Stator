@@ -215,3 +215,93 @@ export function formatPaletteAsTailwindTheme(
   const lines = swatches.map((s, i) => `  --color-${prefix}-${(i + 1) * 100}: ${s.oklchCss};`);
   return `@theme {\n${lines.join('\n')}\n}\n`;
 }
+
+export interface ContrastPairEntry {
+  fg: string;
+  bg: string;
+  fgToken: string;
+  bgToken: string;
+  ratio: number;
+  aaNormal: boolean;
+  aaLarge: boolean;
+  aaaNormal: boolean;
+  aaaLarge: boolean;
+}
+
+export interface NamedPaletteToken extends ExtractedSwatch {
+  token: string;
+  role: 'surface' | 'surface-alt' | 'accent' | 'palette';
+}
+
+export function buildContrastMatrix(
+  swatches: ExtractedSwatch[],
+  prefix: string = 'brand'
+): { tokens: NamedPaletteToken[]; wcagMatrix: ContrastPairEntry[] } {
+  const tokens: NamedPaletteToken[] = swatches.map((s, i) => {
+    const role: NamedPaletteToken['role'] =
+      i === 0 ? 'surface' : i === 1 ? 'surface-alt' : i === 2 ? 'accent' : 'palette';
+    const token = `--color-${prefix}-${(i + 1) * 100}`;
+    return { ...s, token, role };
+  });
+
+  const wcagMatrix: ContrastPairEntry[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    for (let j = i + 1; j < tokens.length; j++) {
+      const a = tokens[i];
+      const b = tokens[j];
+      const lumA = relativeLuminance(a.rgb[0], a.rgb[1], a.rgb[2]);
+      const lumB = relativeLuminance(b.rgb[0], b.rgb[1], b.rgb[2]);
+      const ratio = wcagContrastRatio(lumA, lumB);
+      wcagMatrix.push({
+        fg: a.hex,
+        bg: b.hex,
+        fgToken: a.token,
+        bgToken: b.token,
+        ratio,
+        aaNormal: ratio >= 4.5,
+        aaLarge: ratio >= 3.0,
+        aaaNormal: ratio >= 7.0,
+        aaaLarge: ratio >= 4.5,
+      });
+    }
+  }
+  return { tokens, wcagMatrix };
+}
+
+export function formatPaletteAsTailwindAndContrastJson(
+  swatches: ExtractedSwatch[],
+  prefix: string = 'brand'
+): { css: string; json: string; combined: string } {
+  const { tokens, wcagMatrix } = buildContrastMatrix(swatches, prefix);
+  const lines = tokens.map(
+    (t) => `  ${t.token}: ${t.oklchCss}; /* ${t.hex} | ${t.role} | ${t.coveragePct}% */`
+  );
+  const surface = tokens.find((t) => t.role === 'surface');
+  const accent = tokens.find((t) => t.role === 'accent');
+  if (surface) lines.push(`  --color-surface: ${surface.oklchCss}; /* ${surface.hex} */`);
+  if (accent) lines.push(`  --color-accent: ${accent.oklchCss}; /* ${accent.hex} */`);
+
+  const css = `@theme {\n${lines.join('\n')}\n}\n`;
+  const jsonObj = {
+    schema: 'stator.palette.tokens.v1',
+    tokens: tokens.map((t) => ({
+      token: t.token,
+      role: t.role,
+      hex: t.hex,
+      rgb: t.rgbCss,
+      oklch: t.oklchCss,
+      coveragePct: t.coveragePct,
+      contrastWhite: t.contrastWhite,
+      contrastBlack: t.contrastBlack,
+      suggestedTextOnBg: t.suggestedTextOnBg,
+      aaWhite: t.contrastWhite >= 4.5,
+      aaaWhite: t.contrastWhite >= 7.0,
+      aaBlack: t.contrastBlack >= 4.5,
+      aaaBlack: t.contrastBlack >= 7.0,
+    })),
+    wcagMatrix,
+  };
+  const json = JSON.stringify(jsonObj, null, 2);
+  const combined = `/* Tailwind v4 @theme */\n${css}\n/* Contrast Matrix JSON */\n${json}\n`;
+  return { css, json, combined };
+}

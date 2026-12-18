@@ -1,0 +1,305 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  runDoctor,
+  statorExtractTokens,
+  statorScrubExif,
+  statorShipWebAssets,
+  statorVideoToFrames,
+  statorVisualQa,
+} from './tools.js';
+
+let tmpDir = '';
+let beforePng = '';
+let afterPng = '';
+let blankPng = '';
+let palettePng = '';
+let dirtyJpg = '';
+
+beforeAll(async () => {
+  tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stator-agent-test-'));
+
+  // Synthetic UI baseline: light canvas with a dark button box at (40,40,80,40)
+  beforePng = path.join(tmpDir, 'before.png');
+  await sharp({
+    create: { width: 320, height: 200, channels: 4, background: { r: 248, g: 247, b: 244, alpha: 1 } },
+  })
+    .composite([
+      {
+        input: await sharp({
+          create: { width: 80, height: 40, channels: 4, background: { r: 25, g: 26, b: 29, alpha: 1 } },
+        })
+          .png()
+          .toBuffer(),
+        left: 40,
+        top: 40,
+      },
+    ])
+    .png()
+    .toFile(beforePng);
+
+  // Shifted UI box at (64,52,80,40) + edge-touching bar at bottom edge
+  afterPng = path.join(tmpDir, 'after.png');
+  await sharp({
+    create: { width: 320, height: 200, channels: 4, background: { r: 248, g: 247, b: 244, alpha: 1 } },
+  })
+    .composite([
+      {
+        input: await sharp({
+          create: { width: 80, height: 40, channels: 4, background: { r: 25, g: 26, b: 29, alpha: 1 } },
+        })
+          .png()
+          .toBuffer(),
+        left: 64,
+        top: 52,
+      },
+    ])
+    .png()
+    .toFile(afterPng);
+
+  // Blank canvas (>92% solid)
+  blankPng = path.join(tmpDir, 'blank.png');
+  await sharp({
+    create: { width: 200, height: 150, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } },
+  })
+    .png()
+    .toFile(blankPng);
+
+  // Two-tone palette fixture (graphite + ivory + crimson accent)
+  palettePng = path.join(tmpDir, 'palette.png');
+  await sharp({
+    create: { width: 240, height: 120, channels: 4, background: { r: 16, g: 17, b: 18, alpha: 1 } },
+  })
+    .composite([
+      {
+        input: await sharp({
+          create: { width: 100, height: 120, channels: 4, background: { r: 248, g: 247, b: 244, alpha: 1 } },
+        })
+          .png()
+          .toBuffer(),
+        left: 100,
+        top: 0,
+      },
+      {
+        input: await sharp({
+          create: { width: 40, height: 120, channels: 4, background: { r: 220, g: 38, b: 38, alpha: 1 } },
+        })
+          .png()
+          .toBuffer(),
+        left: 200,
+        top: 0,
+      },
+    ])
+    .png()
+    .toFile(palettePng);
+
+  // JPEG with embedded EXIF metadata
+  dirtyJpg = path.join(tmpDir, 'dirty.jpg');
+  await sharp({
+    create: { width: 160, height: 120, channels: 3, background: { r: 40, g: 80, b: 120 } },
+  })
+    .withExif({
+      IFD0: {
+        Artist: 'Stator QA Test',
+        Copyright: 'Test Fixture',
+        Make: 'TestCam',
+      },
+    })
+    .jpeg({ quality: 90 })
+    .toFile(dirtyJpg);
+});
+
+afterAll(async () => {
+  if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+describe('stator-agent tools', () => {
+  it('detects shifted UI box, clusters diffRegions, flags blank canvas, and writes vision-diff-strip.png', async () => {
+    const outDir = path.join(tmpDir, 'qa-out');
+    const res = await statorVisualQa({ beforePath: beforePng, afterPath: afterPng, outDir });
+    expect(res.pass).toBe(false);
+    expect(res.changedPct).toBeGreaterThan(1);
+    expect(res.diffRegions.length).toBeGreaterThanOrEqual(1);
+    const stat = await fs.stat(res.stripPath);
+    expect(stat.size).toBeGreaterThan(100);
+
+    const blankRes = await statorVisualQa({ beforePath: beforePng, afterPath: blankPng, outDir });
+    expect(blankRes.heuristics.blankCanvas).toBe(true);
+    expect(blankRes.pass).toBe(false);
+  });
+
+  it('ships icons (including favicon.ico), responsive WebP/AVIF, LQIP, and HTML snippets', async () => {
+    const outDir = path.join(tmpDir, 'web-assets');
+    const res = await statorShipWebAssets({ inputPath: palettePng, outDir, mode: 'all' });
+    expect(res.icons.some((i) => i.file === 'favicon.ico')).toBe(true);
+    expect(res.icons.some((i) => i.file === 'pwa-512x512.png')).toBe(true);
+    expect(res.responsive.some((r) => r.format === 'webp')).toBe(true);
+    expect(res.responsive.some((r) => r.format === 'avif')).toBe(true);
+    expect(res.lqipDataUri).toMatch(/^data:image\/webp;base64,/);
+    expect(res.headTags).toContain('apple-touch-icon');
+    expect(res.pictureSnippet).toContain('<picture>');
+    const icoBuf = await fs.readFile(path.join(outDir, 'favicon.ico'));
+    expect(icoBuf.readUInt16LE(2)).toBe(1); // ICO header magic
+  });
+
+  it('extracts OKLCH tokens, Tailwind v4 @theme CSS, and WCAG matrix', async () => {
+    const res = await statorExtractTokens({ imagePath: palettePng, count: 3 });
+    expect(res.tokens.length).toBe(3);
+    expect(res.tokens[0].oklchCss).toMatch(/^oklch\(/);
+    expect(res.tailwindThemeCss).toContain('@theme {');
+    expect(res.wcagMatrix.length).toBe(3);
+    expect(res.wcagMatrix.some((p) => p.aaaNormal)).toBe(true);
+  });
+
+  it('scrubs embedded EXIF metadata and verifies 0 residual tags', async () => {
+    const checkBefore = await statorScrubExif({ targetPath: dirtyJpg, checkOnly: true });
+    expect(checkBefore.dirtyCount).toBe(1);
+    expect(checkBefore.files[0].status).toBe('dirty');
+
+    const scrubbedDir = path.join(tmpDir, 'scrubbed');
+    const scrubbed = await statorScrubExif({ targetPath: dirtyJpg, outDir: scrubbedDir });
+    expect(scrubbed.scrubbedCount).toBe(1);
+    expect(scrubbed.verifiedCleanCount).toBe(1);
+    expect(scrubbed.files[0].afterTagCount).toBe(0);
+    expect(scrubbed.files[0].verifiedClean).toBe(true);
+  });
+
+  it('extracts keyframes from synthetic video when ffmpeg is available', async () => {
+    const doc = await runDoctor();
+    if (!doc.ffmpeg.ok) return;
+
+    const vidPath = path.join(tmpDir, 'sample.mp4');
+    const gen = spawnSync(
+      'ffmpeg',
+      [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=white:s=320x180:d=1.5:r=10',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=320x180:d=1.5:r=10',
+        '-filter_complex',
+        '[0:v][1:v]concat=n=2:v=1:a=0',
+        '-pix_fmt',
+        'yuv420p',
+        vidPath,
+      ],
+      { encoding: 'utf8', windowsHide: true }
+    );
+    expect(gen.status).toBe(0);
+
+    const outDir = path.join(tmpDir, 'frames-out');
+    const res = await statorVideoToFrames({ videoPath: vidPath, outDir, sampleFps: 4, maxFrames: 6 });
+    expect(res.keptFrameCount).toBeGreaterThanOrEqual(2);
+    expect((await fs.stat(res.contactSheetPath)).size).toBeGreaterThan(200);
+    expect((await fs.stat(res.metadataPath)).size).toBeGreaterThan(20);
+  });
+
+  it('stator doctor CLI exits cleanly with structured JSON', () => {
+    const cliPath = path.resolve(process.cwd(), 'dist/cli.js');
+    const run = spawnSync(process.execPath, [cliPath, 'doctor', '--json'], { encoding: 'utf8' });
+    expect(run.status).toBe(0);
+    const parsed = JSON.parse(run.stdout) as { ok: boolean; sharp: { ok: boolean } };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.sharp.ok).toBe(true);
+  });
+
+  it('stator-mcp responds over stdio to tools/list and tools/call', async () => {
+    const mcpPath = path.resolve(process.cwd(), 'dist/mcp.js');
+    const child = spawn(process.execPath, [mcpPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+    const responses: Array<Record<string, unknown>> = [];
+    let buffer = '';
+    const waitForId = (id: number) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Timeout waiting for MCP response ${id}`)), 10000);
+        const check = () => {
+          const hit = responses.find((r) => r.id === id);
+          if (hit) {
+            clearTimeout(timer);
+            resolve(hit);
+            return true;
+          }
+          return false;
+        };
+        if (check()) return;
+        const onData = () => {
+          if (check()) child.stdout.off('data', onData);
+        };
+        child.stdout.on('data', onData);
+      });
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString('utf8');
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          responses.push(JSON.parse(line) as Record<string, unknown>);
+        } catch {
+          // ignore non-JSON lines
+        }
+      }
+    });
+
+    const send = (obj: Record<string, unknown>) => {
+      child.stdin.write(`${JSON.stringify(obj)}\n`);
+    };
+
+    try {
+      send({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          clientInfo: { name: 'vitest', version: '1.0.0' },
+        },
+      });
+      const initRes = await waitForId(1);
+      expect(initRes.result).toBeTruthy();
+
+      send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+      const listRes = await waitForId(2);
+      const tools = ((listRes.result as { tools?: Array<{ name: string }> }).tools ?? []).map((t) => t.name);
+      expect(tools).toEqual(
+        expect.arrayContaining([
+          'stator_visual_qa',
+          'stator_video_to_frames',
+          'stator_ship_web_assets',
+          'stator_extract_tokens',
+          'stator_scrub_exif',
+        ])
+      );
+
+      send({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'stator_extract_tokens',
+          arguments: { imagePath: palettePng, count: 3 },
+        },
+      });
+      const callRes = await waitForId(3);
+      const text = ((callRes.result as { content?: Array<{ text: string }> }).content ?? [])[0]?.text;
+      expect(text).toContain('@theme {');
+      expect(text).toContain('oklch(');
+    } finally {
+      child.kill();
+    }
+  });
+});

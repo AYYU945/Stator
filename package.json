@@ -1,9 +1,12 @@
 {
   "name": "stator",
   "private": false,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "license": "MIT",
   "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "dev": "node scripts/copy-wasm.mjs && vite --host 0.0.0.0 --port 3000",
     "build": "node scripts/copy-wasm.mjs && vite build",

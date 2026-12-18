@@ -1,0 +1,49 @@
+{
+  "id": "community-web-hero-avif-pack",
+  "name": "Web Hero AVIF Delivery",
+  "category": "image",
+  "targetFormat": "AVIF",
+  "description": "Constrain hero visuals to 2K max, add subtle web contrast and sharpen polish, strip EXIF, and encode AVIF 72%.",
+  "createdAt": 1734541201000,
+  "steps": [
+    {
+      "id": "h1",
+      "kind": "resize",
+      "label": "Constrain 2K Max",
+      "enabled": true,
+      "summary": "imageResize = 2K",
+      "patch": {
+        "imageResize": "2K"
+      }
+    },
+    {
+      "id": "h2",
+      "kind": "tone-adjust",
+      "label": "Subtle Web Polish",
+      "enabled": true,
+      "summary": "Con +5 · Sharp +14",
+      "patch": {
+        "adjustments": {
+          "exposure": 0,
+          "contrast": 5,
+          "saturation": 2,
+          "temperature": 0,
+          "sharpen": 14,
+          "blur": 0
+        }
+      }
+    },
+    {
+      "id": "h3",
+      "kind": "compress-encode",
+      "label": "AVIF 72% & Strip EXIF",
+      "enabled": true,
+      "summary": "Img 72% · Strip EXIF",
+      "patch": {
+        "imageQuality": 72,
+        "stripMetadata": true,
+        "preserveTransparency": true
+      }
+    }
+  ]
+}

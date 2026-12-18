@@ -43,3 +43,9 @@ jobs:
         env:
           GITHUB_PAGES: 'true'
         run: npm run build
+
+      - name: Build stator-agent CLI & MCP server
+        run: npm --workspace packages/stator-agent run build
+
+      - name: Test stator-agent CLI & MCP server
+        run: npm --workspace packages/stator-agent run test

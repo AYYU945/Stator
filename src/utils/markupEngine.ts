@@ -19,6 +19,7 @@ export interface MarkupAnnotation {
   color: string;
   strokeWidth: number;
   text?: string;
+  note?: string;
   stepNumber?: number;
   fontSize?: number;
   redactBlockSize?: number;
@@ -391,4 +392,179 @@ export function renderMarkupScene(
     }
     ctx.restore();
   }
+}
+
+export interface PixelRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface AnnotationBriefRegion {
+  index: number;
+  id: string;
+  type: MarkupAnnotation['type'];
+  label: string;
+  note: string;
+  color: string;
+  bbox: PixelRect;
+  normalized: PixelRect;
+  cropRect: PixelRect;
+  cropFile: string;
+  cropZoom: 2;
+}
+
+export interface MarkupAgentBrief {
+  schema: 'stator.markup.brief.v1';
+  source: string;
+  dimensions: { width: number; height: number };
+  annotationCount: number;
+  regions: AnnotationBriefRegion[];
+}
+
+export function clampPixelRect(rect: PixelRect, width: number, height: number): PixelRect {
+  const maxW = Math.max(1, Math.round(width));
+  const maxH = Math.max(1, Math.round(height));
+  const x = Math.max(0, Math.min(maxW - 1, Math.round(rect.x)));
+  const y = Math.max(0, Math.min(maxH - 1, Math.round(rect.y)));
+  const w = Math.max(1, Math.min(maxW - x, Math.round(rect.w)));
+  const h = Math.max(1, Math.min(maxH - y, Math.round(rect.h)));
+  return { x, y, w, h };
+}
+
+export function computeAnnotationBoundingBox(
+  ann: MarkupAnnotation,
+  width: number,
+  height: number
+): PixelRect {
+  const W = Math.max(1, Math.round(width));
+  const H = Math.max(1, Math.round(height));
+  const scaleUnit = Math.max(0.5, Math.min(W, H) / 720);
+
+  if (ann.type === 'step') {
+    const r = Math.max(14 * scaleUnit, (ann.fontSize ?? 18) * 0.85 * scaleUnit);
+    const cx = ann.x1 * W;
+    const cy = ann.y1 * H;
+    return clampPixelRect({ x: cx - r, y: cy - r, w: r * 2, h: r * 2 }, W, H);
+  }
+  if (ann.type === 'text') {
+    const fontPx = Math.round((ann.fontSize ?? 20) * scaleUnit);
+    const chars = Math.max(4, (ann.text || 'Callout').trim().length);
+    const bw = chars * fontPx * 0.62 + fontPx * 1.1;
+    const bh = fontPx * 1.9;
+    return clampPixelRect({ x: ann.x1 * W - bw / 2, y: ann.y1 * H - bh / 2, w: bw, h: bh }, W, H);
+  }
+  if (ann.type === 'loupe') {
+    const r = Math.max(28 * scaleUnit, Math.hypot((ann.x2 - ann.x1) * W, (ann.y2 - ann.y1) * H));
+    return clampPixelRect({ x: ann.x1 * W - r, y: ann.y1 * H - r, w: r * 2, h: r * 2 }, W, H);
+  }
+
+  const x = Math.min(ann.x1, ann.x2) * W;
+  const y = Math.min(ann.y1, ann.y2) * H;
+  const w = Math.max(12 * scaleUnit, Math.abs(ann.x2 - ann.x1) * W);
+  const h = Math.max(12 * scaleUnit, Math.abs(ann.y2 - ann.y1) * H);
+  return clampPixelRect({ x, y, w, h }, W, H);
+}
+
+/** Computes a padded crop region around an annotation, clamped cleanly to image bounds for 2x zoom slicing. */
+export function computeAnnotationCropRect(
+  ann: MarkupAnnotation,
+  width: number,
+  height: number,
+  paddingPx?: number
+): PixelRect {
+  const W = Math.max(1, Math.round(width));
+  const H = Math.max(1, Math.round(height));
+  const bbox = computeAnnotationBoundingBox(ann, W, H);
+  const pad = paddingPx ?? Math.max(24, Math.round(Math.min(W, H) * 0.04));
+  const rawX = bbox.x - pad;
+  const rawY = bbox.y - pad;
+  const rawRight = bbox.x + bbox.w + pad;
+  const rawBottom = bbox.y + bbox.h + pad;
+  const x = Math.max(0, Math.round(rawX));
+  const y = Math.max(0, Math.round(rawY));
+  const right = Math.min(W, Math.round(rawRight));
+  const bottom = Math.min(H, Math.round(rawBottom));
+  return clampPixelRect({ x, y, w: right - x, h: bottom - y }, W, H);
+}
+
+export function buildMarkupAgentBrief(
+  annotations: MarkupAnnotation[],
+  width: number,
+  height: number,
+  sourceName: string = 'screenshot.png'
+): { brief: MarkupAgentBrief; markdown: string } {
+  const W = Math.max(1, Math.round(width));
+  const H = Math.max(1, Math.round(height));
+  const roundPct = (v: number) => Number((v * 100).toFixed(2));
+
+  const regions: AnnotationBriefRegion[] = annotations.map((ann, idx) => {
+    const index = idx + 1;
+    const bbox = computeAnnotationBoundingBox(ann, W, H);
+    const cropRect = computeAnnotationCropRect(ann, W, H);
+    const label =
+      ann.type === 'step'
+        ? `Step #${ann.stepNumber ?? index}`
+        : ann.type === 'text'
+        ? ann.text?.trim() || 'Label'
+        : ann.type.charAt(0).toUpperCase() + ann.type.slice(1);
+    return {
+      index,
+      id: ann.id,
+      type: ann.type,
+      label,
+      note: (ann.note || '').trim(),
+      color: ann.color,
+      bbox,
+      normalized: {
+        x: roundPct(bbox.x / W),
+        y: roundPct(bbox.y / H),
+        w: roundPct(bbox.w / W),
+        h: roundPct(bbox.h / H),
+      },
+      cropRect,
+      cropFile: `crop-${String(index).padStart(2, '0')}.png`,
+      cropZoom: 2,
+    };
+  });
+
+  const brief: MarkupAgentBrief = {
+    schema: 'stator.markup.brief.v1',
+    source: sourceName,
+    dimensions: { width: W, height: H },
+    annotationCount: regions.length,
+    regions,
+  };
+
+  const lines: string[] = [
+    `# Visual Bug-to-Patch Brief`,
+    ``,
+    `- **Source:** \`${sourceName}\``,
+    `- **Viewport:** \`${W} x ${H}px\``,
+    `- **Annotations:** ${regions.length}`,
+    ``,
+    `Inspect \`annotated.png\` for overall layout context, then open each 2x zoomed crop slice below to patch each defect accurately.`,
+    ``,
+    `## Annotated Regions`,
+    ``,
+  ];
+
+  if (regions.length === 0) {
+    lines.push('_No annotations placed yet._');
+  } else {
+    for (const r of regions) {
+      lines.push(
+        `### ${r.index}. ${r.label} (\`${r.type}\`)`,
+        `- **Pixel Box:** \`x=${r.bbox.x}, y=${r.bbox.y}, w=${r.bbox.w}, h=${r.bbox.h}\``,
+        `- **Normalized (%):** \`x=${r.normalized.x}%, y=${r.normalized.y}%, w=${r.normalized.w}%, h=${r.normalized.h}%\``,
+        `- **2x Crop:** \`${r.cropFile}\` (source rect \`${r.cropRect.x},${r.cropRect.y} ${r.cropRect.w}x${r.cropRect.h}\`)`,
+        `- **Note:** ${r.note || '(no note provided)'}`,
+        ``
+      );
+    }
+  }
+
+  lines.push('## Brief JSON', '', '```json', JSON.stringify(brief, null, 2), '```', '');
+  return { brief, markdown: lines.join('\n') };
 }

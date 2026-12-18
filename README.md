@@ -2,7 +2,7 @@
 
 **Local media studio. Zero uploads.**
 
-[![Release](https://img.shields.io/badge/release-v1.3.0-18181B?style=flat-square)](https://github.com/AYYU945/Stator/releases)
+[![Release](https://img.shields.io/badge/release-v1.4.0-18181B?style=flat-square)](https://github.com/AYYU945/Stator/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-18181B?style=flat-square)](./LICENSE)
 [![Network Egress](https://img.shields.io/badge/network_egress-0_bytes-18181B?style=flat-square)](#privacy--zero-egress-architecture)
 [![Runtime](https://img.shields.io/badge/runtime-WebCodecs_%2B_Local_WASM-18181B?style=flat-square)](#architecture)
@@ -146,6 +146,22 @@ Universal darkroom transcoder, adaptive compressor, video/audio editor, and batc
 - **GIF & Animation Studio:** Drag-to-reorder frame Maker (crossfades, per-frame `ms` duration, boomerang/reverse, sprite sheet export), Video to Anim (`palettegen` + `paletteuse`), Frame Splitter, Optimizer, Sprite Sheet, Screen Recorder, Repair Tool, and shareable `#preset=` Creator Recipes.
 - **Quality Lab:** Side-by-side codec and quality benchmarking with real-time animated `PSNR`/`SSIM` telemetry, pixel diff inspection, and winning preset handoff to Core Studio.
 - **Smart Pipelines:** Visual drag-to-reorder automation builder compiling multi-step edits into a single-pass encode, complete with JSON import/export and shareable recipe links.
+
+---
+
+## AI Agent Companion (`stator-mcp` & CLI)
+
+Stator v1.4.0 ships a 100% local Node workspace at [`packages/stator-agent/`](./packages/stator-agent) exposing five builder tools identically over the `stator` CLI (`--json`) and the `stator-mcp` `stdio` MCP server:
+
+| Tool | CLI Command | Purpose |
+| --- | --- | --- |
+| `stator_visual_qa` | `stator visual-qa` | Before/after pixel diff, PSNR/MSE, clustered `diffRegions`, blank/clipping heuristics, and `vision-diff-strip.png`. |
+| `stator_video_to_frames` | `stator video-to-frames` | Local `ffmpeg` frame sampling into a deduplicated, timestamped `keyframes-sheet.png` + `keyframes.json`. |
+| `stator_ship_web_assets` | `stator ship-web-assets` | Strips metadata and builds `favicon.ico`, PWA PNGs, responsive `WebP`/`AVIF` ladders, LQIP blur, and HTML snippets. |
+| `stator_extract_tokens` | `stator extract-tokens` | Dominant OKLCH/Hex palette extraction, pairwise WCAG AA/AAA matrix, and Tailwind v4 `@theme` CSS. |
+| `stator_scrub_exif` | `stator scrub-exif` | Inspect/strip EXIF, IPTC, XMP, and GPS tags with 0-residual verification (`--check-only` for pre-commit CI). |
+
+Setup guides for **Antigravity**, **Claude Code**, **Codex**, and shell-only CLI usage live in [`community/skills/stator/INSTALL.md`](./community/skills/stator/INSTALL.md). Shareable Agent Skills, Smart Pipeline recipes (`.stator.json`), and CC0 `.cube` LUTs live in [`community/`](./community/).
 
 ---
 
