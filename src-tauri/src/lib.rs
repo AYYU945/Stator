@@ -205,187 +205,191 @@ fn unique_temp_dir() -> PathBuf {
     std::env::temp_dir().join(format!("stator_native_{}_{}", std::process::id(), nanos))
 }
 
-#[tauri::command]
-pub fn get_desktop_diagnostics() -> DesktopDiagnostics {
-    let (native_ffmpeg_path, native_ffmpeg_version) = find_native_ffmpeg();
-    let cpu_cores = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1);
+mod commands {
+    use super::*;
 
-    DesktopDiagnostics {
-        platform: std::env::consts::OS.to_string(),
-        arch: std::env::consts::ARCH.to_string(),
-        cpu_cores,
-        app_version: env!("CARGO_PKG_VERSION").to_string(),
-        native_ffmpeg_available: native_ffmpeg_path.is_some(),
-        native_ffmpeg_path,
-        native_ffmpeg_version,
-    }
-}
+    #[tauri::command]
+    pub(crate) fn get_desktop_diagnostics() -> DesktopDiagnostics {
+        let (native_ffmpeg_path, native_ffmpeg_version) = find_native_ffmpeg();
+        let cpu_cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
 
-#[tauri::command]
-pub fn write_batch_outputs(
-    directory: String,
-    files: Vec<BatchOutputFile>,
-) -> Result<BatchWriteResult, String> {
-    let target_dir = PathBuf::from(directory.trim());
-    if directory.trim().is_empty() {
-        return Err("Target directory cannot be empty.".to_string());
-    }
-    fs::create_dir_all(&target_dir)
-        .map_err(|e| format!("Could not create export directory: {e}"))?;
-
-    let mut written_paths = Vec::with_capacity(files.len());
-    let mut total_bytes: u64 = 0;
-
-    for file in files {
-        let safe_name = validate_safe_filename(&file.filename)?;
-        let dest = target_dir.join(&safe_name);
-        fs::write(&dest, &file.bytes)
-            .map_err(|e| format!("Failed writing {safe_name}: {e}"))?;
-        total_bytes += file.bytes.len() as u64;
-        written_paths.push(dest.to_string_lossy().to_string());
+        DesktopDiagnostics {
+            platform: std::env::consts::OS.to_string(),
+            arch: std::env::consts::ARCH.to_string(),
+            cpu_cores,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            native_ffmpeg_available: native_ffmpeg_path.is_some(),
+            native_ffmpeg_path,
+            native_ffmpeg_version,
+        }
     }
 
-    Ok(BatchWriteResult {
-        written_count: written_paths.len(),
-        written_paths,
-        total_bytes,
-    })
-}
-
-#[tauri::command]
-pub fn run_native_ffmpeg(request: NativeFfmpegRequest) -> Result<NativeFfmpegResult, String> {
-    let (ffmpeg_path_opt, _) = find_native_ffmpeg();
-    let ffmpeg_path = ffmpeg_path_opt
-        .ok_or_else(|| "Native ffmpeg executable not found on PATH.".to_string())?;
-
-    let in_ext = validate_safe_extension(&request.input_ext)?;
-    let out_ext = validate_safe_extension(&request.output_ext)?;
-    validate_ffmpeg_args(&request.args)?;
-
-    let work_dir = unique_temp_dir();
-    fs::create_dir_all(&work_dir)
-        .map_err(|e| format!("Failed to create temp workspace: {e}"))?;
-
-    let input_path = work_dir.join(format!("input.{in_ext}"));
-    let output_path = work_dir.join(format!("output.{out_ext}"));
-
-    let result = (|| -> Result<NativeFfmpegResult, String> {
-        fs::write(&input_path, &request.input_bytes)
-            .map_err(|e| format!("Failed to stage input media: {e}"))?;
-
-        let input_str = input_path.to_string_lossy().to_string();
-        let output_str = output_path.to_string_lossy().to_string();
-
-        let mut final_args: Vec<String> = vec!["-y".to_string(), "-hide_banner".to_string()];
-        let has_out_placeholder = request.args.iter().any(|a| a == OUTPUT_PLACEHOLDER);
-        for arg in &request.args {
-            if arg == INPUT_PLACEHOLDER {
-                final_args.push(input_str.clone());
-            } else if arg == OUTPUT_PLACEHOLDER {
-                final_args.push(output_str.clone());
-            } else {
-                final_args.push(arg.clone());
-            }
+    #[tauri::command]
+    pub(crate) fn write_batch_outputs(
+        directory: String,
+        files: Vec<BatchOutputFile>,
+    ) -> Result<BatchWriteResult, String> {
+        let target_dir = PathBuf::from(directory.trim());
+        if directory.trim().is_empty() {
+            return Err("Target directory cannot be empty.".to_string());
         }
-        if !has_out_placeholder {
-            final_args.push(output_str.clone());
+        fs::create_dir_all(&target_dir)
+            .map_err(|e| format!("Could not create export directory: {e}"))?;
+
+        let mut written_paths = Vec::with_capacity(files.len());
+        let mut total_bytes: u64 = 0;
+
+        for file in files {
+            let safe_name = validate_safe_filename(&file.filename)?;
+            let dest = target_dir.join(&safe_name);
+            fs::write(&dest, &file.bytes)
+                .map_err(|e| format!("Failed writing {safe_name}: {e}"))?;
+            total_bytes += file.bytes.len() as u64;
+            written_paths.push(dest.to_string_lossy().to_string());
         }
 
-        let start = Instant::now();
-        let mut cmd = Command::new(&ffmpeg_path);
-        cmd.args(&final_args);
-        configure_hidden_command(&mut cmd);
-
-        let output = cmd
-            .output()
-            .map_err(|e| format!("Failed to invoke native ffmpeg: {e}"))?;
-        let elapsed_ms = start.elapsed().as_millis() as u64;
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr_lines: Vec<&str> = stderr.lines().collect();
-        let start_idx = stderr_lines.len().saturating_sub(24);
-        let stderr_tail = stderr_lines[start_idx..].join("\n");
-
-        if !output.status.success() {
-            return Err(format!("Native ffmpeg exited with error: {stderr_tail}"));
-        }
-
-        let output_bytes = fs::read(&output_path)
-            .map_err(|e| format!("Failed to read native ffmpeg output: {e}"))?;
-
-        Ok(NativeFfmpegResult {
-            output_bytes,
-            elapsed_ms,
-            stderr_tail,
+        Ok(BatchWriteResult {
+            written_count: written_paths.len(),
+            written_paths,
+            total_bytes,
         })
-    })();
+    }
 
-    // Always clean up temporary files regardless of success or error
-    let _ = fs::remove_dir_all(&work_dir);
-    result
-}
+    #[tauri::command]
+    pub(crate) fn run_native_ffmpeg(request: NativeFfmpegRequest) -> Result<NativeFfmpegResult, String> {
+        let (ffmpeg_path_opt, _) = find_native_ffmpeg();
+        let ffmpeg_path = ffmpeg_path_opt
+            .ok_or_else(|| "Native ffmpeg executable not found on PATH.".to_string())?;
 
-#[tauri::command]
-pub fn read_agent_handoff(handoff_dir: String) -> Result<AgentHandoffPayload, String> {
-    let dir = PathBuf::from(handoff_dir.trim());
-    let pending_path = dir.join("pending.json");
-    let raw = fs::read_to_string(&pending_path)
-        .map_err(|e| format!("Could not read pending.json at {}: {e}", pending_path.display()))?;
-    let pending: AgentHandoffPending = serde_json::from_str(&raw)
-        .map_err(|e| format!("Invalid pending.json schema: {e}"))?;
+        let in_ext = validate_safe_extension(&request.input_ext)?;
+        let out_ext = validate_safe_extension(&request.output_ext)?;
+        validate_ffmpeg_args(&request.args)?;
 
-    let image_bytes = fs::read(&pending.image_path).ok();
-    Ok(AgentHandoffPayload {
-        handoff_dir: dir.to_string_lossy().to_string(),
-        pending,
-        image_bytes,
-    })
-}
+        let work_dir = unique_temp_dir();
+        fs::create_dir_all(&work_dir)
+            .map_err(|e| format!("Failed to create temp workspace: {e}"))?;
 
-#[tauri::command]
-pub fn complete_agent_handoff(
-    request: CompleteHandoffRequest,
-) -> Result<CompleteHandoffResponse, String> {
-    let dir = PathBuf::from(request.handoff_dir.trim());
-    fs::create_dir_all(&dir)
-        .map_err(|e| format!("Could not create handoff directory: {e}"))?;
+        let input_path = work_dir.join(format!("input.{in_ext}"));
+        let output_path = work_dir.join(format!("output.{out_ext}"));
 
-    let output_path = match (request.output_filename, request.output_bytes) {
-        (Some(name), Some(bytes)) => {
-            let safe_name = validate_safe_filename(&name)?;
-            let dest = dir.join(&safe_name);
-            fs::write(&dest, &bytes)
-                .map_err(|e| format!("Failed writing handoff output {safe_name}: {e}"))?;
-            Some(dest.to_string_lossy().to_string())
-        }
-        _ => None,
-    };
+        let result = (|| -> Result<NativeFfmpegResult, String> {
+            fs::write(&input_path, &request.input_bytes)
+                .map_err(|e| format!("Failed to stage input media: {e}"))?;
 
-    let completed_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs().to_string())
-        .unwrap_or_else(|_| "0".to_string());
+            let input_str = input_path.to_string_lossy().to_string();
+            let output_str = output_path.to_string_lossy().to_string();
 
-    let result_payload = AgentHandoffResult {
-        schema: "stator.handoff.result.v1".to_string(),
-        id: request.id,
-        status: "completed".to_string(),
-        output_path: output_path.clone(),
-        note: request.note,
-        completed_at,
-    };
+            let mut final_args: Vec<String> = vec!["-y".to_string(), "-hide_banner".to_string()];
+            let has_out_placeholder = request.args.iter().any(|a| a == OUTPUT_PLACEHOLDER);
+            for arg in &request.args {
+                if arg == INPUT_PLACEHOLDER {
+                    final_args.push(input_str.clone());
+                } else if arg == OUTPUT_PLACEHOLDER {
+                    final_args.push(output_str.clone());
+                } else {
+                    final_args.push(arg.clone());
+                }
+            }
+            if !has_out_placeholder {
+                final_args.push(output_str.clone());
+            }
 
-    let result_path = dir.join("result.json");
-    let json = serde_json::to_string_pretty(&result_payload)
-        .map_err(|e| format!("Failed serializing result.json: {e}"))?;
-    fs::write(&result_path, json)
-        .map_err(|e| format!("Failed writing result.json: {e}"))?;
+            let start = Instant::now();
+            let mut cmd = Command::new(&ffmpeg_path);
+            cmd.args(&final_args);
+            configure_hidden_command(&mut cmd);
 
-    Ok(CompleteHandoffResponse {
-        result_path: result_path.to_string_lossy().to_string(),
-        output_path,
-    })
+            let output = cmd
+                .output()
+                .map_err(|e| format!("Failed to invoke native ffmpeg: {e}"))?;
+            let elapsed_ms = start.elapsed().as_millis() as u64;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stderr_lines: Vec<&str> = stderr.lines().collect();
+            let start_idx = stderr_lines.len().saturating_sub(24);
+            let stderr_tail = stderr_lines[start_idx..].join("\n");
+
+            if !output.status.success() {
+                return Err(format!("Native ffmpeg exited with error: {stderr_tail}"));
+            }
+
+            let output_bytes = fs::read(&output_path)
+                .map_err(|e| format!("Failed to read native ffmpeg output: {e}"))?;
+
+            Ok(NativeFfmpegResult {
+                output_bytes,
+                elapsed_ms,
+                stderr_tail,
+            })
+        })();
+
+        // Always clean up temporary files regardless of success or error
+        let _ = fs::remove_dir_all(&work_dir);
+        result
+    }
+
+    #[tauri::command]
+    pub(crate) fn read_agent_handoff(handoff_dir: String) -> Result<AgentHandoffPayload, String> {
+        let dir = PathBuf::from(handoff_dir.trim());
+        let pending_path = dir.join("pending.json");
+        let raw = fs::read_to_string(&pending_path)
+            .map_err(|e| format!("Could not read pending.json at {}: {e}", pending_path.display()))?;
+        let pending: AgentHandoffPending = serde_json::from_str(&raw)
+            .map_err(|e| format!("Invalid pending.json schema: {e}"))?;
+
+        let image_bytes = fs::read(&pending.image_path).ok();
+        Ok(AgentHandoffPayload {
+            handoff_dir: dir.to_string_lossy().to_string(),
+            pending,
+            image_bytes,
+        })
+    }
+
+    #[tauri::command]
+    pub(crate) fn complete_agent_handoff(
+        request: CompleteHandoffRequest,
+    ) -> Result<CompleteHandoffResponse, String> {
+        let dir = PathBuf::from(request.handoff_dir.trim());
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("Could not create handoff directory: {e}"))?;
+
+        let output_path = match (request.output_filename, request.output_bytes) {
+            (Some(name), Some(bytes)) => {
+                let safe_name = validate_safe_filename(&name)?;
+                let dest = dir.join(&safe_name);
+                fs::write(&dest, &bytes)
+                    .map_err(|e| format!("Failed writing handoff output {safe_name}: {e}"))?;
+                Some(dest.to_string_lossy().to_string())
+            }
+            _ => None,
+        };
+
+        let completed_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs().to_string())
+            .unwrap_or_else(|_| "0".to_string());
+
+        let result_payload = AgentHandoffResult {
+            schema: "stator.handoff.result.v1".to_string(),
+            id: request.id,
+            status: "completed".to_string(),
+            output_path: output_path.clone(),
+            note: request.note,
+            completed_at,
+        };
+
+        let result_path = dir.join("result.json");
+        let json = serde_json::to_string_pretty(&result_payload)
+            .map_err(|e| format!("Failed serializing result.json: {e}"))?;
+        fs::write(&result_path, json)
+            .map_err(|e| format!("Failed writing result.json: {e}"))?;
+
+        Ok(CompleteHandoffResponse {
+            result_path: result_path.to_string_lossy().to_string(),
+            output_path,
+        })
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -394,11 +398,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
-            get_desktop_diagnostics,
-            write_batch_outputs,
-            run_native_ffmpeg,
-            read_agent_handoff,
-            complete_agent_handoff,
+            commands::get_desktop_diagnostics,
+            commands::write_batch_outputs,
+            commands::run_native_ffmpeg,
+            commands::read_agent_handoff,
+            commands::complete_agent_handoff,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Stator Desktop Studio");
