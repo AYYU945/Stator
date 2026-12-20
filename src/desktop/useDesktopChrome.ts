@@ -20,6 +20,7 @@ export interface UseDesktopChromeOptions {
   onDragOverChange: (dragging: boolean) => void;
   onPasteClipboardImage: (file: File) => void;
   onCopyActiveImage?: () => void;
+  onWindowRevealed?: () => void;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -34,14 +35,24 @@ export function useDesktopChrome(options: UseDesktopChromeOptions): void {
 
   // Show hidden-until-first-paint native window after React mounts, with guaranteed fallback.
   useEffect(() => {
+    let notified = false;
+    let notifyRaf = 0;
+    const notifyRevealed = () => {
+      if (notified) return;
+      notified = true;
+      notifyRaf = window.requestAnimationFrame(() => {
+        optsRef.current.onWindowRevealed?.();
+      });
+    };
     const raf = window.requestAnimationFrame(() => {
-      void showDesktopWindow();
+      void showDesktopWindow().finally(notifyRevealed);
     });
     const fallback = window.setTimeout(() => {
-      void showDesktopWindow();
+      void showDesktopWindow().finally(notifyRevealed);
     }, 600);
     return () => {
       window.cancelAnimationFrame(raf);
+      window.cancelAnimationFrame(notifyRaf);
       window.clearTimeout(fallback);
     };
   }, []);

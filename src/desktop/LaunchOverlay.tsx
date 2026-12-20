@@ -6,12 +6,14 @@ import { MOTION_EASE_OUT } from './motionTokens.ts';
 export interface LaunchOverlayProps {
   diagnostics: DesktopDiagnostics | null;
   agentsReady: boolean;
+  active?: boolean;
   onDismiss: () => void;
 }
 
 export const LaunchOverlay: React.FC<LaunchOverlayProps> = ({
   diagnostics,
   agentsReady,
+  active = true,
   onDismiss,
 }) => {
   useEffect(() => {
@@ -49,7 +51,7 @@ export const LaunchOverlay: React.FC<LaunchOverlayProps> = ({
       {/* Hairline horizontal scan sweep */}
       <motion.div
         initial={{ scaleX: 0, opacity: 0.9 }}
-        animate={{ scaleX: 1, opacity: [0.9, 0.9, 0] }}
+        animate={active ? { scaleX: 1, opacity: [0.9, 0.9, 0] } : { scaleX: 0, opacity: 0.9 }}
         transition={{ duration: 0.65, ease: MOTION_EASE_OUT }}
         style={{ transformOrigin: 'left center' }}
         className="pointer-events-none absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[var(--stator-border-control)]"
@@ -73,7 +75,7 @@ export const LaunchOverlay: React.FC<LaunchOverlayProps> = ({
               width="28"
               height="28"
               initial={{ pathLength: 0 }}
-              animate={{ pathLength: 1 }}
+              animate={{ pathLength: active ? 1 : 0 }}
               transition={{ duration: 0.42, ease: MOTION_EASE_OUT }}
             />
             <motion.line
@@ -82,8 +84,8 @@ export const LaunchOverlay: React.FC<LaunchOverlayProps> = ({
               x2="27"
               y2="20"
               initial={{ pathLength: 0 }}
-              animate={{ pathLength: 1 }}
-              transition={{ duration: 0.28, delay: 0.14, ease: MOTION_EASE_OUT }}
+              animate={{ pathLength: active ? 1 : 0 }}
+              transition={{ duration: 0.28, delay: active ? 0.14 : 0, ease: MOTION_EASE_OUT }}
             />
             <motion.rect
               x="16"
@@ -92,8 +94,8 @@ export const LaunchOverlay: React.FC<LaunchOverlayProps> = ({
               height="8"
               fill="currentColor"
               initial={{ scale: 0, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ duration: 0.2, delay: 0.26, ease: MOTION_EASE_OUT }}
+              animate={{ scale: active ? 1 : 0, opacity: active ? 1 : 0 }}
+              transition={{ duration: 0.2, delay: active ? 0.26 : 0, ease: MOTION_EASE_OUT }}
             />
           </svg>
         </div>
@@ -101,16 +103,16 @@ export const LaunchOverlay: React.FC<LaunchOverlayProps> = ({
         <div className="text-center space-y-1">
           <motion.div
             initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.24, delay: 0.08, ease: MOTION_EASE_OUT }}
+            animate={{ opacity: active ? 1 : 0, y: active ? 0 : 4 }}
+            transition={{ duration: 0.24, delay: active ? 0.08 : 0, ease: MOTION_EASE_OUT }}
             className="text-sm font-semibold tracking-tight"
           >
             Stator Desktop
           </motion.div>
           <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.2, delay: 0.16, ease: MOTION_EASE_OUT }}
+            animate={{ opacity: active ? 1 : 0 }}
+            transition={{ duration: 0.2, delay: active ? 0.16 : 0, ease: MOTION_EASE_OUT }}
             className="font-mono text-[10px] tabular-nums text-[var(--stator-fg-subtle)] space-y-0.5"
           >
             <div>{ffmpegLine}</div>

@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 * **Modal Backdrop Bleed & Contrast:** Strengthened Software Updates modal scrim and blur in Dark and Light modes so the checkerboard transparency stage does not bleed behind dialog text.
 * **Actionable Updater Error UX:** Displays a clear inline error banner with a working **Open Release Page** button (and a one-time manual upgrade note on minisign key mismatch errors for older `v2.1.1` builds).
+* **Launch Overlay Reveal Timing:** Waits for `showDesktopWindow()` (or the fallback reveal timer) plus one `requestAnimationFrame` before starting the SVG stroke-draw and `780ms` auto-dismiss timer so cold WebView2 launches do not burn the boot animation while hidden.
 
 ## [2.2.0] - 2026-12-20 - Desktop Workstation Overhaul
 

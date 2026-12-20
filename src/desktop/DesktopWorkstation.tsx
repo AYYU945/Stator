@@ -217,6 +217,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
 
   // Boot / Launch overlay state (instant skip if reduced motion).
   const [showLaunch, setShowLaunch] = useState(() => !shouldSkipLaunchOverlay());
+  const [windowRevealed, setWindowRevealed] = useState(() => shouldSkipLaunchOverlay());
   const [bootSettled, setBootSettled] = useState(() => shouldSkipLaunchOverlay());
   const [agentsReady, setAgentsReady] = useState(previewMode);
 
@@ -226,9 +227,9 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!showLaunch) return;
+    if (!showLaunch || !windowRevealed) return;
     return createLaunchAutoDismiss(dismissLaunch, MOTION_DURATION.launchTotalMs);
-  }, [dismissLaunch, showLaunch]);
+  }, [dismissLaunch, showLaunch, windowRevealed]);
 
   // Core workstation navigation & layout state.
   const [mode, setMode] = useState<WorkstationMode>('library');
@@ -1050,6 +1051,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     onDropLocalPaths: (paths) => void handleDropLocalPaths(paths),
     onDragOverChange: setDragOver,
     onPasteClipboardImage: handlePasteClipboardImage,
+    onWindowRevealed: () => setWindowRevealed(true),
   });
 
   // Resize drag handles with pointer capture & double-click reset.
@@ -3200,6 +3202,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
           <LaunchOverlay
             diagnostics={diagnostics}
             agentsReady={agentsReady}
+            active={windowRevealed}
             onDismiss={dismissLaunch}
           />
         )}
