@@ -327,6 +327,16 @@ fn find_native_ffmpeg() -> (Option<String>, Option<String>) {
                 }));
             }
         }
+        #[cfg(target_os = "macos")]
+        {
+            list.push(PathBuf::from("/opt/homebrew/bin/ffmpeg"));
+            list.push(PathBuf::from("/usr/local/bin/ffmpeg"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            list.push(PathBuf::from("/usr/bin/ffmpeg"));
+            list.push(PathBuf::from("/usr/local/bin/ffmpeg"));
+        }
         list
     };
 
@@ -534,15 +544,34 @@ fn is_pid_alive(pid: u32) -> bool {
     }
 }
 
-fn peek_exif_header(path: &Path, ext: &str) -> bool {
-    let Ok(mut file) = File::open(path) else {
-        return false;
-    };
-    let mut buf = vec![0u8; 65536];
-    let Ok(n) = file.read(&mut buf) else {
-        return false;
-    };
-    let slice = &buf[..n];
+fn build_local_entry(path: &Path) -> Option<LocalDirectoryEntry> {
+    if !path.is_file() {
+        return None;
+    }
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !SUPPORTED_LOCAL_EXTS.contains(&ext.as_str()) {
+        return None;
+    }
+    let meta = fs::metadata(path).ok()?;
+    let modified_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let name = path.file_name()?.to_string_lossy().to_string();
+    let has_exif_header = peek_exif_header(path, &ext);
+    Some(LocalDirectoryEntry {
+        path: path.to_string_lossy().to_string(),
+        name,
+        ext,
+        size_bytes: meta.len(),
+        modified_ms,
+        has_exif_header,
+    })
+}
+
+fn peek_exif_header_bytes(slice: &[u8], ext: &str) -> bool {
     match ext {
         "jpg" | "jpeg" => {
             if slice.len() < 4 || slice[0] != 0xFF || slice[1] != 0xD8 {
@@ -602,6 +631,140 @@ fn peek_exif_header(path: &Path, ext: &str) -> bool {
                 && slice.windows(4).any(|w| w == b"EXIF")
         }
         _ => false,
+    }
+}
+
+fn peek_exif_header(path: &Path, ext: &str) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut buf = vec![0u8; 65536];
+    let Ok(n) = file.read(&mut buf) else {
+        return false;
+    };
+    peek_exif_header_bytes(&buf[..n], ext)
+}
+
+/// Losslessly strips EXIF metadata segments/chunks from JPEG, PNG, and WebP bytes.
+pub fn strip_exif_bytes(input: &[u8], ext: &str) -> Result<Vec<u8>, String> {
+    match ext.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => {
+            if input.len() < 4 || input[0] != 0xFF || input[1] != 0xD8 {
+                return Err("Invalid JPEG header.".to_string());
+            }
+            let mut out = Vec::with_capacity(input.len());
+            out.extend_from_slice(&input[0..2]);
+            let mut i = 2usize;
+            while i < input.len() {
+                if input[i] != 0xFF || i + 1 >= input.len() {
+                    out.extend_from_slice(&input[i..]);
+                    break;
+                }
+                let marker = input[i + 1];
+                if marker == 0xDA || marker == 0xD9 {
+                    out.extend_from_slice(&input[i..]);
+                    break;
+                }
+                if marker == 0xD8 || (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+                    out.extend_from_slice(&input[i..i + 2]);
+                    i += 2;
+                    continue;
+                }
+                if i + 4 > input.len() {
+                    out.extend_from_slice(&input[i..]);
+                    break;
+                }
+                let seg_len = u16::from_be_bytes([input[i + 2], input[i + 3]]) as usize;
+                if seg_len < 2 || i + 2 + seg_len > input.len() {
+                    out.extend_from_slice(&input[i..]);
+                    break;
+                }
+                let is_exif = marker == 0xE1
+                    && i + 10 <= input.len()
+                    && &input[i + 4..i + 10] == b"Exif\0\0";
+                if !is_exif {
+                    out.extend_from_slice(&input[i..i + 2 + seg_len]);
+                }
+                i += 2 + seg_len;
+            }
+            Ok(out)
+        }
+        "png" => {
+            const PNG_SIG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+            if input.len() < 16 || !input.starts_with(PNG_SIG) {
+                return Err("Invalid PNG header.".to_string());
+            }
+            let mut out = Vec::with_capacity(input.len());
+            out.extend_from_slice(PNG_SIG);
+            let mut i = 8usize;
+            while i + 12 <= input.len() {
+                let len = u32::from_be_bytes([input[i], input[i + 1], input[i + 2], input[i + 3]]) as usize;
+                let Some(end) = i.checked_add(12).and_then(|v| v.checked_add(len)) else {
+                    out.extend_from_slice(&input[i..]);
+                    break;
+                };
+                if end > input.len() {
+                    out.extend_from_slice(&input[i..]);
+                    break;
+                }
+                let chunk_type = &input[i + 4..i + 8];
+                if chunk_type != b"eXIf" {
+                    out.extend_from_slice(&input[i..end]);
+                }
+                i = end;
+            }
+            Ok(out)
+        }
+        "webp" => {
+            if input.len() < 12 || &input[0..4] != b"RIFF" || &input[8..12] != b"WEBP" {
+                return Err("Invalid WebP header.".to_string());
+            }
+            let mut out = Vec::with_capacity(input.len());
+            out.extend_from_slice(&input[0..12]);
+            let mut i = 12usize;
+            while i + 8 <= input.len() {
+                let chunk_id = &input[i..i + 4];
+                let chunk_size = u32::from_le_bytes([
+                    input[i + 4],
+                    input[i + 5],
+                    input[i + 6],
+                    input[i + 7],
+                ]) as usize;
+                let padded = chunk_size + (chunk_size % 2);
+                let Some(end) = i.checked_add(8).and_then(|v| v.checked_add(padded)) else {
+                    out.extend_from_slice(&input[i..]);
+                    break;
+                };
+                if end > input.len() {
+                    out.extend_from_slice(&input[i..]);
+                    break;
+                }
+                if chunk_id != b"EXIF" {
+                    let start_pos = out.len();
+                    out.extend_from_slice(&input[i..end]);
+                    // Clear the VP8X EXIF metadata flag bit (0x08) when stripping EXIF chunks.
+                    if chunk_id == b"VP8X" && chunk_size >= 1 && start_pos + 8 < out.len() {
+                        out[start_pos + 8] &= !0x08;
+                    }
+                }
+                i = end;
+            }
+            if out.len() >= 12 {
+                let riff_size = (out.len() - 8) as u32;
+                out[4..8].copy_from_slice(&riff_size.to_le_bytes());
+            }
+            Ok(out)
+        }
+        other => Err(format!("EXIF stripping supports JPEG, PNG, and WebP (got .{other}).")),
+    }
+}
+
+fn allow_path_in_asset_scope(app: &AppHandle, path: &Path, is_dir: bool) {
+    let scope = app.asset_protocol_scope();
+    if is_dir {
+        let _ = scope.allow_directory(path, true);
+    } else {
+        let _ = scope.allow_file(path);
     }
 }
 
@@ -1331,50 +1494,112 @@ mod commands {
     }
 
     #[tauri::command]
-    pub(crate) fn read_local_directory(dir_path: String) -> Result<Vec<LocalDirectoryEntry>, String> {
+    pub(crate) fn read_local_directory(
+        app: AppHandle,
+        dir_path: String,
+    ) -> Result<Vec<LocalDirectoryEntry>, String> {
         let dir = validate_local_media_path(&dir_path, "dirPath")?;
         if !dir.is_dir() {
             return Err(format!("Directory does not exist: {}", dir.display()));
         }
+        allow_path_in_asset_scope(&app, &dir, true);
         let read = fs::read_dir(&dir)
             .map_err(|e| format!("Failed reading directory {}: {e}", dir.display()))?;
 
         let mut entries = Vec::new();
         for item in read.flatten() {
-            let path = item.path();
-            if !path.is_file() {
-                continue;
+            if let Some(entry) = build_local_entry(&item.path()) {
+                entries.push(entry);
             }
-            let Some(ext_raw) = path.extension().and_then(|e| e.to_str()) else {
-                continue;
-            };
-            let ext = ext_raw.to_ascii_lowercase();
-            if !SUPPORTED_LOCAL_EXTS.contains(&ext.as_str()) {
-                continue;
-            }
-            let Ok(meta) = item.metadata() else {
-                continue;
-            };
-            let modified_ms = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_millis() as u64)
-                .unwrap_or(0);
-            let name = item.file_name().to_string_lossy().to_string();
-            let has_exif_header = peek_exif_header(&path, &ext);
-            entries.push(LocalDirectoryEntry {
-                path: path.to_string_lossy().to_string(),
-                name,
-                ext,
-                size_bytes: meta.len(),
-                modified_ms,
-                has_exif_header,
-            });
         }
 
         entries.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
         Ok(entries)
+    }
+
+    #[tauri::command]
+    pub(crate) fn expand_local_paths(
+        app: AppHandle,
+        paths: Vec<String>,
+    ) -> Result<Vec<LocalDirectoryEntry>, String> {
+        const MAX_EXPANDED: usize = 500;
+        let mut entries = Vec::new();
+        let mut seen = HashSet::new();
+        for raw in paths {
+            let p = validate_local_media_path(&raw, "path")?;
+            if p.is_dir() {
+                allow_path_in_asset_scope(&app, &p, true);
+                if let Ok(read) = fs::read_dir(&p) {
+                    for item in read.flatten() {
+                        if entries.len() >= MAX_EXPANDED {
+                            break;
+                        }
+                        if let Some(entry) = build_local_entry(&item.path()) {
+                            if seen.insert(entry.path.clone()) {
+                                entries.push(entry);
+                            }
+                        }
+                    }
+                }
+            } else if p.is_file() {
+                allow_path_in_asset_scope(&app, &p, false);
+                if let Some(entry) = build_local_entry(&p) {
+                    if seen.insert(entry.path.clone()) {
+                        entries.push(entry);
+                    }
+                }
+            }
+            if entries.len() >= MAX_EXPANDED {
+                break;
+            }
+        }
+        entries.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+        Ok(entries)
+    }
+
+    #[tauri::command]
+    pub(crate) fn open_local_path(app: AppHandle, path: String) -> Result<(), String> {
+        let target = validate_local_media_path(&path, "path")?;
+        if !target.exists() {
+            return Err(format!("Path does not exist: {}", target.display()));
+        }
+        app.opener()
+            .open_path(target.to_string_lossy().to_string(), None::<&str>)
+            .map_err(|e| format!("Could not open item: {e}"))
+    }
+
+    #[tauri::command]
+    pub(crate) fn scrub_exif_file(path: String) -> Result<LocalDirectoryEntry, String> {
+        let target = validate_local_media_path(&path, "path")?;
+        if !target.is_file() {
+            return Err(format!("File does not exist: {}", target.display()));
+        }
+        let ext = target
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .ok_or_else(|| "File has no extension.".to_string())?;
+        let raw = fs::read(&target).map_err(|e| format!("Failed reading file: {e}"))?;
+        let cleaned = strip_exif_bytes(&raw, &ext)?;
+        if peek_exif_header_bytes(&cleaned, &ext) {
+            return Err("Residual EXIF header remained after scrub; original preserved.".to_string());
+        }
+        let tmp_name = format!(
+            ".{}.stator_clean.tmp",
+            target
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("media")
+        );
+        let tmp_path = target.with_file_name(tmp_name);
+        fs::write(&tmp_path, &cleaned)
+            .map_err(|e| format!("Failed writing scrubbed temp file: {e}"))?;
+        if let Err(err) = fs::rename(&tmp_path, &target) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("Failed replacing file atomically: {err}"));
+        }
+        build_local_entry(&target)
+            .ok_or_else(|| "Failed reading updated file metadata.".to_string())
     }
 
     #[tauri::command]
@@ -1644,10 +1869,22 @@ pub fn run() {
                 {
                     let _ = win.set_decorations(false);
                 }
+                #[cfg(windows)]
+                {
+                    let _ = win.set_shadow(true);
+                }
                 #[cfg(target_os = "macos")]
                 {
                     let _ = win.set_title_bar_style(tauri::TitleBarStyle::Overlay);
                 }
+                // Guaranteed fallback reveal so the app never stays hidden if frontend init fails.
+                let fallback_win = win.clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(2500));
+                    if !fallback_win.is_visible().unwrap_or(true) {
+                        let _ = fallback_win.show();
+                    }
+                });
             }
             Ok(())
         })
@@ -1658,6 +1895,9 @@ pub fn run() {
             commands::run_native_ffmpeg_path,
             commands::cancel_ffmpeg_job,
             commands::read_local_directory,
+            commands::expand_local_paths,
+            commands::open_local_path,
+            commands::scrub_exif_file,
             commands::reveal_in_folder,
             commands::get_agent_state_dir,
             commands::get_agent_activity,
@@ -1814,5 +2054,53 @@ model = "o4-mini"
         let rjson = serde_json::to_string(&res).unwrap();
         let rdec: AgentHandoffResult = serde_json::from_str(&rjson).unwrap();
         assert_eq!(rdec, res);
+    }
+
+    #[test]
+    fn strips_exif_from_jpeg_png_and_webp() {
+        // JPEG with APP1 Exif segment followed by SOS marker
+        let jpeg = vec![
+            0xFF, 0xD8,
+            0xFF, 0xE1, 0x00, 0x0A, b'E', b'x', b'i', b'f', 0x00, 0x00, 0x11, 0x22,
+            0xFF, 0xDA, 0x00, 0x02, 0xAA, 0xFF, 0xD9,
+        ];
+        assert!(peek_exif_header_bytes(&jpeg, "jpg"));
+        let clean_jpeg = strip_exif_bytes(&jpeg, "jpg").unwrap();
+        assert!(!peek_exif_header_bytes(&clean_jpeg, "jpg"));
+        assert_eq!(&clean_jpeg[0..4], &[0xFF, 0xD8, 0xFF, 0xDA]);
+
+        // PNG with eXIf chunk before IEND
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&4u32.to_be_bytes());
+        png.extend_from_slice(b"eXIf");
+        png.extend_from_slice(&[1, 2, 3, 4]);
+        png.extend_from_slice(&[0, 0, 0, 0]);
+        png.extend_from_slice(&0u32.to_be_bytes());
+        png.extend_from_slice(b"IEND");
+        png.extend_from_slice(&[0, 0, 0, 0]);
+        assert!(peek_exif_header_bytes(&png, "png"));
+        let clean_png = strip_exif_bytes(&png, "png").unwrap();
+        assert!(!peek_exif_header_bytes(&clean_png, "png"));
+        assert!(clean_png.windows(4).any(|w| w == b"IEND"));
+
+        // WebP with VP8X EXIF flag and EXIF chunk
+        let mut webp = Vec::new();
+        webp.extend_from_slice(b"RIFF");
+        webp.extend_from_slice(&0u32.to_le_bytes());
+        webp.extend_from_slice(b"WEBP");
+        webp.extend_from_slice(b"VP8X");
+        webp.extend_from_slice(&10u32.to_le_bytes());
+        webp.extend_from_slice(&[0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        webp.extend_from_slice(b"EXIF");
+        webp.extend_from_slice(&3u32.to_le_bytes());
+        webp.extend_from_slice(&[b'A', b'B', b'C', 0]);
+        let sz = (webp.len() - 8) as u32;
+        webp[4..8].copy_from_slice(&sz.to_le_bytes());
+        assert!(peek_exif_header_bytes(&webp, "webp"));
+        let clean_webp = strip_exif_bytes(&webp, "webp").unwrap();
+        assert!(!peek_exif_header_bytes(&clean_webp, "webp"));
+        assert_eq!(clean_webp[20] & 0x08, 0);
+        let new_riff_size = u32::from_le_bytes(clean_webp[4..8].try_into().unwrap()) as usize;
+        assert_eq!(new_riff_size, clean_webp.len() - 8);
     }
 }

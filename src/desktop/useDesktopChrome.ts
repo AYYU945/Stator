@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   isDesktopRuntime,
   readClipboardImageNative,
@@ -7,9 +7,17 @@ import {
 
 export interface UseDesktopChromeOptions {
   onOpenCommandPalette: () => void;
+  onOpenFiles: () => void;
+  onOpenFolder: () => void;
+  onOpenSettings: () => void;
+  onStartQueue: () => void;
+  onNavigateList: (direction: 'up' | 'down') => void;
+  onDeleteSelected: () => void;
+  onEscape: () => void;
   onToggleSidebars: () => void;
   onPeekOriginalChange: (peeking: boolean) => void;
   onDropLocalPaths: (paths: string[]) => void;
+  onDragOverChange: (dragging: boolean) => void;
   onPasteClipboardImage: (file: File) => void;
   onCopyActiveImage?: () => void;
 }
@@ -20,23 +28,25 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
-export function useDesktopChrome({
-  onOpenCommandPalette,
-  onToggleSidebars,
-  onPeekOriginalChange,
-  onDropLocalPaths,
-  onPasteClipboardImage,
-  onCopyActiveImage,
-}: UseDesktopChromeOptions): void {
-  // Show hidden-until-first-paint native window after React mounts
+export function useDesktopChrome(options: UseDesktopChromeOptions): void {
+  const optsRef = useRef(options);
+  optsRef.current = options;
+
+  // Show hidden-until-first-paint native window after React mounts, with guaranteed fallback.
   useEffect(() => {
     const raf = window.requestAnimationFrame(() => {
       void showDesktopWindow();
     });
-    return () => window.cancelAnimationFrame(raf);
+    const fallback = window.setTimeout(() => {
+      void showDesktopWindow();
+    }, 600);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(fallback);
+    };
   }, []);
 
-  // Lock overscroll / selection hygiene while Desktop Workstation is mounted
+  // Lock overscroll / selection hygiene while Desktop Workstation is mounted.
   useEffect(() => {
     const html = document.documentElement;
     const body = document.body;
@@ -54,60 +64,104 @@ export function useDesktopChrome({
     };
   }, []);
 
-  // Suppress default browser shortcuts & wire workstation keybindings
+  // Keyboard shortcuts wired through latest ref to avoid stale closures.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const opts = optsRef.current;
       const key = e.key.toLowerCase();
       const mod = e.ctrlKey || e.metaKey;
+      const editable = isEditableElement(e.target);
 
       if (key === 'f5' || (mod && (key === 'r' || key === 'p'))) {
         e.preventDefault();
         return;
       }
 
-      if (mod && key === 'k') {
-        e.preventDefault();
-        onOpenCommandPalette();
+      if (e.key === 'Escape') {
+        opts.onEscape();
         return;
       }
 
-      if (mod && key === 'v' && !isEditableElement(e.target)) {
+      if (mod && key === 'k') {
+        e.preventDefault();
+        opts.onOpenCommandPalette();
+        return;
+      }
+
+      if (mod && e.key === ',') {
+        e.preventDefault();
+        opts.onOpenSettings();
+        return;
+      }
+
+      if (mod && key === 'o') {
+        e.preventDefault();
+        if (e.shiftKey) opts.onOpenFolder();
+        else opts.onOpenFiles();
+        return;
+      }
+
+      if (mod && e.key === 'Enter') {
+        e.preventDefault();
+        opts.onStartQueue();
+        return;
+      }
+
+      if (mod && key === 'v' && !editable) {
         if (isDesktopRuntime()) {
           e.preventDefault();
           void readClipboardImageNative().then((file) => {
-            if (file) onPasteClipboardImage(file);
+            if (file) opts.onPasteClipboardImage(file);
           });
         }
         return;
       }
 
-      if (mod && key === 'c' && !isEditableElement(e.target) && onCopyActiveImage) {
+      if (mod && key === 'c' && !editable && opts.onCopyActiveImage) {
         const sel = window.getSelection()?.toString();
         if (!sel) {
-          onCopyActiveImage();
+          opts.onCopyActiveImage();
         }
         return;
       }
 
-      if (e.key === 'Tab' && !mod && !e.altKey && !isEditableElement(e.target)) {
+      if (!mod && !e.altKey && !editable) {
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          opts.onNavigateList('up');
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          opts.onNavigateList('down');
+          return;
+        }
+        if (e.key === 'Delete') {
+          e.preventDefault();
+          opts.onDeleteSelected();
+          return;
+        }
+      }
+
+      if (e.key === 'Tab' && !mod && !e.altKey && !editable) {
         if (!(e.target instanceof HTMLButtonElement)) {
           e.preventDefault();
-          onToggleSidebars();
+          opts.onToggleSidebars();
         }
         return;
       }
 
-      if (e.code === 'Space' && !e.repeat && !mod && !isEditableElement(e.target)) {
-        if (!(e.target instanceof HTMLButtonElement)) {
+      if (e.code === 'Space' && !e.repeat && !mod && !editable) {
+        if (!(e.target instanceof HTMLButtonElement) && !(e.target instanceof HTMLVideoElement)) {
           e.preventDefault();
-          onPeekOriginalChange(true);
+          opts.onPeekOriginalChange(true);
         }
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
-        onPeekOriginalChange(false);
+        optsRef.current.onPeekOriginalChange(false);
       }
     };
 
@@ -118,12 +172,15 @@ export function useDesktopChrome({
         const img = Array.from(files).find((f) => f.type.startsWith('image/'));
         if (img) {
           e.preventDefault();
-          onPasteClipboardImage(img);
+          optsRef.current.onPasteClipboardImage(img);
         }
       }
     };
 
-    const onWindowBlur = () => onPeekOriginalChange(false);
+    const onWindowBlur = () => {
+      optsRef.current.onPeekOriginalChange(false);
+      optsRef.current.onDragOverChange(false);
+    };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -135,15 +192,9 @@ export function useDesktopChrome({
       window.removeEventListener('paste', onPaste);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [
-    onOpenCommandPalette,
-    onToggleSidebars,
-    onPeekOriginalChange,
-    onPasteClipboardImage,
-    onCopyActiveImage,
-  ]);
+  }, []);
 
-  // Native Tauri drag/drop for zero-copy local paths
+  // Native Tauri drag/drop for zero-copy local paths + visual drag-over reticle state.
   useEffect(() => {
     if (!isDesktopRuntime()) return;
     let active = true;
@@ -151,17 +202,24 @@ export function useDesktopChrome({
 
     void (async () => {
       try {
-        const { getCurrentWebview } = await import('@tauri-apps/api/webview');
-        const fn = await getCurrentWebview().onDragDropEvent((event) => {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        const fn = await getCurrentWindow().onDragDropEvent((event) => {
           if (!active) return;
-          if (event.payload.type === 'drop' && event.payload.paths.length > 0) {
-            onDropLocalPaths(event.payload.paths);
+          if (event.payload.type === 'enter' || event.payload.type === 'over') {
+            optsRef.current.onDragOverChange(true);
+          } else if (event.payload.type === 'leave') {
+            optsRef.current.onDragOverChange(false);
+          } else if (event.payload.type === 'drop') {
+            optsRef.current.onDragOverChange(false);
+            if (event.payload.paths.length > 0) {
+              optsRef.current.onDropLocalPaths(event.payload.paths);
+            }
           }
         });
         if (active) unlisten = fn;
         else fn();
       } catch {
-        // Ignore if webview API unavailable
+        // Ignore if window API unavailable in non-Tauri environments
       }
     })();
 
@@ -169,5 +227,5 @@ export function useDesktopChrome({
       active = false;
       if (unlisten) unlisten();
     };
-  }, [onDropLocalPaths]);
+  }, []);
 }

@@ -5,6 +5,81 @@ import type {
   McpClientStatus,
 } from '../lib/runtimeAdapter.ts';
 
+function encodeSvgDataUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+// Inline architectural monochrome frames for localhost preview mode (zero network egress).
+export const PREVIEW_SAMPLE_BEFORE_URL = encodeSvgDataUrl(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+    <defs>
+      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#1e1e23"/>
+        <stop offset="55%" stop-color="#111114"/>
+        <stop offset="100%" stop-color="#09090b"/>
+      </linearGradient>
+      <linearGradient id="slab" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#3f3f46"/>
+        <stop offset="100%" stop-color="#18181b"/>
+      </linearGradient>
+    </defs>
+    <rect width="1280" height="720" fill="url(#bg)"/>
+    <g stroke="rgba(255,255,255,0.06)" stroke-width="1">
+      <line x1="160" y1="0" x2="160" y2="720"/>
+      <line x1="320" y1="0" x2="320" y2="720"/>
+      <line x1="640" y1="0" x2="640" y2="720"/>
+      <line x1="960" y1="0" x2="960" y2="720"/>
+      <line x1="1120" y1="0" x2="1120" y2="720"/>
+      <line x1="0" y1="180" x2="1280" y2="180"/>
+      <line x1="0" y1="360" x2="1280" y2="360"/>
+      <line x1="0" y1="540" x2="1280" y2="540"/>
+    </g>
+    <rect x="290" y="160" width="700" height="400" fill="url(#slab)" stroke="rgba(255,255,255,0.18)" stroke-width="2"/>
+    <rect x="330" y="200" width="280" height="320" fill="#27272a" stroke="rgba(255,255,255,0.12)"/>
+    <circle cx="790" cy="360" r="118" fill="#18181b" stroke="rgba(255,255,255,0.28)" stroke-width="2"/>
+    <circle cx="790" cy="360" r="68" fill="#27272a" stroke="rgba(255,255,255,0.16)" stroke-width="1.5"/>
+    <line x1="290" y1="160" x2="990" y2="160" stroke="rgba(255,255,255,0.45)" stroke-width="2"/>
+    <text x="64" y="668" fill="#a1a1aa" font-family="monospace" font-size="22" letter-spacing="2">SOURCE  RAW PNG  1.84 MB</text>
+    <text x="358" y="246" fill="#d4d4d8" font-family="monospace" font-size="20">EXIF: GPS / CAM</text>
+    <text x="358" y="280" fill="#71717a" font-family="monospace" font-size="16">1280 x 720  RGBA</text>
+  </svg>`
+);
+
+export const PREVIEW_SAMPLE_AFTER_URL = encodeSvgDataUrl(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+    <defs>
+      <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#222228"/>
+        <stop offset="55%" stop-color="#121216"/>
+        <stop offset="100%" stop-color="#09090b"/>
+      </linearGradient>
+      <linearGradient id="slab2" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#52525b"/>
+        <stop offset="100%" stop-color="#18181b"/>
+      </linearGradient>
+    </defs>
+    <rect width="1280" height="720" fill="url(#bg2)"/>
+    <g stroke="rgba(255,255,255,0.08)" stroke-width="1">
+      <line x1="160" y1="0" x2="160" y2="720"/>
+      <line x1="320" y1="0" x2="320" y2="720"/>
+      <line x1="640" y1="0" x2="640" y2="720"/>
+      <line x1="960" y1="0" x2="960" y2="720"/>
+      <line x1="1120" y1="0" x2="1120" y2="720"/>
+      <line x1="0" y1="180" x2="1280" y2="180"/>
+      <line x1="0" y1="360" x2="1280" y2="360"/>
+      <line x1="0" y1="540" x2="1280" y2="540"/>
+    </g>
+    <rect x="290" y="160" width="700" height="400" fill="url(#slab2)" stroke="rgba(255,255,255,0.34)" stroke-width="2"/>
+    <rect x="330" y="200" width="280" height="320" fill="#2f2f35" stroke="rgba(255,255,255,0.22)"/>
+    <circle cx="790" cy="360" r="118" fill="#18181b" stroke="rgba(255,255,255,0.5)" stroke-width="2"/>
+    <circle cx="790" cy="360" r="68" fill="#323238" stroke="rgba(255,255,255,0.28)" stroke-width="1.5"/>
+    <line x1="290" y1="160" x2="990" y2="160" stroke="rgba(255,255,255,0.72)" stroke-width="2"/>
+    <text x="1216" y="668" text-anchor="end" fill="#f4f4f5" font-family="monospace" font-size="22" letter-spacing="2">OUTPUT  AVIF  298 KB  (-84%)</text>
+    <text x="922" y="246" text-anchor="end" fill="#70b589" font-family="monospace" font-size="20">EXIF: STRIPPED</text>
+    <text x="922" y="280" text-anchor="end" fill="#a1a1aa" font-family="monospace" font-size="16">1280 x 720  CLEAN</text>
+  </svg>`
+);
+
 export const PREVIEW_DIAGNOSTICS: DesktopDiagnostics = {
   platform: 'windows',
   arch: 'x86_64',

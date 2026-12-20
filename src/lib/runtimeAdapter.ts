@@ -355,6 +355,42 @@ export async function readLocalDirectory(dirPath: string): Promise<LocalDirector
   return invokeDesktop<LocalDirectoryEntry[]>('read_local_directory', { dirPath });
 }
 
+export async function expandLocalPaths(paths: string[]): Promise<LocalDirectoryEntry[]> {
+  if (!isDesktopRuntime()) return [];
+  return invokeDesktop<LocalDirectoryEntry[]>('expand_local_paths', { paths });
+}
+
+export async function openLocalPath(path: string): Promise<void> {
+  if (!isDesktopRuntime()) return;
+  await invokeDesktop<void>('open_local_path', { path });
+}
+
+export async function scrubExifFile(path: string): Promise<LocalDirectoryEntry> {
+  return invokeDesktop<LocalDirectoryEntry>('scrub_exif_file', { path });
+}
+
+export async function pickMediaFiles(title = 'Select Media Files'): Promise<string[]> {
+  if (!isDesktopRuntime()) return [];
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const picked = (await open({
+    directory: false,
+    multiple: true,
+    title,
+    filters: [
+      {
+        name: 'Media',
+        extensions: [
+          'png', 'jpg', 'jpeg', 'webp', 'avif', 'heic', 'heif', 'gif', 'svg', 'bmp', 'tiff', 'tif',
+          'mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v',
+        ],
+      },
+    ],
+  })) as unknown;
+  if (Array.isArray(picked)) return picked.filter((p): p is string => typeof p === 'string' && Boolean(p.trim()));
+  if (typeof picked === 'string' && picked.trim()) return [picked];
+  return [];
+}
+
 export async function revealInFolder(path: string): Promise<void> {
   if (!isDesktopRuntime()) return;
   try {
