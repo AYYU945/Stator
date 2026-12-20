@@ -258,6 +258,20 @@ pub fn validate_safe_extension(ext: &str) -> Result<String, String> {
     Ok(clean)
 }
 
+fn validate_https_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with("https://") {
+        return Err("Only https:// URLs are allowed.".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("URL contains invalid whitespace or control characters.".to_string());
+    }
+    if trimmed.len() <= "https://".len() {
+        return Err("URL cannot be empty.".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
 fn validate_local_media_path(raw: &str, label: &str) -> Result<PathBuf, String> {
     const BLOCKED_PROTOCOLS: &[&str] = &[
         "http://", "https://", "ftp://", "file:", "pipe:", "concat:", "subfile:",
@@ -1569,6 +1583,14 @@ mod commands {
     }
 
     #[tauri::command]
+    pub(crate) fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+        let safe_url = validate_https_url(&url)?;
+        app.opener()
+            .open_url(safe_url, None::<&str>)
+            .map_err(|e| format!("Could not open URL: {e}"))
+    }
+
+    #[tauri::command]
     pub(crate) fn scrub_exif_file(path: String) -> Result<LocalDirectoryEntry, String> {
         let target = validate_local_media_path(&path, "path")?;
         if !target.is_file() {
@@ -1897,6 +1919,7 @@ pub fn run() {
             commands::read_local_directory,
             commands::expand_local_paths,
             commands::open_local_path,
+            commands::open_external_url,
             commands::scrub_exif_file,
             commands::reveal_in_folder,
             commands::get_agent_state_dir,
@@ -1926,6 +1949,18 @@ mod tests {
             validate_safe_filename("hero_clean.webp").unwrap(),
             "hero_clean.webp"
         );
+    }
+
+    #[test]
+    fn validates_https_external_urls() {
+        assert_eq!(
+            validate_https_url("https://github.com/AYYU945/Stator/releases/latest").unwrap(),
+            "https://github.com/AYYU945/Stator/releases/latest"
+        );
+        assert!(validate_https_url("javascript:alert(1)").is_err());
+        assert!(validate_https_url("http://example.com").is_err());
+        assert!(validate_https_url("https://example.com/a b").is_err());
+        assert!(validate_https_url("https://").is_err());
     }
 
     #[test]

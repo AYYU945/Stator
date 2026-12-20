@@ -365,6 +365,26 @@ export async function openLocalPath(path: string): Promise<void> {
   await invokeDesktop<void>('open_local_path', { path });
 }
 
+export function isSafeHttpsUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('https://') || trimmed.length <= 'https://'.length) return false;
+  return !/[\s\u0000-\u001F\u007F]/.test(trimmed);
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!isSafeHttpsUrl(trimmed)) {
+    throw new Error('Only valid https:// URLs can be opened externally.');
+  }
+  if (isDesktopRuntime()) {
+    await invokeDesktop<void>('open_external_url', { url: trimmed });
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    window.open(trimmed, '_blank', 'noopener,noreferrer');
+  }
+}
+
 export async function scrubExifFile(path: string): Promise<LocalDirectoryEntry> {
   return invokeDesktop<LocalDirectoryEntry>('scrub_exif_file', { path });
 }

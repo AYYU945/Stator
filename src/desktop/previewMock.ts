@@ -352,3 +352,19 @@ export const PREVIEW_EXPORT_HISTORY: PreviewExportHistoryItem[] = [
     timestamp: '18:19:02',
   },
 ];
+
+export const PREVIEW_RELEASE_NOTES_MARKDOWN = `### What's Changed
+
+- **Software Updates Modal:** Added a safe Markdown release notes renderer with clean links, code chips, and stronger backdrop contrast over the checkerboard stage.
+- **Updater Error UX:** Shows actionable inline diagnostics with a direct **Open Release Page** button if signature verification or download fails.
+- **Full Changelog:** See [CHANGELOG.md](https://github.com/AYYU945/Stator/blob/main/CHANGELOG.md) for the complete history.
+
+### Install & Unsigned Build Notes
+
+- **Windows (WinGet, pending catalog merge):** \`winget install AYYU945.Stator\`
+- **Windows SmartScreen:** Verify the installer checksum with \`Get-FileHash <file> -Algorithm SHA256\` and choose **More info -> Run anyway**.
+- **macOS Gatekeeper:** Run \`xattr -cr /Applications/Stator.app\` if prompted on an unsigned build.
+- **Linux:** Run \`chmod +x Stator_*.AppImage\` or \`sudo apt install ./Stator_*_amd64.deb\`.`;
+
+export const PREVIEW_UPDATE_ERROR =
+  'Signature verification failed for latest.json (minisign key mismatch: expected BAFD3C3D43D687E4).';

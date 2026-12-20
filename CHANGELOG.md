@@ -4,6 +4,26 @@ All notable changes to Stator will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.1] - 2026-12-20 - Updater Modal Polish & Safe Release Notes Renderer
+
+### Added
+* **Safe Release Notes Renderer (`ReleaseNotesView.tsx`):** Pure-React Markdown parser rendering `##`/`###` headings, bullet lists, `**bold**`, inline `` `code` `` chips, and clickable label-only `https://` links without `dangerouslySetInnerHTML`, external dependencies, or raw URL wrapping. Non-`https:` links render safely as plain text.
+* **Validated External Link Handler (`open_external_url`):** Least-privilege Tauri command restricting external browser opens strictly to valid `https://` URLs.
+* **Automated Release Highlights:** `.github/workflows/release-desktop.yml` now extracts the matching version section from `CHANGELOG.md` and places **What's Changed** above the fold ahead of **Install & Unsigned Build Notes**.
+
+### Fixed
+* **Modal Backdrop Bleed & Contrast:** Strengthened Software Updates modal scrim and blur in Dark and Light modes so the checkerboard transparency stage does not bleed behind dialog text.
+* **Actionable Updater Error UX:** Displays a clear inline error banner with a working **Open Release Page** button (and a one-time manual upgrade note on minisign key mismatch errors for older `v2.1.1` builds).
+
+## [2.2.0] - 2026-12-20 - Desktop Workstation Overhaul
+
+### Added
+* **Motion System & Launch Sequence:** Added `LaunchOverlay.tsx`, `motionTokens.ts`, shared `layoutId` indicators, `AnimatePresence` transitions, and reduced-motion skipping.
+* **Interactive Media Stage & Presets:** Added `MediaStage.tsx` (split compare, Fit/100%/zoom-pan, checkerboard, metadata strip with pure-Rust lossless `scrub_exif_file`), 6 built-in presets, custom preset persistence, expandable live FFmpeg Command Inspector, queue reorder/search/actions, persisted History table, resizable splitters, and full keyboard shortcuts.
+
+### Fixed
+* Enabled Tauri `protocol-asset` with dynamic `asset_protocol_scope()` grants, added Windows frameless window shadow and 2.5s reveal fallback, added macOS/Linux FFmpeg lookup fallbacks, and fixed stale closures, cancel-vs-fail races, modal `Escape` handling, and unhandled IPC promises.
+
 ## [2.1.1] - 2026-12-18 - Manual Signed In-App Desktop Updater
 
 ### Added

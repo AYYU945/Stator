@@ -59,6 +59,7 @@ import {
   installDesktopUpdate,
   isDesktopRuntime,
   isMacDesktop,
+  openExternalUrl,
   openLocalPath,
   pickExportDirectory,
   pickMediaFiles,
@@ -74,6 +75,7 @@ import { useDesktopChrome } from './useDesktopChrome.ts';
 import { AgentsControlPanel } from './AgentsControlPanel.tsx';
 import { LaunchOverlay } from './LaunchOverlay.tsx';
 import { MediaStage, type StageViewMode } from './MediaStage.tsx';
+import { ReleaseNotesView } from './ReleaseNotesView.tsx';
 import {
   CUSTOM_PRESETS_STORAGE_KEY,
   EXPORT_HISTORY_STORAGE_KEY,
@@ -104,8 +106,10 @@ import {
   PREVIEW_LIBRARY_DIR,
   PREVIEW_LIBRARY_FILES,
   PREVIEW_MCP_CLIENTS,
+  PREVIEW_RELEASE_NOTES_MARKDOWN,
   PREVIEW_SAMPLE_AFTER_URL,
   PREVIEW_SAMPLE_BEFORE_URL,
+  PREVIEW_UPDATE_ERROR,
   type PreviewExportHistoryItem,
 } from './previewMock.ts';
 import { BgRemoverTab } from '../components/design-lab/BgRemoverTab.tsx';
@@ -1175,12 +1179,45 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     return list;
   }, [diagnostics]);
 
+  const openExternalSafe = useCallback(
+    async (url: string) => {
+      try {
+        await openExternalUrl(url);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not open external URL', 'error');
+      }
+    },
+    [showToast]
+  );
+
   const handleCheckUpdates = useCallback(async () => {
     setUpdaterOpen(true);
     setUpdateError(null);
     setUpdateProgress(null);
     setUpdateState('checking');
     if (previewMode) {
+      let updatePreview: string | null = null;
+      try {
+        updatePreview = new URLSearchParams(window.location.search).get('statorUpdatePreview');
+      } catch {
+        updatePreview = null;
+      }
+      if (updatePreview === 'available') {
+        setUpdateInfo({
+          available: true,
+          version: '2.2.1',
+          currentVersion: diagnostics?.appVersion ?? '2.2.0',
+          body: PREVIEW_RELEASE_NOTES_MARKDOWN,
+          date: '2026-12-20',
+        });
+        setUpdateState('available');
+        return;
+      }
+      if (updatePreview === 'error') {
+        setUpdateError(PREVIEW_UPDATE_ERROR);
+        setUpdateState('error');
+        return;
+      }
       setUpdateInfo({
         available: false,
         version: null,
@@ -2970,27 +3007,30 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.14 }}
-            className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+            transition={{ duration: 0.16, ease: MOTION_EASE_OUT }}
+            className="fixed inset-0 z-50 bg-[#09090B]/70 backdrop-blur-[6px] flex items-center justify-center p-4"
             onClick={() => {
               if (updateState !== 'downloading') setUpdaterOpen(false);
             }}
           >
             <motion.div
               role="dialog"
+              aria-modal="true"
               aria-label="Software Updates"
-              initial={{ opacity: 0, scale: 0.97, y: 4 }}
+              initial={{ opacity: 0, scale: 0.97, y: 6 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.97, y: 4 }}
               transition={MOTION_SPRING_PANEL}
               onClick={(e) => e.stopPropagation()}
-              className="w-[420px] max-w-[92vw] border border-[var(--stator-border-strong)] bg-[var(--stator-surface)] stator-modal-sheet p-4 space-y-3"
+              className="w-[520px] max-w-[92vw] border border-[var(--stator-border-strong)] bg-[var(--stator-surface)] stator-modal-sheet p-5 space-y-4"
             >
-              <div className="flex items-center justify-between border-b border-[var(--stator-border)] pb-2">
+              <div className="flex items-start justify-between border-b border-[var(--stator-border)] pb-3">
                 <div>
-                  <h2 className="text-xs font-semibold text-[var(--stator-fg)]">Settings &amp; Updates</h2>
+                  <h2 className="text-[13px] font-semibold tracking-tight text-[var(--stator-fg)]">
+                    Software Updates
+                  </h2>
                   <p className="font-mono text-[10px] text-[var(--stator-fg-subtle)] mt-0.5 tabular-nums">
-                    Current version: v{diagnostics?.appVersion ?? '2.2.0'}
+                    Installed version: v{diagnostics?.appVersion ?? '2.2.0'}
                   </p>
                 </div>
                 <button
@@ -3004,33 +3044,46 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                 </button>
               </div>
 
-              <div className="text-xs text-[var(--stator-fg-muted)] space-y-2">
+              <div className="text-xs text-[var(--stator-fg-muted)] space-y-3">
                 {updateState === 'idle' && (
-                  <p>Updates are manual only. Stator never checks in the background.</p>
-                )}
-                {updateState === 'checking' && (
-                  <p className="font-mono text-[11px]">Checking signed release feed...</p>
-                )}
-                {updateState === 'up-to-date' && (
-                  <p className="text-[var(--stator-success)] font-medium">
-                    Up to date (v{diagnostics?.appVersion ?? '2.2.0'}).
+                  <p className="leading-relaxed">
+                    Updates are manual only. Stator never checks in the background.
                   </p>
                 )}
+                {updateState === 'checking' && (
+                  <p className="font-mono text-[11px] tabular-nums">Checking signed release feed...</p>
+                )}
+                {updateState === 'up-to-date' && (
+                  <div className="flex items-center gap-2 border border-[var(--stator-success)]/35 bg-[var(--stator-success-soft)] px-3 py-2 text-[var(--stator-success)] font-medium">
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                    <span className="tabular-nums">
+                      Up to date (v{diagnostics?.appVersion ?? '2.2.0'}).
+                    </span>
+                  </div>
+                )}
                 {updateState === 'available' && updateInfo && (
-                  <div className="space-y-2">
-                    <p className="text-[var(--stator-fg)] font-medium">
-                      Update available: v{updateInfo.version}
-                    </p>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[var(--stator-fg)] font-semibold tabular-nums">
+                        Update available: v{updateInfo.version}
+                      </p>
+                      {updateInfo.date && (
+                        <span className="font-mono text-[10px] text-[var(--stator-fg-subtle)] tabular-nums">
+                          {updateInfo.date.slice(0, 10)}
+                        </span>
+                      )}
+                    </div>
                     {updateInfo.body && (
-                      <pre className="max-h-36 overflow-auto border border-[var(--stator-border)] bg-[var(--stator-canvas)] p-2 font-mono text-[10px] whitespace-pre-wrap text-[var(--stator-fg-muted)]">
-                        {updateInfo.body}
-                      </pre>
+                      <ReleaseNotesView
+                        markdown={updateInfo.body}
+                        onOpenUrl={(url) => void openExternalSafe(url)}
+                      />
                     )}
                   </div>
                 )}
                 {updateState === 'downloading' && (
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between font-mono text-[10px] tabular-nums">
+                  <div className="space-y-2 py-1">
+                    <div className="flex justify-between font-mono text-[10px] tabular-nums text-[var(--stator-fg)]">
                       <span>
                         {updateProgress?.phase === 'installing'
                           ? 'Installing verified update...'
@@ -3042,27 +3095,55 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                           : formatBytesCompact(updateProgress?.downloadedBytes ?? 0)}
                       </span>
                     </div>
-                    <div className="h-1.5 bg-[var(--stator-surface-2)] overflow-hidden">
+                    <div className="relative h-1.5 bg-[var(--stator-surface-2)] overflow-hidden">
                       <div
-                        className="h-full bg-[var(--stator-fg)] transition-[width] duration-150"
+                        className="relative h-full bg-[var(--stator-fg)] stator-progress-shimmer transition-[width] duration-150"
                         style={{ width: `${clamp(updateProgress?.percent ?? 15, 0, 100)}%` }}
                       />
                     </div>
                   </div>
                 )}
                 {updateState === 'error' && updateError && (
-                  <div className="border border-[var(--stator-danger)]/35 bg-[var(--stator-danger-soft)] p-2 font-mono text-[10px] text-[var(--stator-danger)] break-words">
-                    {updateError}
+                  <div
+                    role="alert"
+                    className="border border-[var(--stator-danger)]/40 bg-[var(--stator-danger-soft)] p-3 space-y-2"
+                  >
+                    <div className="flex items-start gap-2 text-[var(--stator-danger)]">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div className="min-w-0 space-y-1">
+                        <div className="text-xs font-semibold">Update could not be completed</div>
+                        <div className="font-mono text-[10px] break-words leading-relaxed opacity-95">
+                          {updateError}
+                        </div>
+                        {/signature|minisign|verify|public\s*key|invalid\s*key/i.test(updateError) && (
+                          <div className="text-[11px] text-[var(--stator-fg-muted)] pt-1 leading-relaxed">
+                            Older v2.1.1 builds use a retired signing key (B52A6A32C602D165). Download the latest installer once from the release page to move onto key BAFD3C3D43D687E4 for future in-app updates.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void openExternalSafe('https://github.com/AYYU945/Stator/releases/latest')
+                        }
+                        className="inline-flex items-center gap-1.5 border border-[var(--stator-border-control)] bg-[var(--stator-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--stator-fg)] rounded-sm cursor-pointer hover:bg-[var(--stator-surface-2)]"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Open Release Page
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--stator-border)]">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--stator-border)]">
                 <button
                   type="button"
                   disabled={updateState === 'checking' || updateState === 'downloading'}
                   onClick={() => void handleCheckUpdates()}
-                  className="border border-[var(--stator-border-control)] bg-[var(--stator-surface)] px-2.5 py-1 text-xs text-[var(--stator-fg)] rounded-sm cursor-pointer hover:bg-[var(--stator-surface-2)] disabled:opacity-50"
+                  className="border border-[var(--stator-border-control)] bg-[var(--stator-surface)] px-3 py-1.5 text-xs text-[var(--stator-fg)] rounded-sm cursor-pointer hover:bg-[var(--stator-surface-2)] disabled:opacity-50"
                 >
                   Check for Updates
                 </button>
@@ -3070,7 +3151,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleInstallUpdate()}
-                    className="border border-[var(--stator-cta-bg)] bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] px-2.5 py-1 text-xs font-medium rounded-sm cursor-pointer hover:opacity-90"
+                    className="border border-[var(--stator-cta-bg)] bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] px-3 py-1.5 text-xs font-medium rounded-sm cursor-pointer hover:opacity-90"
                   >
                     Install &amp; Restart
                   </button>

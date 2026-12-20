@@ -59,6 +59,27 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Extract release notes from CHANGELOG.md
+        id: changelog
+        shell: bash
+        run: |
+          VER="$(node -p "require('./package.json').version")"
+          NOTES="$(awk -v v="$VER" '
+            $0 ~ "^## \\[" v "\\]" { inside=1; next }
+            inside && /^## \[/ { exit }
+            inside { print }
+          ' CHANGELOG.md)"
+          if [ -z "$NOTES" ]; then
+            NOTES="See [CHANGELOG.md](https://github.com/AYYU945/Stator/blob/main/CHANGELOG.md) for full release notes."
+          else
+            NOTES="$NOTES"$'\n\nFull history: [CHANGELOG.md](https://github.com/AYYU945/Stator/blob/main/CHANGELOG.md)'
+          fi
+          {
+            echo "notes<<STATOR_NOTES_EOF"
+            echo "$NOTES"
+            echo "STATOR_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build and publish Tauri Desktop installers
         uses: tauri-apps/tauri-action@v1
         env:
@@ -69,11 +90,13 @@ jobs:
           tagName: v__VERSION__
           releaseName: 'Stator v__VERSION__'
           releaseBody: |
-            See [CHANGELOG.md](https://github.com/AYYU945/Stator/blob/main/CHANGELOG.md) for release notes.
+            ### What's Changed
+
+            ${{ steps.changelog.outputs.notes }}
 
             ### Install & Unsigned Build Notes
 
-            - **Windows (WinGet, pending catalog merge):** `winget install AYYU945.Stator`
+            - **Windows (WinGet, pending catalog merge):** `winget install AYYU945.Stator` (submission PR `#511730` pending)
             - **Windows SmartScreen Note:** Stator's `.exe` and `.msi` installers are built directly from public source code on GitHub Actions and are currently unsigned (no paid Authenticode certificate yet). Windows Defender SmartScreen may display **"Windows protected your PC / Unknown publisher"** as a false positive on new hashes. Verify the SHA-256 checksum with `Get-FileHash <file> -Algorithm SHA256` and choose **More info -> Run anyway**.
             - **macOS Gatekeeper:** If Gatekeeper prompts on an unsigned build, run `xattr -cr /Applications/Stator.app`.
             - **Linux:** For `.AppImage` run `chmod +x Stator_*.AppImage`; for `.deb` run `sudo apt install ./Stator_*_amd64.deb`.
