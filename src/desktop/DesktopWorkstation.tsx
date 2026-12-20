@@ -1184,7 +1184,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
       setUpdateInfo({
         available: false,
         version: null,
-        currentVersion: diagnostics?.appVersion ?? '2.1.1',
+        currentVersion: diagnostics?.appVersion ?? '2.2.0',
         body: null,
         date: null,
       });
@@ -1405,7 +1405,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
           <span className="w-2.5 h-2.5 bg-[var(--stator-fg)] inline-block" aria-hidden="true" />
           <span className="text-xs font-semibold tracking-tight">Stator</span>
           <span className="font-mono text-[10px] text-[var(--stator-fg-subtle)] tabular-nums">
-            v{diagnostics?.appVersion ?? '2.1.1'}
+            v{diagnostics?.appVersion ?? '2.2.0'}
           </span>
         </div>
 
@@ -2990,7 +2990,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                 <div>
                   <h2 className="text-xs font-semibold text-[var(--stator-fg)]">Settings &amp; Updates</h2>
                   <p className="font-mono text-[10px] text-[var(--stator-fg-subtle)] mt-0.5 tabular-nums">
-                    Current version: v{diagnostics?.appVersion ?? '2.1.1'}
+                    Current version: v{diagnostics?.appVersion ?? '2.2.0'}
                   </p>
                 </div>
                 <button
@@ -3013,7 +3013,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                 )}
                 {updateState === 'up-to-date' && (
                   <p className="text-[var(--stator-success)] font-medium">
-                    Up to date (v{diagnostics?.appVersion ?? '2.1.1'}).
+                    Up to date (v{diagnostics?.appVersion ?? '2.2.0'}).
                   </p>
                 )}
                 {updateState === 'available' && updateInfo && (

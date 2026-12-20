@@ -664,7 +664,7 @@ export const AgentsControlPanel: React.FC<AgentsControlPanelProps> = ({
                 <div>
                   <div className="text-[10px] text-[var(--stator-fg-subtle)]">Node / Agent</div>
                   <div className="text-[var(--stator-fg)] font-medium mt-0.5">
-                    stator-agent v{diagnostics?.appVersion ?? '2.1.1'}
+                    stator-agent v{diagnostics?.appVersion ?? '2.2.0'}
                   </div>
                 </div>
                 <div>

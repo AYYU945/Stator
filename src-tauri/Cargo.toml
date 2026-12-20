@@ -1,6 +1,6 @@
 [package]
 name = "stator-desktop"
-version = "2.1.1"
+version = "2.2.0"
 description = "Stator Desktop Studio — 100% local media workstation powered by Tauri v2"
 authors = ["AYYU945"]
 license = "MIT"

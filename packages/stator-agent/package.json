@@ -1,6 +1,6 @@
 {
   "name": "stator-agent",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "100% local media engineering CLI and stdio MCP server companion for Stator.",
   "license": "MIT",
   "type": "module",
