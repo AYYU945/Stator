@@ -2,9 +2,21 @@ export const MOTION_EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 export const MOTION_DURATION = {
   micro: 0.12,
-  panel: 0.22,
-  overlay: 0.32,
+  themeMs: 150,
+  panel: 0.2,
+  overlay: 0.3,
+  checkDraw: 0.28,
   launchTotalMs: 780,
+} as const;
+
+export const MOTION_CHECK_TRANSITION = {
+  duration: MOTION_DURATION.checkDraw,
+  ease: MOTION_EASE_OUT,
+} as const;
+
+export const MOTION_COLLAPSE_TRANSITION = {
+  duration: 0.2,
+  ease: MOTION_EASE_OUT,
 } as const;
 
 export const MOTION_SPRING_TIGHT = {

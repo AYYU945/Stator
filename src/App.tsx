@@ -2,17 +2,8 @@ import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import { MotionConfig, motion, AnimatePresence } from 'motion/react';
 import { Sidebar, NAV_ITEMS } from './components/layout/Sidebar.tsx';
 import { TopBar } from './components/layout/TopBar.tsx';
-import { HomeDashboard } from './components/HomeDashboard.tsx';
 import { LandingPage } from './components/landing/LandingPage.tsx';
 import type { LandingLaunchTarget } from './components/landing/landingData.ts';
-import { ProjectsView } from './components/ProjectsView.tsx';
-import { StatorStudio } from './components/studio/StatorStudio.tsx';
-import { ExportCenterModal } from './components/studio/ExportCenterModal.tsx';
-import { CommandPalette } from './components/CommandPalette.tsx';
-import { PresetModal } from './components/PresetModal.tsx';
-import { NewProjectModal } from './components/NewProjectModal.tsx';
-import { ToolsDirectoryModal } from './components/ToolsDirectoryModal.tsx';
-import { StudioShortcutsModal } from './components/studio/StudioShortcutsModal.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { LegalRoute, legalRouteToPath, parseLegalRoute } from './lib/links.ts';
@@ -36,6 +27,34 @@ import { isDesktopPreviewMode, shouldLoadDesktopWorkstation } from './lib/runtim
 
 const DesktopWorkstation = lazy(() =>
   import('./desktop/DesktopWorkstation.tsx').then((m) => ({ default: m.DesktopWorkstation }))
+);
+
+const HomeDashboard = lazy(() =>
+  import('./components/HomeDashboard.tsx').then((m) => ({ default: m.HomeDashboard }))
+);
+const ProjectsView = lazy(() =>
+  import('./components/ProjectsView.tsx').then((m) => ({ default: m.ProjectsView }))
+);
+const StatorStudio = lazy(() =>
+  import('./components/studio/StatorStudio.tsx').then((m) => ({ default: m.StatorStudio }))
+);
+const ExportCenterModal = lazy(() =>
+  import('./components/studio/ExportCenterModal.tsx').then((m) => ({ default: m.ExportCenterModal }))
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette.tsx').then((m) => ({ default: m.CommandPalette }))
+);
+const PresetModal = lazy(() =>
+  import('./components/PresetModal.tsx').then((m) => ({ default: m.PresetModal }))
+);
+const NewProjectModal = lazy(() =>
+  import('./components/NewProjectModal.tsx').then((m) => ({ default: m.NewProjectModal }))
+);
+const ToolsDirectoryModal = lazy(() =>
+  import('./components/ToolsDirectoryModal.tsx').then((m) => ({ default: m.ToolsDirectoryModal }))
+);
+const StudioShortcutsModal = lazy(() =>
+  import('./components/studio/StudioShortcutsModal.tsx').then((m) => ({ default: m.StudioShortcutsModal }))
 );
 
 const GifStudioPanel = lazy(() =>
@@ -1178,6 +1197,8 @@ export default function App() {
         </motion.div>
         )}
 
+        <Suspense fallback={null}>
+        {isExportCenterOpen && (
         <ExportCenterModal
           isOpen={isExportCenterOpen}
           onClose={() => setIsExportCenterOpen(false)}
@@ -1193,7 +1214,9 @@ export default function App() {
           onExportFolder={(preserveFolders) => void exportOutputsToFolder(undefined, preserveFolders)}
           onToast={showToast}
         />
+        )}
 
+        {isCommandPaletteOpen && (
         <CommandPalette
           isOpen={isCommandPaletteOpen}
           onClose={() => setIsCommandPaletteOpen(false)}
@@ -1234,7 +1257,9 @@ export default function App() {
           onToggleTheme={toggleTheme}
           isDark={isDark}
         />
+        )}
 
+        {isPresetModalOpen && (
         <PresetModal
           isOpen={isPresetModalOpen}
           onClose={() => setIsPresetModalOpen(false)}
@@ -1242,7 +1267,9 @@ export default function App() {
           initialSettings={globalPreset}
           activeItemId={null}
         />
+        )}
 
+        {isNewProjectModalOpen && (
         <NewProjectModal
           isOpen={isNewProjectModalOpen}
           onClose={() => setIsNewProjectModalOpen(false)}
@@ -1250,7 +1277,9 @@ export default function App() {
           onImportProjectJsonClick={() => projectJsonInputRef.current?.click()}
           onImportMediaClick={() => globalFileInputRef.current?.click()}
         />
+        )}
 
+        {isToolsDirectoryOpen && (
         <ToolsDirectoryModal
           isOpen={isToolsDirectoryOpen}
           onClose={() => setIsToolsDirectoryOpen(false)}
@@ -1260,11 +1289,15 @@ export default function App() {
           onSelectTool={handleSelectNav}
           onTogglePinTool={handleTogglePinTool}
         />
+        )}
 
+        {isShortcutsOpen && (
         <StudioShortcutsModal
           isOpen={isShortcutsOpen}
           onClose={() => setIsShortcutsOpen(false)}
         />
+        )}
+        </Suspense>
 
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none flex flex-col items-center gap-2">
           <AnimatePresence mode="wait">

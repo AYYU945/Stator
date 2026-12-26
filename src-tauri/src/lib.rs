@@ -14,6 +14,7 @@ use tauri_plugin_window_state::StateFlags;
 
 const INPUT_PLACEHOLDER: &str = "__STATOR_INPUT__";
 const OUTPUT_PLACEHOLDER: &str = "__STATOR_OUTPUT__";
+const PROGRESS_THROTTLE: Duration = Duration::from_millis(55);
 const HARDWARE_ENCODER_CANDIDATES: &[&str] = &[
     "h264_nvenc",
     "h264_qsv",
@@ -411,6 +412,17 @@ pub struct ProgressAccumulator {
     fps: f64,
     speed: String,
     out_time_ms: u64,
+}
+
+/// Returns true when a progress event should be sent over IPC (throttled, except final `end`).
+pub fn should_emit_progress(last_emit: Option<Instant>, now: Instant, is_end: bool, min_interval: Duration) -> bool {
+    if is_end {
+        return true;
+    }
+    match last_emit {
+        None => true,
+        Some(prev) => now.saturating_duration_since(prev) >= min_interval,
+    }
 }
 
 /// Parses a single `ffmpeg -progress pipe:1` key=value line and emits an event on `progress=...`.
@@ -1444,9 +1456,15 @@ mod commands {
             if let Some(stdout) = child.stdout.take() {
                 let reader = BufReader::new(stdout);
                 let mut acc = ProgressAccumulator::default();
+                let mut last_emit: Option<Instant> = None;
                 for line in reader.lines().map_while(Result::ok) {
+                    let is_end = line.trim() == "progress=end";
                     if let Some(evt) = parse_ffmpeg_progress_line(&line, &job_id, duration_ms, &mut acc) {
-                        let _ = on_progress.send(evt);
+                        let now = Instant::now();
+                        if should_emit_progress(last_emit, now, is_end, PROGRESS_THROTTLE) {
+                            last_emit = Some(now);
+                            let _ = on_progress.send(evt);
+                        }
                     }
                 }
             }
@@ -2010,6 +2028,17 @@ mod tests {
         let end_evt = parse_ffmpeg_progress_line("progress=end", "job-1", Some(10_000), &mut acc)
             .expect("expected end event");
         assert_eq!(end_evt.percent, Some(100.0));
+    }
+
+    #[test]
+    fn throttles_progress_events_and_flushes_end() {
+        let base = Instant::now();
+        let interval = Duration::from_millis(55);
+        assert!(should_emit_progress(None, base, false, interval));
+        assert!(!should_emit_progress(Some(base), base + Duration::from_millis(20), false, interval));
+        assert!(should_emit_progress(Some(base), base + Duration::from_millis(60), false, interval));
+        // Final completion event always flushes immediately even inside the throttle window.
+        assert!(should_emit_progress(Some(base), base + Duration::from_millis(5), true, interval));
     }
 
     #[test]

@@ -124,6 +124,49 @@ export default defineConfig(() => {
     },
     build: {
       target: 'es2022',
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 40,
+              },
+              {
+                name: 'vendor-motion',
+                test: /[\\/]node_modules[\\/](motion|framer-motion|motion-dom|motion-utils)[\\/]/,
+                priority: 35,
+              },
+              {
+                name: 'vendor-pdf',
+                test: /[\\/]node_modules[\\/](pdf-lib|@pdf-lib|pdfjs-dist|pako)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-jszip',
+                test: /[\\/]node_modules[\\/]jszip[\\/]/,
+                priority: 28,
+              },
+              {
+                name: 'vendor-ffmpeg',
+                test: /[\\/]node_modules[\\/]@ffmpeg[\\/]/,
+                priority: 26,
+              },
+              {
+                name: 'vendor-exifr',
+                test: /[\\/]node_modules[\\/]exifr[\\/]/,
+                priority: 24,
+              },
+              {
+                name: 'vendor-qrcode',
+                test: /[\\/]node_modules[\\/]qrcode[\\/]/,
+                priority: 22,
+              },
+            ],
+          },
+        },
+      },
     },
     server: {
       host,

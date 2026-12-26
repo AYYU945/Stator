@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, Reorder, motion } from 'motion/react';
 import {
   Plus,
@@ -74,7 +74,9 @@ import { CanvasHudFeedback, CropOverlayCanvas } from './CropOverlayCanvas.tsx';
 import { AudioWaveformBar } from './AudioWaveformBar.tsx';
 import { StudioInspector } from './StudioInspector.tsx';
 import { VideoTrimTimeline } from './VideoTrimTimeline.tsx';
-import { ImagesToPdfModal } from './ImagesToPdfModal.tsx';
+const ImagesToPdfModal = lazy(() =>
+  import('./ImagesToPdfModal.tsx').then((m) => ({ default: m.ImagesToPdfModal }))
+);
 import { BatchContactSheet } from './BatchContactSheet.tsx';
 import { BatchRenamePanel } from './BatchRenamePanel.tsx';
 import { BatchRenameRule, DEFAULT_BATCH_RENAME_RULE } from '../../utils/batchRename.ts';
@@ -2557,11 +2559,15 @@ export const StatorStudio: React.FC<StatorStudioProps> = ({
         </motion.aside>
       )}
       </AnimatePresence>
-      <ImagesToPdfModal
-        open={showPdfModal}
-        imageItems={queuedImageItems}
-        onClose={() => setShowPdfModal(false)}
-      />
+      {showPdfModal && (
+        <Suspense fallback={null}>
+          <ImagesToPdfModal
+            open={showPdfModal}
+            imageItems={queuedImageItems}
+            onClose={() => setShowPdfModal(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

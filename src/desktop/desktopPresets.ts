@@ -13,6 +13,7 @@ export interface ExportSettings {
 export interface DesktopPreset {
   id: string;
   name: string;
+  tag?: string;
   description: string;
   builtIn: boolean;
   settings: Partial<ExportSettings>;
@@ -21,6 +22,9 @@ export interface DesktopPreset {
 export const CUSTOM_PRESETS_STORAGE_KEY = 'stator-desktop-custom-presets-v1';
 export const EXPORT_HISTORY_STORAGE_KEY = 'stator-desktop-export-history-v1';
 export const RECENT_FOLDERS_STORAGE_KEY = 'stator-desktop-recent-folders-v1';
+export const LAST_PRESET_STORAGE_KEY = 'stator-desktop-last-preset-v1';
+export const OUTPUT_TEMPLATE_STORAGE_KEY = 'stator-desktop-output-template-v1';
+export const ADVANCED_OPEN_STORAGE_KEY = 'stator-desktop-advanced-open-v1';
 
 const VIDEO_EXTS = new Set(['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v']);
 
@@ -29,7 +33,8 @@ export function getBuiltInPresets(recommendedEncoder = 'libx264'): DesktopPreset
     {
       id: 'webp-ship',
       name: 'WebP Ship',
-      description: 'Web-ready WebP, metadata stripped',
+      tag: 'WEBP',
+      description: 'Small web asset, preserves transparency',
       builtIn: true,
       settings: {
         targetExt: 'webp',
@@ -45,7 +50,8 @@ export function getBuiltInPresets(recommendedEncoder = 'libx264'): DesktopPreset
     {
       id: 'avif-tight',
       name: 'AVIF Tight',
-      description: 'High-efficiency AVIF archive',
+      tag: 'AVIF',
+      description: 'Smallest modern photo archive',
       builtIn: true,
       settings: {
         targetExt: 'avif',
@@ -61,7 +67,8 @@ export function getBuiltInPresets(recommendedEncoder = 'libx264'): DesktopPreset
     {
       id: 'social-h264',
       name: 'Social H.264 HW',
-      description: `Fast MP4 (${recommendedEncoder})`,
+      tag: recommendedEncoder === 'libx264' ? 'X264' : 'GPU',
+      description: 'Fast GPU video for Discord & social',
       builtIn: true,
       settings: {
         encoder: recommendedEncoder,
@@ -78,7 +85,8 @@ export function getBuiltInPresets(recommendedEncoder = 'libx264'): DesktopPreset
     {
       id: 'lossless-clean',
       name: 'Lossless Clean Metadata',
-      description: 'PNG output, zero EXIF/metadata',
+      tag: 'PNG',
+      description: 'Strip EXIF/GPS without re-encoding',
       builtIn: true,
       settings: {
         targetExt: 'png',
@@ -94,7 +102,8 @@ export function getBuiltInPresets(recommendedEncoder = 'libx264'): DesktopPreset
     {
       id: 'extract-frames',
       name: 'Extract Frames',
-      description: '1 fps PNG sequence export',
+      tag: 'FRAMES',
+      description: 'Save 1 PNG frame every second',
       builtIn: true,
       settings: {
         targetExt: 'png',
@@ -110,6 +119,7 @@ export function getBuiltInPresets(recommendedEncoder = 'libx264'): DesktopPreset
     {
       id: 'quick-loop-mp4',
       name: 'Quick GIF/MP4',
+      tag: 'LOOP',
       description: 'Silent 24fps loop at 75% scale',
       builtIn: true,
       settings: {
@@ -265,4 +275,102 @@ export function formatElapsedShort(elapsedMs: number): string {
   if (secs < 60) return `${secs}s`;
   const mins = Math.floor(secs / 60);
   return `${mins}m ${secs % 60}s`;
+}
+
+export function getQualityLabel(crf: number): 'High' | 'Balanced' | 'Smaller' {
+  if (crf <= 19) return 'High';
+  if (crf <= 26) return 'Balanced';
+  return 'Smaller';
+}
+
+function normalizePathKey(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+/g, '/').toLowerCase();
+}
+
+export interface SafeOutputResult {
+  outputPath: string;
+  collisionAvoided: boolean;
+  reason: 'none' | 'matches-input' | 'exists';
+}
+
+/**
+ * Resolves an output path that never silently overwrites the input file or known existing outputs.
+ * When `allowOverwrite` is false (default), appends `_converted`, `_converted_2`, etc.
+ */
+export function resolveSafeOutputPath(
+  baseOutputPath: string,
+  inputPath: string | null,
+  existingPaths: Iterable<string>,
+  allowOverwrite = false
+): SafeOutputResult {
+  if (!baseOutputPath || baseOutputPath.includes('%0')) {
+    return { outputPath: baseOutputPath, collisionAvoided: false, reason: 'none' };
+  }
+  const taken = new Set<string>();
+  for (const p of existingPaths) {
+    taken.add(normalizePathKey(p));
+  }
+  const inputKey = inputPath ? normalizePathKey(inputPath) : null;
+  const baseKey = normalizePathKey(baseOutputPath);
+
+  const matchesInput = inputKey !== null && baseKey === inputKey;
+  const exists = taken.has(baseKey);
+
+  if (allowOverwrite && !matchesInput) {
+    return { outputPath: baseOutputPath, collisionAvoided: false, reason: 'none' };
+  }
+  if (!matchesInput && !exists) {
+    return { outputPath: baseOutputPath, collisionAvoided: false, reason: 'none' };
+  }
+
+  const slash = Math.max(baseOutputPath.lastIndexOf('/'), baseOutputPath.lastIndexOf('\\'));
+  const dir = slash >= 0 ? baseOutputPath.slice(0, slash + 1) : '';
+  const file = slash >= 0 ? baseOutputPath.slice(slash + 1) : baseOutputPath;
+  const dot = file.lastIndexOf('.');
+  const stem = dot > 0 ? file.slice(0, dot) : file;
+  const ext = dot > 0 ? file.slice(dot) : '';
+
+  for (let i = 1; i <= 999; i++) {
+    const suffix = i === 1 ? '_converted' : `_converted_${i}`;
+    const candidate = `${dir}${stem}${suffix}${ext}`;
+    const key = normalizePathKey(candidate);
+    if (key !== inputKey && !taken.has(key)) {
+      return {
+        outputPath: candidate,
+        collisionAvoided: true,
+        reason: matchesInput ? 'matches-input' : 'exists',
+      };
+    }
+  }
+
+  return {
+    outputPath: `${dir}${stem}_converted_${Date.now()}${ext}`,
+    collisionAvoided: true,
+    reason: matchesInput ? 'matches-input' : 'exists',
+  };
+}
+
+export interface RemovedJobEntry<T> {
+  item: T;
+  index: number;
+}
+
+/** Restores removed queue entries back into their original positions without duplicating IDs. */
+export function restoreRemovedItems<T>(
+  current: T[],
+  removed: RemovedJobEntry<T>[],
+  getId: (item: T) => string
+): T[] {
+  if (removed.length === 0) return current;
+  const next = current.slice();
+  const existingIds = new Set(next.map(getId));
+  const sorted = removed.slice().sort((a, b) => a.index - b.index);
+  for (const entry of sorted) {
+    const id = getId(entry.item);
+    if (existingIds.has(id)) continue;
+    const insertAt = Math.max(0, Math.min(entry.index, next.length));
+    next.splice(insertAt, 0, entry.item);
+    existingIds.add(id);
+  }
+  return next;
 }

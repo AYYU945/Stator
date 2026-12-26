@@ -76,7 +76,7 @@ export function useTheme() {
     setTheme(nextTheme);
     window.setTimeout(() => {
       root.classList.remove('theme-transition');
-    }, 240);
+    }, 180);
   };
 
   useEffect(() => {

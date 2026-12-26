@@ -2,14 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
-  ArrowDown,
-  ArrowUp,
   Bot,
   Check,
   ChevronDown,
   ChevronUp,
   Columns2,
-  Copy,
   Download,
   ExternalLink,
   FileCode2,
@@ -22,17 +19,13 @@ import {
   List,
   Minus,
   Moon,
-  Play,
   Plus,
-  RotateCcw,
-  Save,
   Search,
   ShieldCheck,
   SlidersHorizontal,
   Square,
   Sun,
   Terminal,
-  Trash2,
   X,
 } from 'lucide-react';
 import { Kbd, MorphIcon } from '../components/ui/Primitives.tsx';
@@ -52,7 +45,6 @@ import {
   detectMcpClients,
   expandLocalPaths,
   formatBytesCompact,
-  formatProgressSummary,
   getAgentActivity,
   getDesktopDiagnostics,
   getDesktopWindowControls,
@@ -73,24 +65,33 @@ import {
 } from '../lib/runtimeAdapter.ts';
 import { useDesktopChrome } from './useDesktopChrome.ts';
 import { AgentsControlPanel } from './AgentsControlPanel.tsx';
+import { DesktopInspector } from './DesktopInspector.tsx';
+import { DesktopQueueRow } from './DesktopQueueRow.tsx';
 import { LaunchOverlay } from './LaunchOverlay.tsx';
 import { MediaStage, type StageViewMode } from './MediaStage.tsx';
 import { ReleaseNotesView } from './ReleaseNotesView.tsx';
 import {
+  ADVANCED_OPEN_STORAGE_KEY,
   CUSTOM_PRESETS_STORAGE_KEY,
   EXPORT_HISTORY_STORAGE_KEY,
+  LAST_PRESET_STORAGE_KEY,
+  OUTPUT_TEMPLATE_STORAGE_KEY,
   RECENT_FOLDERS_STORAGE_KEY,
   buildFfmpegArgs,
   buildFfmpegCliPreview,
   computeByteDelta,
-  formatElapsedShort,
   getBuiltInPresets,
   parseCustomPresets,
   reorderItems,
+  resolveSafeOutputPath,
+  restoreRemovedItems,
   serializeCustomPresets,
   type DesktopPreset,
   type ExportSettings,
+  type RemovedJobEntry,
 } from './desktopPresets.ts';
+import type { FfmpegRecoveryActionId } from './ffmpegErrorMap.ts';
+import { evictRowThumbnail } from './thumbnailCache.ts';
 import {
   MOTION_DURATION,
   MOTION_EASE_OUT,
@@ -231,6 +232,15 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     return createLaunchAutoDismiss(dismissLaunch, MOTION_DURATION.launchTotalMs);
   }, [dismissLaunch, showLaunch, windowRevealed]);
 
+  const previewEmpty =
+    previewMode &&
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('statorStage') === 'empty';
+  const previewQueueShowcase =
+    previewMode &&
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('statorQueuePreview') === '1';
+
   // Core workstation navigation & layout state.
   const [mode, setMode] = useState<WorkstationMode>('library');
   const [editTool, setEditTool] = useState<EditSubTool>('markup');
@@ -269,7 +279,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
 
   // Open document tabs & stage state.
   const [tabs, setTabs] = useState<OpenTab[]>(() =>
-    previewMode
+    previewMode && !previewEmpty
       ? [
           {
             id: PREVIEW_LIBRARY_FILES[0].path,
@@ -287,7 +297,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
       : []
   );
   const [activeTabId, setActiveTabId] = useState<string | null>(
-    previewMode ? PREVIEW_LIBRARY_FILES[0].path : null
+    previewMode && !previewEmpty ? PREVIEW_LIBRARY_FILES[0].path : null
   );
   const [activeAssetUrl, setActiveAssetUrl] = useState<string | null>(null);
   const [activeOutputUrl, setActiveOutputUrl] = useState<string | null>(null);
@@ -300,19 +310,39 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
   const [scrubbingExif, setScrubbingExif] = useState(false);
   const blobUrlsRef = useRef<Set<string>>(new Set());
 
-  // Export settings, presets & live command inspector.
-  const [exportSettings, setExportSettings] = useState<ExportSettings>({
-    encoder: previewMode ? PREVIEW_DIAGNOSTICS.recommendedEncoder || 'libx264' : 'libx264',
-    targetExt: 'mp4',
-    qualityCrf: 23,
-    scalePct: 100,
-    fps: null,
-    stripAudio: false,
-    stripMetadata: true,
-    extractFrames: false,
-    outputTemplate: '{dir}/out/{name}.{ext}',
+  // Export settings, presets & live command inspector (persisted locally).
+  const [exportSettings, setExportSettings] = useState<ExportSettings>(() => {
+    const storedTemplate = readStoredJson<string | null>(OUTPUT_TEMPLATE_STORAGE_KEY, null);
+    return {
+      encoder: previewMode ? PREVIEW_DIAGNOSTICS.recommendedEncoder || 'libx264' : 'libx264',
+      targetExt: 'mp4',
+      qualityCrf: 23,
+      scalePct: 100,
+      fps: null,
+      stripAudio: false,
+      stripMetadata: true,
+      extractFrames: false,
+      outputTemplate:
+        typeof storedTemplate === 'string' && storedTemplate.trim()
+          ? storedTemplate
+          : '{dir}/out/{name}.{ext}',
+    };
   });
-  const [activePresetId, setActivePresetId] = useState<string | null>('social-h264');
+  const [outputDir, setOutputDir] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('stator-desktop-output-dir-v1') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [allowOverwrite, setAllowOverwrite] = useState(false);
+  const [activePresetId, setActivePresetId] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(LAST_PRESET_STORAGE_KEY) || 'social-h264';
+    } catch {
+      return 'social-h264';
+    }
+  });
   const [customPresets, setCustomPresets] = useState<DesktopPreset[]>(() => {
     try {
       return parseCustomPresets(window.localStorage.getItem(CUSTOM_PRESETS_STORAGE_KEY));
@@ -320,13 +350,64 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
       return [];
     }
   });
-  const [savingPreset, setSavingPreset] = useState(false);
-  const [newPresetName, setNewPresetName] = useState('');
-  const [presetsOpen, setPresetsOpen] = useState(true);
-  const [commandDrawerOpen, setCommandDrawerOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>(() =>
+    readStoredJson<boolean>(ADVANCED_OPEN_STORAGE_KEY, false)
+  );
 
   // Queue / Console / History state.
-  const [activeJobs, setActiveJobs] = useState<ActiveJob[]>([]);
+  const [activeJobs, setActiveJobs] = useState<ActiveJob[]>(() => {
+    if (!previewQueueShowcase) return [];
+    const now = Date.now();
+    return [
+      {
+        jobId: 'prev-run-1',
+        label: 'studio-demo.mp4',
+        inputPath: 'C:/Projects/Stator/media/studio-demo.mp4',
+        outputPath: 'C:/Projects/Stator/media/out/studio-demo.mp4',
+        ext: 'mp4',
+        args: ['-c:v', 'h264_nvenc', '-cq', '22'],
+        encoder: 'h264_nvenc',
+        commandLine: 'ffmpeg -i studio-demo.mp4 -c:v h264_nvenc -cq 22 out/studio-demo.mp4',
+        startedAtMs: now - 5400,
+        originalBytes: 24_610_550,
+        outputBytes: null,
+        progress: { jobId: 'prev-run-1', fps: 148.2, speed: '4.9x', outTimeMs: 14200, percent: 68.4 },
+        status: 'running',
+      },
+      {
+        jobId: 'prev-done-1',
+        label: 'hero-capture.png',
+        inputPath: 'C:/Projects/Stator/media/hero-capture.png',
+        outputPath: 'C:/Projects/Stator/media/out/hero-capture.avif',
+        ext: 'png',
+        args: ['-c:v', 'libaom-av1', '-crf', '30'],
+        encoder: 'libaom-av1',
+        commandLine: 'ffmpeg -i hero-capture.png -c:v libaom-av1 -crf 30 out/hero-capture.avif',
+        startedAtMs: now - 9200,
+        originalBytes: 1_842_120,
+        outputBytes: 298_440,
+        progress: { jobId: 'prev-done-1', fps: 0, speed: '1x', outTimeMs: 0, percent: 100 },
+        status: 'completed',
+        outputPreviewUrl: PREVIEW_SAMPLE_AFTER_URL,
+      },
+      {
+        jobId: 'prev-fail-1',
+        label: 'darkroom-clip.mov',
+        inputPath: 'C:/Projects/Stator/media/darkroom-clip.mov',
+        outputPath: 'C:/Projects/Stator/media/out/darkroom-clip.mp4',
+        ext: 'mov',
+        args: ['-c:v', 'h264_nvenc', '-cq', '22'],
+        encoder: 'h264_nvenc',
+        commandLine: 'ffmpeg -i darkroom-clip.mov -c:v h264_nvenc -cq 22 out/darkroom-clip.mp4',
+        startedAtMs: now - 14000,
+        originalBytes: 18_400_000,
+        outputBytes: null,
+        progress: { jobId: 'prev-fail-1', fps: 0, speed: '0x', outTimeMs: 0, percent: 0 },
+        status: 'failed',
+        error: '[h264_nvenc @ 0x7f] Cannot load libcuda.so.1 / OpenEncodeSessionEx failed: unsupported device (15)',
+      },
+    ];
+  });
   const [queueQuery, setQueueQuery] = useState('');
   const [nowTickMs, setNowTickMs] = useState(() => Date.now());
   const canceledJobIdsRef = useRef<Set<string>>(new Set());
@@ -360,27 +441,32 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
   const [updateInfo, setUpdateInfo] = useState<DesktopUpdateCheckResult | null>(null);
   const [updateProgress, setUpdateProgress] = useState<DesktopUpdateProgress | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ msg: string; tone: ToastTone } | null>(null);
+  const [toast, setToast] = useState<{
+    msg: string;
+    tone: ToastTone;
+    undoAction?: { label: string; run: () => void };
+  } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Smooth theme crossfade wrapper.
+  // Scoped 150ms theme crossfade (color/bg/border only, zero drag/scroll lag).
   const handleToggleThemeSmooth = useCallback(() => {
     const html = document.documentElement;
     html.classList.add('theme-transition');
     onToggleTheme();
     window.setTimeout(() => {
       html.classList.remove('theme-transition');
-    }, 260);
+    }, MOTION_DURATION.themeMs + 30);
   }, [onToggleTheme]);
 
-  const showToast = useCallback((msg: string, tone: ToastTone = 'info') => {
-    setToast({ msg, tone });
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(
-      () => setToast(null),
-      tone === 'error' ? 4200 : 2800
-    );
-  }, []);
+  const showToast = useCallback(
+    (msg: string, tone: ToastTone = 'info', undoAction?: { label: string; run: () => void }) => {
+      setToast({ msg, tone, undoAction });
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      const duration = undoAction ? 5500 : tone === 'error' ? 4200 : 2800;
+      toastTimerRef.current = window.setTimeout(() => setToast(null), duration);
+    },
+    []
+  );
 
   useEffect(() => {
     const blobSet = blobUrlsRef.current;
@@ -403,7 +489,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     return () => window.clearInterval(id);
   }, [hasRunningJobs]);
 
-  // Keep pane widths & local data persisted.
+  // Keep pane widths & user preferences persisted locally.
   useEffect(() => {
     try {
       window.localStorage.setItem(EXPLORER_WIDTH_KEY, String(explorerWidth));
@@ -419,6 +505,39 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
       // ignore storage errors
     }
   }, [inspectorWidth]);
+
+  useEffect(() => {
+    try {
+      if (activePresetId) window.localStorage.setItem(LAST_PRESET_STORAGE_KEY, activePresetId);
+      else window.localStorage.removeItem(LAST_PRESET_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activePresetId]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(OUTPUT_TEMPLATE_STORAGE_KEY, JSON.stringify(exportSettings.outputTemplate));
+    } catch {
+      // ignore storage errors
+    }
+  }, [exportSettings.outputTemplate]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('stator-desktop-output-dir-v1', outputDir);
+    } catch {
+      // ignore storage errors
+    }
+  }, [outputDir]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ADVANCED_OPEN_STORAGE_KEY, JSON.stringify(advancedOpen));
+    } catch {
+      // ignore storage errors
+    }
+  }, [advancedOpen]);
 
   useEffect(() => {
     try {
@@ -590,6 +709,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
       const removed = prev[idx];
       if (removed?.blobUrl) {
         URL.revokeObjectURL(removed.blobUrl);
+        evictRowThumbnail(removed.blobUrl);
         blobUrlsRef.current.delete(removed.blobUrl);
       }
       const next = prev.filter((t) => t.id !== id);
@@ -785,10 +905,36 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     [previewMode, showToast]
   );
 
-  const resolvedOutputPath = useMemo(() => {
-    if (!activeTab) return exportSettings.outputTemplate;
-    return buildOutputPathPreview(exportSettings.outputTemplate, activeTab.path, exportSettings.targetExt);
-  }, [activeTab, exportSettings.outputTemplate, exportSettings.targetExt]);
+  const effectiveOutputTemplate = useMemo(() => {
+    if (outputDir.trim()) {
+      const cleanDir = outputDir.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+      return `${cleanDir}/{name}.{ext}`;
+    }
+    return exportSettings.outputTemplate;
+  }, [exportSettings.outputTemplate, outputDir]);
+
+  const knownExistingOutputPaths = useMemo(() => {
+    const set = new Set<string>();
+    for (const h of exportHistory) set.add(h.outputPath);
+    for (const j of activeJobs) {
+      if (j.status === 'completed' || j.status === 'running') set.add(j.outputPath);
+    }
+    return set;
+  }, [activeJobs, exportHistory]);
+
+  const safeOutput = useMemo(() => {
+    const rawOut = activeTab
+      ? buildOutputPathPreview(effectiveOutputTemplate, activeTab.path, exportSettings.targetExt)
+      : effectiveOutputTemplate;
+    return resolveSafeOutputPath(
+      rawOut,
+      activeTab?.path ?? null,
+      knownExistingOutputPaths,
+      allowOverwrite
+    );
+  }, [activeTab, allowOverwrite, effectiveOutputTemplate, exportSettings.targetExt, knownExistingOutputPaths]);
+
+  const resolvedOutputPath = safeOutput.outputPath;
 
   const ffmpegArgs = useMemo(() => buildFfmpegArgs(exportSettings), [exportSettings]);
 
@@ -1027,12 +1173,8 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     }
     if (updaterOpen && updateState !== 'downloading') {
       setUpdaterOpen(false);
-      return;
     }
-    if (savingPreset) {
-      setSavingPreset(false);
-    }
-  }, [commandOpen, contextMenu, savingPreset, updateState, updaterOpen]);
+  }, [commandOpen, contextMenu, updateState, updaterOpen]);
 
   useDesktopChrome({
     onOpenCommandPalette: () => {
@@ -1085,23 +1227,8 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     window.addEventListener('pointerup', onUp);
   };
 
-  const makeScrubHandler =
-    (value: number, min: number, max: number, setter: (next: number) => void) =>
-    (e: React.PointerEvent) => {
-      e.preventDefault();
-      const startX = e.clientX;
-      const startVal = value;
-      const onMove = (ev: PointerEvent) => {
-        const delta = Math.round((ev.clientX - startX) / 4);
-        setter(clamp(startVal + delta, min, max));
-      };
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-    };
+  const makeNoop = undefined;
+  void makeNoop;
 
   const builtInPresets = useMemo(
     () => getBuiltInPresets(diagnostics?.recommendedEncoder || 'libx264'),
@@ -1124,25 +1251,206 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     [showToast]
   );
 
-  const handleSaveCustomPreset = () => {
-    const trimmed = newPresetName.trim();
-    if (!trimmed) {
-      showToast('Enter a preset name.', 'error');
+  const handleSaveCustomPreset = useCallback(
+    (rawName: string): boolean => {
+      const trimmed = rawName.trim();
+      if (!trimmed) {
+        showToast('Enter a preset name.', 'error');
+        return false;
+      }
+      const created: DesktopPreset = {
+        id: `custom-${Date.now()}`,
+        name: trimmed,
+        tag: exportSettings.targetExt.toUpperCase(),
+        description: `.${exportSettings.targetExt} ${exportSettings.encoder} CRF ${exportSettings.qualityCrf}`,
+        builtIn: false,
+        settings: { ...exportSettings },
+      };
+      setCustomPresets((prev) => [created, ...prev]);
+      setActivePresetId(created.id);
+      showToast(`Saved preset: ${trimmed}`, 'success');
+      return true;
+    },
+    [exportSettings, showToast]
+  );
+
+  const handleDeleteCustomPreset = useCallback(
+    (id: string, name: string) => {
+      setCustomPresets((prev) => prev.filter((p) => p.id !== id));
+      setActivePresetId((curr) => (curr === id ? null : curr));
+      showToast(`Deleted preset: ${name}`, 'info');
+    },
+    [showToast]
+  );
+
+  const handleChangeExportSettings = useCallback((patch: Partial<ExportSettings>) => {
+    setActivePresetId(null);
+    setExportSettings((s) => ({ ...s, ...patch }));
+  }, []);
+
+  const handleChooseOutputFolder = useCallback(async () => {
+    if (previewMode) {
+      setOutputDir('C:/Projects/Stator/exports');
+      showToast('Preview: output folder set to C:/Projects/Stator/exports', 'success');
       return;
     }
-    const created: DesktopPreset = {
-      id: `custom-${Date.now()}`,
-      name: trimmed,
-      description: `.${exportSettings.targetExt} ${exportSettings.encoder} CRF ${exportSettings.qualityCrf}`,
-      builtIn: false,
-      settings: { ...exportSettings },
-    };
-    setCustomPresets((prev) => [created, ...prev]);
-    setActivePresetId(created.id);
-    setNewPresetName('');
-    setSavingPreset(false);
-    showToast(`Saved preset: ${trimmed}`, 'success');
-  };
+    try {
+      const dir = await pickExportDirectory('Choose Output Folder');
+      if (!dir) return;
+      setOutputDir(dir);
+      showToast(`Output folder: ${dir}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  }, [previewMode, showToast]);
+
+  const handleRemoveJobWithUndo = useCallback(
+    (jobId: string) => {
+      const idx = activeJobs.findIndex((j) => j.jobId === jobId);
+      if (idx < 0) return;
+      const snapshot: RemovedJobEntry<ActiveJob>[] = [{ item: activeJobs[idx], index: idx }];
+      setActiveJobs((prev) => prev.filter((j) => j.jobId !== jobId));
+      showToast(`Removed ${snapshot[0].item.label}`, 'info', {
+        label: 'Undo',
+        run: () => {
+          setActiveJobs((curr) => restoreRemovedItems(curr, snapshot, (j) => j.jobId));
+        },
+      });
+    },
+    [activeJobs, showToast]
+  );
+
+  const handleClearCompletedWithUndo = useCallback(() => {
+    const snapshot: RemovedJobEntry<ActiveJob>[] = [];
+    activeJobs.forEach((job, idx) => {
+      if (job.status !== 'running') snapshot.push({ item: job, index: idx });
+    });
+    if (snapshot.length === 0) return;
+    setActiveJobs((prev) => prev.filter((j) => j.status === 'running'));
+    showToast(`Cleared ${snapshot.length} job${snapshot.length === 1 ? '' : 's'}`, 'info', {
+      label: 'Undo',
+      run: () => {
+        setActiveJobs((curr) => restoreRemovedItems(curr, snapshot, (j) => j.jobId));
+      },
+    });
+  }, [activeJobs, showToast]);
+
+  const handleMoveJob = useCallback((fromIdx: number, toIdx: number) => {
+    setActiveJobs((prev) => reorderItems(prev, fromIdx, toIdx));
+  }, []);
+
+  const handleRetryJobById = useCallback(
+    (jobId: string) => {
+      const job = activeJobs.find((j) => j.jobId === jobId);
+      if (!job) return;
+      void executeJob({
+        label: job.label,
+        inputPath: job.inputPath,
+        outputPath: job.outputPath,
+        ext: job.ext,
+        args: job.args,
+        encoder: job.encoder,
+        originalBytes: job.originalBytes,
+      });
+    },
+    [activeJobs, executeJob]
+  );
+
+  const handleRecoveryAction = useCallback(
+    (jobId: string, action: FfmpegRecoveryActionId) => {
+      if (action === 'choose-output-folder') {
+        void handleChooseOutputFolder();
+        return;
+      }
+      const job = activeJobs.find((j) => j.jobId === jobId);
+      if (!job) return;
+      if (action === 'switch-cpu-x264') {
+        const nextSettings: ExportSettings = { ...exportSettings, encoder: 'libx264' };
+        const nextArgs = buildFfmpegArgs(nextSettings);
+        setActivePresetId(null);
+        setExportSettings(nextSettings);
+        void executeJob({
+          label: job.label,
+          inputPath: job.inputPath,
+          outputPath: job.outputPath,
+          ext: job.ext,
+          args: nextArgs,
+          encoder: 'libx264',
+          originalBytes: job.originalBytes,
+        });
+        showToast('Switched encoder to CPU libx264 and retried', 'info');
+        return;
+      }
+      handleRetryJobById(jobId);
+    },
+    [activeJobs, executeJob, exportSettings, handleChooseOutputFolder, handleRetryJobById, showToast]
+  );
+
+  const handlePreviewJobById = useCallback(
+    (jobId: string) => {
+      const job = activeJobs.find((j) => j.jobId === jobId);
+      if (!job) return;
+      openFileTab({ path: job.inputPath, name: job.label, ext: job.ext });
+      setMode('library');
+    },
+    [activeJobs, openFileTab]
+  );
+
+  const handleRowContextMenu = useCallback(
+    (e: React.MouseEvent, jobId: string) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const job = activeJobs.find((j) => j.jobId === jobId);
+      if (!job) return;
+      setContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        job,
+        entry: {
+          path: job.inputPath,
+          name: job.label,
+          ext: job.ext,
+          sizeBytes: job.originalBytes,
+          modifiedMs: job.startedAtMs,
+          hasExifHeader: false,
+        },
+      });
+    },
+    [activeJobs]
+  );
+
+  const handleCopyRawLog = useCallback(
+    (log: string) => {
+      void copyTextSafe(log, 'FFmpeg log');
+    },
+    [copyTextSafe]
+  );
+
+  const handlePasteFromEmptyStage = useCallback(() => {
+    showToast('Press Ctrl+V to paste an image from your clipboard.', 'info');
+  }, [showToast]);
+
+  const handleToggleCheckerboard = useCallback(() => setCheckerboard((c) => !c), []);
+  const handleToggleAdvanced = useCallback(() => setAdvancedOpen((v) => !v), []);
+  const handleCopyCliPreview = useCallback(
+    () => void copyTextSafe(cliCommandPreview, 'FFmpeg command'),
+    [cliCommandPreview, copyTextSafe]
+  );
+  const handleTriggerOpenFiles = useCallback(() => void handleOpenFiles(), [handleOpenFiles]);
+  const handleTriggerOpenFolder = useCallback(() => void handleOpenFolder(), [handleOpenFolder]);
+  const handleTriggerLoadFolder = useCallback((dir: string) => void loadFolder(dir), [loadFolder]);
+  const handleTriggerStripExif = useCallback((p: string) => void handleStripExif(p), [handleStripExif]);
+  const handleTriggerRunExport = useCallback(() => void handleRunExport(), [handleRunExport]);
+  const handleTriggerCancelJob = useCallback((id: string) => void handleCancelJob(id), [handleCancelJob]);
+  const handleTriggerOpenOutput = useCallback((p: string) => void openPathSafe(p), [openPathSafe]);
+  const handleTriggerReveal = useCallback((p: string) => void revealSafe(p), [revealSafe]);
+
+  const quickStartPresets = useMemo(() => {
+    const ids = ['webp-ship', 'social-h264', 'lossless-clean'];
+    return ids
+      .map((id) => builtInPresets.find((p) => p.id === id))
+      .filter((p): p is DesktopPreset => Boolean(p));
+  }, [builtInPresets]);
 
   const handleOpenHandoff = (hf: AgentHandoffPending) => {
     openFileTab({
@@ -1281,7 +1589,10 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
       { label: 'Switch to History', run: () => setMode('history') },
       { label: 'Toggle Sidebars', shortcut: 'Tab', run: () => setSidebarsVisible((v) => !v) },
       { label: 'Toggle Bottom Drawer', run: () => setDrawerOpen((v) => !v) },
-      { label: 'Toggle Command Inspector', run: () => setCommandDrawerOpen((v) => !v) },
+      {
+        label: 'Toggle Advanced Inspector',
+        run: () => setAdvancedOpen((v) => !v),
+      },
       { label: 'Toggle Light / Dark Theme', run: handleToggleThemeSmooth },
       {
         label: 'Copy FFmpeg CLI Command',
@@ -1409,7 +1720,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
           danger: true,
           action: () => {
             if (contextMenu.job) {
-              setActiveJobs((prev) => prev.filter((j) => j.jobId !== contextMenu.job!.jobId));
+              handleRemoveJobWithUndo(contextMenu.job.jobId);
             } else {
               closeTab(contextMenu.entry.path);
               setLibraryFiles((prev) => prev.filter((f) => f.path !== contextMenu.entry.path));
@@ -1804,7 +2115,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                                 e.stopPropagation();
                                 setContextMenu({ x: e.clientX, y: e.clientY, entry });
                               }}
-                              className={`w-full text-left px-2 py-1.5 border rounded-sm flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                              className={`stator-list-virtual-row w-full text-left px-2 py-1.5 border rounded-sm flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                                 selected
                                   ? 'border-[var(--stator-fg)] bg-[var(--stator-surface-2)] shadow-[var(--stator-inner-highlight)]'
                                   : 'border-transparent hover:bg-[var(--stator-surface)] hover:border-[var(--stator-border)]'
@@ -2073,7 +2384,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                         filteredHistory.map((item) => {
                           const delta = computeByteDelta(item.originalBytes, item.outputBytes);
                           return (
-                            <tr key={item.id} className="hover:bg-[var(--stator-shell)]">
+                            <tr key={item.id} className="stator-list-virtual-row hover:bg-[var(--stator-shell)]">
                               <td className="py-2 px-2.5 text-[var(--stator-fg-subtle)] whitespace-nowrap">
                                 {item.timestamp}
                               </td>
@@ -2168,15 +2479,18 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                   dragOver={dragOver}
                   scrubbingExif={scrubbingExif}
                   recentFolders={recentFolders}
+                  quickPresets={quickStartPresets}
                   onZoomChange={setZoom}
                   onPanChange={setPan}
-                  onToggleCheckerboard={() => setCheckerboard((c) => !c)}
+                  onToggleCheckerboard={handleToggleCheckerboard}
                   onChangeCompareMode={setStageViewMode}
                   onDimensionsDetected={setActiveDimensions}
-                  onOpenFiles={() => void handleOpenFiles()}
-                  onOpenFolder={() => void handleOpenFolder()}
-                  onOpenRecentFolder={(dir) => void loadFolder(dir)}
-                  onStripExif={(p) => void handleStripExif(p)}
+                  onOpenFiles={handleTriggerOpenFiles}
+                  onOpenFolder={handleTriggerOpenFolder}
+                  onPasteImage={handlePasteFromEmptyStage}
+                  onApplyPreset={applyPreset}
+                  onOpenRecentFolder={handleTriggerLoadFolder}
+                  onStripExif={handleTriggerStripExif}
                 />
               </motion.div>
             )}
@@ -2201,345 +2515,29 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
               transition={{ duration: 0.24, delay: 0.1, ease: MOTION_EASE_OUT }}
               className="shrink-0 border-l border-[var(--stator-border)] bg-[var(--stator-shell)] flex flex-col overflow-hidden"
             >
-              <div className="h-9 px-3 border-b border-[var(--stator-border)] flex items-center justify-between shrink-0">
-                <span className="text-[11px] font-semibold">Inspector</span>
-                <span className="font-mono text-[10px] text-[var(--stator-fg-subtle)]">
-                  {activeTab ? activeTab.ext.toUpperCase() : 'NONE'}
-                </span>
-              </div>
-
-              <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3.5">
-                {/* Collapsible Presets Section */}
-                <div className="border border-[var(--stator-border)] bg-[var(--stator-surface)] shadow-[var(--stator-inner-highlight)]">
-                  <button
-                    type="button"
-                    onClick={() => setPresetsOpen((o) => !o)}
-                    className="w-full px-2.5 py-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--stator-fg)] cursor-pointer hover:bg-[var(--stator-surface-2)]"
-                    aria-expanded={presetsOpen}
-                  >
-                    <span>Presets ({allPresets.length})</span>
-                    {presetsOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                  </button>
-
-                  <AnimatePresence initial={false}>
-                    {presetsOpen && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: 'auto' }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={{ duration: 0.18, ease: MOTION_EASE_OUT }}
-                        className="overflow-hidden border-t border-[var(--stator-border)]"
-                      >
-                        <div className="p-2 grid grid-cols-2 gap-1.5">
-                          {allPresets.map((preset) => {
-                            const selected = activePresetId === preset.id;
-                            return (
-                              <div
-                                key={preset.id}
-                                className={`relative border rounded-sm p-1.5 text-left transition-colors ${
-                                  selected
-                                    ? 'border-[var(--stator-fg)] bg-[var(--stator-surface-2)]'
-                                    : 'border-[var(--stator-border)] bg-[var(--stator-canvas)] hover:border-[var(--stator-border-strong)]'
-                                }`}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => applyPreset(preset)}
-                                  className="w-full text-left cursor-pointer"
-                                >
-                                  <div className="text-[10px] font-medium text-[var(--stator-fg)] truncate pr-3">
-                                    {preset.name}
-                                  </div>
-                                  <div className="font-mono text-[9px] text-[var(--stator-fg-subtle)] truncate mt-0.5">
-                                    {preset.description}
-                                  </div>
-                                </button>
-                                {!preset.builtIn && (
-                                  <button
-                                    type="button"
-                                    aria-label={`Delete preset ${preset.name}`}
-                                    onClick={() => {
-                                      setCustomPresets((prev) => prev.filter((p) => p.id !== preset.id));
-                                      showToast(`Deleted preset: ${preset.name}`, 'info');
-                                    }}
-                                    className="absolute top-1 right-1 p-0.5 text-[var(--stator-fg-subtle)] hover:text-[var(--stator-danger)] cursor-pointer"
-                                  >
-                                    <X className="w-2.5 h-2.5" />
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        <div className="px-2 pb-2">
-                          {savingPreset ? (
-                            <div className="flex items-center gap-1">
-                              <input
-                                type="text"
-                                autoFocus
-                                value={newPresetName}
-                                onChange={(e) => setNewPresetName(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') handleSaveCustomPreset();
-                                  if (e.key === 'Escape') setSavingPreset(false);
-                                }}
-                                placeholder="Preset name"
-                                className="flex-1 min-w-0 border border-[var(--stator-border-control)] bg-[var(--stator-canvas)] px-2 py-1 text-[10px] rounded-sm"
-                              />
-                              <button
-                                type="button"
-                                onClick={handleSaveCustomPreset}
-                                className="border border-[var(--stator-cta-bg)] bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] px-2 py-1 text-[10px] font-medium rounded-sm cursor-pointer"
-                              >
-                                Save
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setSavingPreset(true)}
-                              className="w-full inline-flex items-center justify-center gap-1 border border-dashed border-[var(--stator-border-strong)] py-1 text-[10px] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] hover:border-[var(--stator-border-control)] rounded-sm cursor-pointer"
-                            >
-                              <Save className="w-3 h-3" />
-                              Save Custom Preset
-                            </button>
-                          )}
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-
-                {/* Encoder */}
-                <div className="space-y-1.5">
-                  <label htmlFor="desktop-encoder" className="block text-[11px] text-[var(--stator-fg-muted)]">
-                    Encoder
-                  </label>
-                  <select
-                    id="desktop-encoder"
-                    value={exportSettings.encoder}
-                    onChange={(e) => {
-                      setActivePresetId(null);
-                      setExportSettings((s) => ({ ...s, encoder: e.target.value }));
-                    }}
-                    className="w-full border border-[var(--stator-border-control)] bg-[var(--stator-surface)] px-2 py-1 font-mono text-xs text-[var(--stator-fg)] rounded-sm"
-                  >
-                    {encoderOptions.map((enc) => (
-                      <option key={enc} value={enc}>
-                        {enc}
-                        {diagnostics?.hardwareEncoders?.includes(enc) ? ' (GPU)' : ' (CPU)'}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Target Extension */}
-                <div className="space-y-1.5">
-                  <label htmlFor="desktop-format" className="block text-[11px] text-[var(--stator-fg-muted)]">
-                    Output Format
-                  </label>
-                  <select
-                    id="desktop-format"
-                    value={exportSettings.targetExt}
-                    onChange={(e) => {
-                      setActivePresetId(null);
-                      setExportSettings((s) => ({ ...s, targetExt: e.target.value, extractFrames: false }));
-                    }}
-                    className="w-full border border-[var(--stator-border-control)] bg-[var(--stator-surface)] px-2 py-1 font-mono text-xs text-[var(--stator-fg)] rounded-sm"
-                  >
-                    {['mp4', 'webm', 'mov', 'webp', 'avif', 'png', 'jpg'].map((ext) => (
-                      <option key={ext} value={ext}>
-                        .{ext}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Scrubbable CRF / Quality */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span
-                      onPointerDown={makeScrubHandler(exportSettings.qualityCrf, 10, 40, (v) => {
-                        setActivePresetId(null);
-                        setExportSettings((s) => ({ ...s, qualityCrf: v }));
-                      })}
-                      className="text-[var(--stator-fg-muted)] cursor-ew-resize underline decoration-dotted underline-offset-2"
-                      title="Drag horizontally to scrub value"
-                    >
-                      Quality / CRF
-                    </span>
-                    <span className="font-mono tabular-nums text-[var(--stator-fg)]">
-                      {exportSettings.qualityCrf}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={10}
-                    max={40}
-                    value={exportSettings.qualityCrf}
-                    onChange={(e) => {
-                      setActivePresetId(null);
-                      setExportSettings((s) => ({ ...s, qualityCrf: Number(e.target.value) }));
-                    }}
-                    aria-label="Quality CRF"
-                    className="w-full stator-slider"
-                    style={
-                      { '--slider-pct': `${((exportSettings.qualityCrf - 10) / 30) * 100}%` } as React.CSSProperties
-                    }
-                  />
-                </div>
-
-                {/* Scrubbable Scale */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span
-                      onPointerDown={makeScrubHandler(exportSettings.scalePct, 25, 100, (v) => {
-                        setActivePresetId(null);
-                        setExportSettings((s) => ({ ...s, scalePct: v }));
-                      })}
-                      className="text-[var(--stator-fg-muted)] cursor-ew-resize underline decoration-dotted underline-offset-2"
-                      title="Drag horizontally to scrub value"
-                    >
-                      Scale %
-                    </span>
-                    <span className="font-mono tabular-nums text-[var(--stator-fg)]">
-                      {exportSettings.scalePct}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={25}
-                    max={100}
-                    step={5}
-                    value={exportSettings.scalePct}
-                    onChange={(e) => {
-                      setActivePresetId(null);
-                      setExportSettings((s) => ({ ...s, scalePct: Number(e.target.value) }));
-                    }}
-                    aria-label="Output scale percent"
-                    className="w-full stator-slider"
-                    style={
-                      { '--slider-pct': `${((exportSettings.scalePct - 25) / 75) * 100}%` } as React.CSSProperties
-                    }
-                  />
-                </div>
-
-                {/* Quick Toggles: FPS, Strip Audio, Strip Metadata */}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <label className="flex items-center gap-1.5 border border-[var(--stator-border)] bg-[var(--stator-surface)] px-2 py-1.5 text-[10px] text-[var(--stator-fg-muted)] cursor-pointer rounded-sm">
-                    <input
-                      type="checkbox"
-                      checked={exportSettings.stripMetadata}
-                      onChange={(e) => {
-                        setActivePresetId(null);
-                        setExportSettings((s) => ({ ...s, stripMetadata: e.target.checked }));
-                      }}
-                      className="accent-[var(--stator-fg)]"
-                    />
-                    Strip EXIF
-                  </label>
-                  <label className="flex items-center gap-1.5 border border-[var(--stator-border)] bg-[var(--stator-surface)] px-2 py-1.5 text-[10px] text-[var(--stator-fg-muted)] cursor-pointer rounded-sm">
-                    <input
-                      type="checkbox"
-                      checked={exportSettings.stripAudio}
-                      onChange={(e) => {
-                        setActivePresetId(null);
-                        setExportSettings((s) => ({ ...s, stripAudio: e.target.checked }));
-                      }}
-                      className="accent-[var(--stator-fg)]"
-                    />
-                    Mute Audio
-                  </label>
-                </div>
-
-                {/* Output Path Template */}
-                <div className="space-y-1.5 pt-2 border-t border-[var(--stator-border)]">
-                  <label htmlFor="desktop-out-template" className="block text-[11px] text-[var(--stator-fg-muted)]">
-                    Output Path Template
-                  </label>
-                  <input
-                    id="desktop-out-template"
-                    type="text"
-                    value={exportSettings.outputTemplate}
-                    onChange={(e) => {
-                      setActivePresetId(null);
-                      setExportSettings((s) => ({ ...s, outputTemplate: e.target.value }));
-                    }}
-                    className="w-full border border-[var(--stator-border-control)] bg-[var(--stator-surface)] px-2 py-1 font-mono text-[11px] text-[var(--stator-fg)] rounded-sm"
-                  />
-                  <div
-                    title={resolvedOutputPath}
-                    className="font-mono text-[10px] text-[var(--stator-fg-subtle)] truncate"
-                  >
-                    {resolvedOutputPath}
-                  </div>
-                </div>
-
-                {/* Expandable Live FFmpeg Command Inspector */}
-                <div className="border border-[var(--stator-border)] bg-[var(--stator-surface)]">
-                  <button
-                    type="button"
-                    onClick={() => setCommandDrawerOpen((o) => !o)}
-                    aria-expanded={commandDrawerOpen}
-                    className="w-full px-2.5 py-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--stator-fg)] cursor-pointer hover:bg-[var(--stator-surface-2)]"
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <Terminal className="w-3 h-3" />
-                      Command Inspector
-                    </span>
-                    {commandDrawerOpen ? (
-                      <ChevronUp className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                  <AnimatePresence initial={false}>
-                    {commandDrawerOpen && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: 'auto' }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={{ duration: 0.18, ease: MOTION_EASE_OUT }}
-                        className="overflow-hidden border-t border-[var(--stator-border)] p-2 space-y-2"
-                      >
-                        <pre className="max-h-28 overflow-auto bg-[var(--stator-canvas)] border border-[var(--stator-border)] p-2 font-mono text-[10px] text-[var(--stator-fg-muted)] whitespace-pre select-text">
-                          {cliCommandPreview}
-                        </pre>
-                        <button
-                          type="button"
-                          onClick={() => void copyTextSafe(cliCommandPreview, 'FFmpeg command')}
-                          className="w-full inline-flex items-center justify-center gap-1 border border-[var(--stator-border-control)] bg-[var(--stator-canvas)] py-1 text-[10px] text-[var(--stator-fg)] rounded-sm cursor-pointer hover:bg-[var(--stator-surface-2)]"
-                        >
-                          <Copy className="w-3 h-3" />
-                          Copy Command
-                        </button>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-
-                {/* Primary Actions */}
-                <div className="space-y-2 pt-2 border-t border-[var(--stator-border)]">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.985 }}
-                    onClick={() => void handleRunExport()}
-                    className="w-full h-8 inline-flex items-center justify-center gap-1.5 border border-[var(--stator-cta-bg)] bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] text-xs font-medium rounded-sm cursor-pointer hover:opacity-90"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    Export via Native FFmpeg
-                  </motion.button>
-                  <button
-                    type="button"
-                    onClick={() => void copyTextSafe(cliCommandPreview, 'FFmpeg / CLI')}
-                    className="w-full h-8 inline-flex items-center justify-center gap-1.5 border border-[var(--stator-border-control)] bg-[var(--stator-surface)] text-[var(--stator-fg)] text-xs rounded-sm cursor-pointer hover:bg-[var(--stator-surface-2)]"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    Copy as FFmpeg / CLI
-                  </button>
-                </div>
-              </div>
+              <DesktopInspector
+                activeExt={activeTab ? activeTab.ext : null}
+                hasActiveTab={Boolean(activeTab)}
+                allPresets={allPresets}
+                activePresetId={activePresetId}
+                exportSettings={exportSettings}
+                encoderOptions={encoderOptions}
+                hardwareEncoders={diagnostics?.hardwareEncoders ?? []}
+                outputDir={outputDir}
+                safeOutput={safeOutput}
+                allowOverwrite={allowOverwrite}
+                cliCommandPreview={cliCommandPreview}
+                advancedOpen={advancedOpen}
+                onToggleAdvanced={handleToggleAdvanced}
+                onApplyPreset={applyPreset}
+                onSaveCustomPreset={handleSaveCustomPreset}
+                onDeleteCustomPreset={handleDeleteCustomPreset}
+                onChangeSettings={handleChangeExportSettings}
+                onToggleAllowOverwrite={setAllowOverwrite}
+                onChooseOutputFolder={() => void handleChooseOutputFolder()}
+                onRunExport={handleTriggerRunExport}
+                onCopyCommand={handleCopyCliPreview}
+              />
             </motion.aside>
           </>
         )}
@@ -2605,7 +2603,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                 />
                 <button
                   type="button"
-                  onClick={() => setActiveJobs((prev) => prev.filter((j) => j.status === 'running'))}
+                  onClick={handleClearCompletedWithUndo}
                   className="px-1.5 py-0.5 text-[10px] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
                 >
                   Clear done
@@ -2626,9 +2624,9 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
         <AnimatePresence initial={false}>
           {drawerOpen && (
             <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 124, opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: previewQueueShowcase ? 196 : 138 }}
+              exit={{ opacity: 0, height: 0 }}
               transition={{ duration: 0.2, ease: MOTION_EASE_OUT }}
               className="overflow-y-auto p-2 bg-[var(--stator-canvas)]"
             >
@@ -2641,201 +2639,43 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-1.5">
-                    {filteredJobs.map((job, idx) => {
-                      const pct = job.progress.percent ?? 0;
-                      const elapsed = nowTickMs - job.startedAtMs;
-                      const delta =
-                        job.outputBytes !== null
-                          ? computeByteDelta(job.originalBytes, job.outputBytes)
-                          : null;
-                      return (
-                        <motion.div
-                          key={job.jobId}
-                          layout
-                          initial={{ opacity: 0, y: 4 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -4 }}
-                          transition={{ duration: 0.16, ease: MOTION_EASE_OUT }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setContextMenu({
-                              x: e.clientX,
-                              y: e.clientY,
-                              job,
-                              entry: {
-                                path: job.inputPath,
-                                name: job.label,
-                                ext: job.ext,
-                                sizeBytes: job.originalBytes,
-                                modifiedMs: job.startedAtMs,
-                                hasExifHeader: false,
-                              },
-                            });
-                          }}
-                          className="border border-[var(--stator-border)] bg-[var(--stator-surface)] shadow-[var(--stator-inner-highlight)] px-2.5 py-1.5 flex items-center gap-2.5"
-                        >
-                          {/* Reorder Arrows */}
-                          <div className="flex flex-col shrink-0">
-                            <button
-                              type="button"
-                              aria-label="Move job up"
-                              disabled={idx === 0}
-                              onClick={() => setActiveJobs((prev) => reorderItems(prev, idx, idx - 1))}
-                              className="text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] disabled:opacity-25 cursor-pointer"
-                            >
-                              <ArrowUp className="w-2.5 h-2.5" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label="Move job down"
-                              disabled={idx === filteredJobs.length - 1}
-                              onClick={() => setActiveJobs((prev) => reorderItems(prev, idx, idx + 1))}
-                              className="text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] disabled:opacity-25 cursor-pointer"
-                            >
-                              <ArrowDown className="w-2.5 h-2.5" />
-                            </button>
-                          </div>
-
-                          {/* Thumbnail */}
-                          <div className="w-9 h-7 shrink-0 border border-[var(--stator-border)] bg-[var(--stator-canvas)] flex items-center justify-center overflow-hidden">
-                            {previewMode && IMAGE_EXTS.has(job.ext) ? (
-                              <img src={PREVIEW_SAMPLE_BEFORE_URL} alt="" className="w-full h-full object-cover" />
-                            ) : job.outputPreviewUrl ? (
-                              <img src={job.outputPreviewUrl} alt="" className="w-full h-full object-cover" />
-                            ) : VIDEO_EXTS.has(job.ext) ? (
-                              <Film className="w-3 h-3 text-[var(--stator-fg-subtle)]" />
-                            ) : (
-                              <ImageIcon className="w-3 h-3 text-[var(--stator-fg-subtle)]" />
-                            )}
-                          </div>
-
-                          <div className="min-w-0 w-36 shrink-0">
-                            <div className="text-[11px] font-medium truncate">{job.label}</div>
-                            <div
-                              className={`font-mono text-[9px] uppercase flex items-center gap-1 ${
-                                job.status === 'completed'
-                                  ? 'text-[var(--stator-success)]'
-                                  : job.status === 'failed'
-                                  ? 'text-[var(--stator-danger)]'
-                                  : 'text-[var(--stator-fg-subtle)]'
-                              }`}
-                            >
-                              {job.status === 'completed' && <Check className="w-2.5 h-2.5" />}
-                              <span>{job.status}</span>
-                              {job.status === 'running' && (
-                                <span className="tabular-nums">{formatElapsedShort(elapsed)}</span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="flex-1 min-w-0">
-                            <div className="relative h-1.5 bg-[var(--stator-surface-2)] overflow-hidden">
-                              <div
-                                className={`h-full bg-[var(--stator-fg)] transition-[width] duration-200 ${
-                                  job.status === 'running' ? 'relative stator-progress-shimmer' : ''
-                                }`}
-                                style={{ width: `${clamp(pct, job.status === 'running' ? 4 : 0, 100)}%` }}
-                              />
-                            </div>
-                            <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[var(--stator-fg-muted)] truncate">
-                              {job.error ? (
-                                <span className="text-[var(--stator-danger)]">{job.error}</span>
-                              ) : job.status === 'completed' && job.outputBytes !== null ? (
-                                <>
-                                  {formatBytesCompact(job.originalBytes)} &rarr; {formatBytesCompact(job.outputBytes)}
-                                  {delta && (
-                                    <span
-                                      className={`ml-1 ${
-                                        delta.improved ? 'text-[var(--stator-success)]' : 'text-[var(--stator-fg-subtle)]'
-                                      }`}
-                                    >
-                                      ({delta.pctLabel})
-                                    </span>
-                                  )}
-                                </>
-                              ) : (
-                                formatProgressSummary(job.progress, elapsed)
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Row Actions */}
-                          <div className="flex items-center gap-1 shrink-0">
-                            {job.status === 'running' && (
-                              <button
-                                type="button"
-                                onClick={() => void handleCancelJob(job.jobId)}
-                                className="border border-[var(--stator-danger)]/40 text-[var(--stator-danger)] px-2 py-0.5 text-[10px] rounded-sm cursor-pointer hover:bg-[var(--stator-danger-soft)]"
-                              >
-                                Cancel
-                              </button>
-                            )}
-                            {(job.status === 'failed' || job.status === 'canceled') && (
-                              <button
-                                type="button"
-                                title="Retry job"
-                                onClick={() =>
-                                  void executeJob({
-                                    label: job.label,
-                                    inputPath: job.inputPath,
-                                    outputPath: job.outputPath,
-                                    ext: job.ext,
-                                    args: job.args,
-                                    encoder: job.encoder,
-                                    originalBytes: job.originalBytes,
-                                  })
-                                }
-                                className="p-1 border border-[var(--stator-border)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] rounded-sm cursor-pointer"
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              title="Preview"
-                              onClick={() => {
-                                openFileTab({ path: job.inputPath, name: job.label, ext: job.ext });
-                                setMode('library');
-                              }}
-                              className="p-1 border border-[var(--stator-border)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] rounded-sm cursor-pointer"
-                            >
-                              <ImageIcon className="w-3 h-3" />
-                            </button>
-                            {job.status === 'completed' && (
-                              <button
-                                type="button"
-                                title="Open output"
-                                onClick={() => void openPathSafe(job.outputPath)}
-                                className="p-1 border border-[var(--stator-border)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] rounded-sm cursor-pointer"
-                              >
-                                <ExternalLink className="w-3 h-3" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              title="Reveal in folder"
-                              onClick={() =>
-                                void revealSafe(job.status === 'completed' ? job.outputPath : job.inputPath)
-                              }
-                              className="p-1 border border-[var(--stator-border)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] rounded-sm cursor-pointer"
-                            >
-                              <FolderOpen className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              title="Remove"
-                              onClick={() =>
-                                setActiveJobs((prev) => prev.filter((j) => j.jobId !== job.jobId))
-                              }
-                              className="p-1 border border-[var(--stator-border)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-danger)] rounded-sm cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        </motion.div>
-                      );
-                    })}
+                    {filteredJobs.map((job, idx) => (
+                      <DesktopQueueRow
+                        key={job.jobId}
+                        jobId={job.jobId}
+                        index={idx}
+                        totalCount={filteredJobs.length}
+                        label={job.label}
+                        inputPath={job.inputPath}
+                        outputPath={job.outputPath}
+                        ext={job.ext}
+                        encoder={job.encoder}
+                        status={job.status}
+                        originalBytes={job.originalBytes}
+                        outputBytes={job.outputBytes}
+                        error={job.error}
+                        previewSrc={
+                          previewMode && IMAGE_EXTS.has(job.ext)
+                            ? PREVIEW_SAMPLE_BEFORE_URL
+                            : job.outputPreviewUrl ?? null
+                        }
+                        fps={job.progress.fps}
+                        speed={job.progress.speed}
+                        outTimeMs={job.progress.outTimeMs}
+                        percent={job.progress.percent}
+                        elapsedMs={job.status === 'running' ? nowTickMs - job.startedAtMs : 0}
+                        onMove={handleMoveJob}
+                        onCancel={handleTriggerCancelJob}
+                        onRetry={handleRetryJobById}
+                        onRecoveryAction={handleRecoveryAction}
+                        onPreview={handlePreviewJobById}
+                        onOpenOutput={handleTriggerOpenOutput}
+                        onReveal={handleTriggerReveal}
+                        onRemove={handleRemoveJobWithUndo}
+                        onCopyLog={handleCopyRawLog}
+                        onContextMenu={handleRowContextMenu}
+                      />
+                    ))}
                   </div>
                 )
               ) : (
@@ -3099,8 +2939,8 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                     </div>
                     <div className="relative h-1.5 bg-[var(--stator-surface-2)] overflow-hidden">
                       <div
-                        className="relative h-full bg-[var(--stator-fg)] stator-progress-shimmer transition-[width] duration-150"
-                        style={{ width: `${clamp(updateProgress?.percent ?? 15, 0, 100)}%` }}
+                        className="relative h-full w-full origin-left bg-[var(--stator-fg)] stator-progress-shimmer transition-transform duration-150"
+                        style={{ transform: `scaleX(${clamp(updateProgress?.percent ?? 15, 0, 100) / 100})` }}
                       />
                     </div>
                   </div>
@@ -3164,16 +3004,17 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Dismissible Toast */}
+      {/* Dismissible Toast with Undo Support */}
       <AnimatePresence>
         {toast && (
           <motion.div
             role="status"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 8 }}
+            data-testid="desktop-toast"
+            initial={{ opacity: 0, transform: 'translateY(8px)' }}
+            animate={{ opacity: 1, transform: 'translateY(0px)' }}
+            exit={{ opacity: 0, transform: 'translateY(8px)' }}
             transition={{ duration: 0.16, ease: MOTION_EASE_OUT }}
-            className={`fixed bottom-9 right-4 z-40 border bg-[var(--stator-surface)] stator-surface-floating px-3 py-1.5 text-xs flex items-center gap-2 max-w-[380px] ${
+            className={`fixed bottom-9 right-4 z-40 border bg-[var(--stator-surface)] stator-surface-floating px-3 py-1.5 text-xs flex items-center gap-2 max-w-[420px] ${
               toast.tone === 'error'
                 ? 'border-[var(--stator-danger)]/50 text-[var(--stator-danger)]'
                 : toast.tone === 'success'
@@ -3181,16 +3022,29 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                 : 'border-[var(--stator-border-control)] text-[var(--stator-fg)]'
             }`}
           >
-            {toast.tone === 'error' && <AlertCircle className="w-3.5 h-3.5 shrink-0" />}
-            {toast.tone === 'success' && <Check className="w-3.5 h-3.5 shrink-0 text-[var(--stator-success)]" />}
+            {toast.tone === 'error' && <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+            {toast.tone === 'success' && <Check className="w-3.5 h-3.5 shrink-0 text-[var(--stator-success)]" aria-hidden="true" />}
             <span className="truncate">{toast.msg}</span>
+            {toast.undoAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  const act = toast.undoAction;
+                  setToast(null);
+                  act?.run();
+                }}
+                className="border border-[var(--stator-cta-bg)] bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] px-2 py-0.5 text-[10px] font-medium cursor-pointer hover:opacity-90 shrink-0"
+              >
+                {toast.undoAction.label}
+              </button>
+            )}
             <button
               type="button"
               aria-label="Dismiss notification"
               onClick={() => setToast(null)}
               className="text-[var(--stator-fg-subtle)] hover:text-[var(--stator-fg)] cursor-pointer shrink-0"
             >
-              <X className="w-3 h-3" />
+              <X className="w-3 h-3" aria-hidden="true" />
             </button>
           </motion.div>
         )}

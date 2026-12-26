@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   ChevronRight,
@@ -53,7 +53,9 @@ import {
   SegmentedControl,
   ToggleSwitch,
 } from '../ui/Primitives.tsx';
-import { ExifInspectorModal } from './ExifInspectorModal.tsx';
+const ExifInspectorModal = lazy(() =>
+  import('./ExifInspectorModal.tsx').then((m) => ({ default: m.ExifInspectorModal }))
+);
 import { EffectsInspectorSection } from './EffectsInspectorSection.tsx';
 import { GifStudioTabId } from '../gif-studio/types.ts';
 import {
@@ -2517,17 +2519,21 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
         </AnimatePresence>
       </div>
 
-      <ExifInspectorModal
-        open={showExifModal}
-        file={item.file || null}
-        category={item.typeCategory}
-        dimensions={item.dimensions}
-        duration={item.duration}
-        streamMetadata={item.streamMetadata}
-        stripMetadataEnabled={Boolean(preset.stripMetadata)}
-        onToggleStripMetadata={(next) => updatePreset({ stripMetadata: next }, 'Strip metadata')}
-        onClose={() => setShowExifModal(false)}
-      />
+      {showExifModal && (
+        <Suspense fallback={null}>
+          <ExifInspectorModal
+            open={showExifModal}
+            file={item.file || null}
+            category={item.typeCategory}
+            dimensions={item.dimensions}
+            duration={item.duration}
+            streamMetadata={item.streamMetadata}
+            stripMetadataEnabled={Boolean(preset.stripMetadata)}
+            onToggleStripMetadata={(next) => updatePreset({ stripMetadata: next }, 'Strip metadata')}
+            onClose={() => setShowExifModal(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };
