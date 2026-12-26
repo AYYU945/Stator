@@ -84,7 +84,7 @@ export const PREVIEW_DIAGNOSTICS: DesktopDiagnostics = {
   platform: 'windows',
   arch: 'x86_64',
   cpuCores: 12,
-  appVersion: '2.2.5',
+  appVersion: '2.2.6',
   nativeFfmpegAvailable: true,
   nativeFfmpegPath: 'ffmpeg',
   nativeFfmpegVersion: 'ffmpeg version 7.1-full_build',

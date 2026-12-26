@@ -4,6 +4,14 @@ All notable changes to Stator will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.6] - 2026-12-26 - Windows In-App Updater & WebView2 Cache Invalidation Fix
+
+### Fixed
+* **Service Worker Disabled on Desktop:** Switched `vite-plugin-pwa` to `injectRegister: false` and added `syncServiceWorkerForRuntime()` so Web Studio continues registering its PWA service worker in production while Tauri Desktop never registers one and actively unregisters any existing service worker registrations and stale Workbox/PWA caches without touching user data.
+* **Automatic WebView2 Cache Invalidation on Upgrade:** Added a Windows-only `.last_launched_version` check in `src-tauri/src/lib.rs` during `setup` that clears only WebView2's volatile asset caches (`Cache`, `Code Cache`, `GPUCache`, `Service Worker`) on version change while preserving `Local Storage`, `IndexedDB`, `presets.json`, and `agent-policy.json`.
+* **Consistent Windows NSIS Updater Configuration:** Set `bundle.publisher` to `"AYYU945"`, locked `bundle.windows.nsis.installMode` to `"currentUser"`, set `plugins.updater.windows.installMode` to `"passive"`, and pinned `latest.json`'s `windows-x86_64` updater entry to the NSIS `-setup.exe` artifact in `.github/workflows/release-desktop.yml`.
+* **Clean Pre-Update Teardown:** Cancels active FFmpeg child processes and flushes shared config writes before starting `downloadAndInstall()`, disables the **Install & Restart** button during install with clear status text (`Downloading update...` -> `Launching installer...`), and skips redundant `relaunch()` on Windows where NSIS handles exit and restart.
+
 ## [2.2.5] - 2026-12-26 - Target Size, Trim/Crop, Clipboard/Taskbar & Custom Agent Controls
 
 ### Added
