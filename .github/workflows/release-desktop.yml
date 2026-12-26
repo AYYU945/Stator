@@ -104,3 +104,50 @@ jobs:
           prerelease: false
           includeUpdaterJson: true
           args: ${{ matrix.args }}
+
+      - name: Pin Windows updater manifest to NSIS setup installer
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          VER="$(node -p "require('./package.json').version")"
+          TAG="v${VER}" node --input-type=module -e '
+            const token = process.env.GITHUB_TOKEN;
+            const repo = process.env.GITHUB_REPOSITORY;
+            const tag = process.env.TAG;
+            const headers = {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/vnd.github+json",
+              "User-Agent": "stator-release-workflow",
+            };
+            const relRes = await fetch(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, { headers });
+            if (!relRes.ok) throw new Error(`Release lookup failed: ${relRes.status} ${await relRes.text()}`);
+            const rel = await relRes.json();
+            const asset = rel.assets.find((a) => a.name === "latest.json");
+            if (!asset) throw new Error("latest.json not found on release");
+            const jsonRes = await fetch(asset.url, {
+              headers: { ...headers, Accept: "application/octet-stream" },
+            });
+            if (!jsonRes.ok) throw new Error(`latest.json download failed: ${jsonRes.status}`);
+            const manifest = await jsonRes.json();
+            const nsis = manifest.platforms?.["windows-x86_64-nsis"];
+            if (!nsis) {
+              console.log("windows-x86_64-nsis entry not present yet; skipping.");
+              process.exit(0);
+            }
+            manifest.platforms["windows-x86_64"] = { ...nsis };
+            delete manifest.platforms["windows-x86_64-msi"];
+            const body = JSON.stringify(manifest, null, 2) + "\n";
+            const delRes = await fetch(asset.url, { method: "DELETE", headers });
+            if (!delRes.ok) throw new Error(`Failed deleting old latest.json: ${delRes.status}`);
+            const uploadBase = rel.upload_url.replace(/\{.*$/, "");
+            const upRes = await fetch(`${uploadBase}?name=latest.json`, {
+              method: "POST",
+              headers: { ...headers, "Content-Type": "application/json" },
+              body,
+            });
+            if (!upRes.ok) throw new Error(`Failed uploading updated latest.json: ${upRes.status} ${await upRes.text()}`);
+            console.log("Updated latest.json: windows-x86_64 pinned to windows-x86_64-nsis.");
+          '

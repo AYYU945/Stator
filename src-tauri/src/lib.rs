@@ -2691,6 +2691,49 @@ mod commands {
     }
 }
 
+#[cfg(any(windows, test))]
+const WEBVIEW2_VOLATILE_CACHES: &[&str] = &["Cache", "Code Cache", "GPUCache", "Service Worker"];
+
+#[cfg(windows)]
+const LAST_LAUNCHED_VERSION_FILE: &str = ".last_launched_version";
+
+#[cfg(any(windows, test))]
+pub fn should_invalidate_webview_cache(stored_version: Option<&str>, current_version: &str) -> bool {
+    match stored_version.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(prev) => prev != current_version.trim(),
+        None => true,
+    }
+}
+
+#[cfg(any(windows, test))]
+pub fn resolve_safe_webview_cache_targets(eb_default_dir: &Path) -> Vec<PathBuf> {
+    WEBVIEW2_VOLATILE_CACHES
+        .iter()
+        .filter(|rel| {
+            let p = Path::new(rel);
+            p.components().count() == 1 && matches!(p.components().next(), Some(Component::Normal(_)))
+        })
+        .map(|rel| eb_default_dir.join(rel))
+        .collect()
+}
+
+#[cfg(windows)]
+fn invalidate_webview2_cache_on_version_change(app_local_data_dir: &Path, current_version: &str) {
+    let marker_path = app_local_data_dir.join(LAST_LAUNCHED_VERSION_FILE);
+    let stored = fs::read_to_string(&marker_path).ok();
+    if !should_invalidate_webview_cache(stored.as_deref(), current_version) {
+        return;
+    }
+    let eb_default_dir = app_local_data_dir.join("EBWebView").join("Default");
+    for target in resolve_safe_webview_cache_targets(&eb_default_dir) {
+        if target.exists() {
+            let _ = fs::remove_dir_all(&target);
+        }
+    }
+    let _ = fs::create_dir_all(app_local_data_dir);
+    let _ = fs::write(&marker_path, current_version);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let window_state_flags =
@@ -2718,6 +2761,13 @@ pub fn run() {
         .manage(FfmpegJobState::default())
         .manage(AgentWatcherState::default())
         .setup(|app| {
+            #[cfg(windows)]
+            {
+                if let Ok(local_data_dir) = app.path().app_local_data_dir() {
+                    let current_version = app.package_info().version.to_string();
+                    invalidate_webview2_cache_on_version_change(&local_data_dir, &current_version);
+                }
+            }
             if let Some(win) = app.get_webview_window("main") {
                 #[cfg(not(target_os = "macos"))]
                 {
@@ -3026,5 +3076,28 @@ model = "o4-mini"
         let parsed: serde_json::Value = serde_json::from_str(&merged).unwrap();
         assert_eq!(parsed["mcp"]["other"]["command"], "npx");
         assert_eq!(parsed["mcp"]["servers"]["stator"]["command"], "node");
+    }
+
+    #[test]
+    fn detects_webview_cache_invalidation_on_version_change() {
+        assert!(should_invalidate_webview_cache(None, "2.2.6"));
+        assert!(should_invalidate_webview_cache(Some(""), "2.2.6"));
+        assert!(should_invalidate_webview_cache(Some("   "), "2.2.6"));
+        assert!(should_invalidate_webview_cache(Some("2.2.5"), "2.2.6"));
+        assert!(!should_invalidate_webview_cache(Some("2.2.6"), "2.2.6"));
+        assert!(!should_invalidate_webview_cache(Some(" 2.2.6\n"), "2.2.6"));
+    }
+
+    #[test]
+    fn webview_cache_targets_are_allowlisted_under_default() {
+        let base = PathBuf::from("EBWebView").join("Default");
+        let targets = resolve_safe_webview_cache_targets(&base);
+        let names: Vec<String> = targets
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["Cache", "Code Cache", "GPUCache", "Service Worker"]);
+        assert!(targets.iter().all(|p| p.parent() == Some(base.as_path())));
+        assert!(!names.iter().any(|n| n == "Local Storage" || n == "IndexedDB"));
     }
 }

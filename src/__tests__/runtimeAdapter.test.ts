@@ -17,6 +17,7 @@ import {
   pickExportDirectory,
   prepareNativeFfmpegArgs,
   shouldLoadDesktopWorkstation,
+  syncServiceWorkerForRuntime,
 } from '../lib/runtimeAdapter.ts';
 
 afterEach(() => {
@@ -133,5 +134,56 @@ describe('runtimeAdapter', () => {
       date: null,
     });
     expect(await installDesktopUpdate()).toBe(false);
+  });
+
+  it('disables and unregisters service workers on Tauri desktop without deleting user caches', async () => {
+    const unregister = vi.fn().mockResolvedValue(true);
+    const register = vi.fn().mockResolvedValue({});
+    const deleteCache = vi.fn().mockResolvedValue(true);
+
+    vi.stubGlobal('window', {
+      isTauri: true,
+      __TAURI_INTERNALS__: { invoke: vi.fn() },
+    });
+    vi.stubGlobal('navigator', {
+      serviceWorker: {
+        getRegistrations: vi.fn().mockResolvedValue([{ unregister }]),
+        register,
+      },
+    });
+    vi.stubGlobal('caches', {
+      keys: vi.fn().mockResolvedValue([
+        'workbox-precache-v2-http://tauri.localhost/',
+        'stator-wasm-binaries-v1',
+        'user-custom-cache',
+      ]),
+      delete: deleteCache,
+    });
+
+    const outcome = await syncServiceWorkerForRuntime(true, '/');
+    expect(outcome).toBe('unregistered');
+    expect(unregister).toHaveBeenCalledTimes(1);
+    expect(register).not.toHaveBeenCalled();
+    expect(deleteCache).toHaveBeenCalledWith('workbox-precache-v2-http://tauri.localhost/');
+    expect(deleteCache).toHaveBeenCalledWith('stator-wasm-binaries-v1');
+    expect(deleteCache).not.toHaveBeenCalledWith('user-custom-cache');
+  });
+
+  it('registers the service worker on Web Studio in production', async () => {
+    const register = vi.fn().mockResolvedValue({});
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(),
+    });
+    vi.stubGlobal('document', { readyState: 'complete' });
+    vi.stubGlobal('navigator', {
+      serviceWorker: {
+        getRegistrations: vi.fn().mockResolvedValue([]),
+        register,
+      },
+    });
+
+    const outcome = await syncServiceWorkerForRuntime(true, '/Stator/');
+    expect(outcome).toBe('registered');
+    expect(register).toHaveBeenCalledWith('/Stator/sw.js');
   });
 });

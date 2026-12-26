@@ -203,6 +203,55 @@ export function isMacDesktop(): boolean {
   return /mac/i.test(navigator.platform || navigator.userAgent || '');
 }
 
+export function isWindowsDesktop(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /win/i.test(navigator.platform || navigator.userAgent || '');
+}
+
+const DESKTOP_STALE_CACHE_PREFIXES = ['workbox-', 'stator-wasm-binaries-'];
+
+/**
+ * Disables Service Workers inside Tauri Desktop and removes any stale SW
+ * registrations or Workbox/PWA asset caches without touching user data.
+ * On Web Studio (non-Tauri), registers the PWA service worker on window load.
+ */
+export async function syncServiceWorkerForRuntime(
+  isProd = import.meta.env.PROD,
+  baseUrl = import.meta.env.BASE_URL || '/'
+): Promise<'unregistered' | 'registered' | 'skipped'> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return 'skipped';
+  }
+  if (isDesktopRuntime()) {
+    try {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.allSettled(registrations.map((reg) => reg.unregister()));
+    } catch {
+      // Ignore SW cleanup errors in restricted webview contexts
+    }
+    if (typeof caches !== 'undefined') {
+      try {
+        const keys = await caches.keys();
+        const stale = keys.filter((k) =>
+          DESKTOP_STALE_CACHE_PREFIXES.some((prefix) => k.startsWith(prefix))
+        );
+        await Promise.allSettled(stale.map((k) => caches.delete(k)));
+      } catch {
+        // Ignore cache storage errors
+      }
+    }
+    return 'unregistered';
+  }
+  if (!isProd || typeof window === 'undefined') return 'skipped';
+  const swUrl = `${baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`}sw.js`;
+  const register = () => {
+    void navigator.serviceWorker.register(swUrl).catch(() => {});
+  };
+  if (document.readyState === 'complete') register();
+  else window.addEventListener('load', register, { once: true });
+  return 'registered';
+}
+
 async function invokeDesktop<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!isDesktopRuntime()) {
     throw new Error('Desktop IPC unavailable in web browser runtime.');
@@ -798,8 +847,10 @@ export async function installDesktopUpdate(
   });
 
   pendingDesktopUpdate = null;
-  const { relaunch } = await import('@tauri-apps/plugin-process');
-  await relaunch();
+  if (!isWindowsDesktop()) {
+    const { relaunch } = await import('@tauri-apps/plugin-process');
+    await relaunch();
+  }
   return true;
 }
 

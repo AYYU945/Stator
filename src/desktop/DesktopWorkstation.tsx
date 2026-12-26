@@ -1923,12 +1923,26 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
       return;
     }
     try {
+      // Cancel active FFmpeg child processes and flush config before NSIS replaces files.
+      const runningIds = activeJobs
+        .filter((j) => j.status === 'running')
+        .map((j) => j.jobId);
+      if (runningIds.length > 0) {
+        runningIds.forEach((id) => canceledJobIdsRef.current.add(id));
+        await Promise.allSettled(runningIds.map((id) => cancelFfmpegJob(id)));
+      }
+      if (isDesktopRuntime()) {
+        await Promise.allSettled([
+          writeSharedConfig('presets.json', serializeCustomPresets(customPresets)),
+          writeSharedConfig('agent-policy.json', JSON.stringify(agentPolicy, null, 2)),
+        ]);
+      }
       await installDesktopUpdate((p) => setUpdateProgress(p));
     } catch (err) {
       setUpdateError(err instanceof Error ? err.message : String(err));
       setUpdateState('error');
     }
-  }, [previewMode, showToast]);
+  }, [activeJobs, agentPolicy, customPresets, previewMode, showToast]);
 
   const commandItems = useMemo(
     () => [
@@ -3343,8 +3357,8 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                     <div className="flex justify-between font-mono text-[10px] tabular-nums text-[var(--stator-fg)]">
                       <span>
                         {updateProgress?.phase === 'installing'
-                          ? 'Installing verified update...'
-                          : 'Downloading signed update...'}
+                          ? 'Launching installer...'
+                          : 'Downloading update...'}
                       </span>
                       <span>
                         {updateProgress?.percent !== null && updateProgress?.percent !== undefined
@@ -3404,11 +3418,12 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                 >
                   Check for Updates
                 </button>
-                {updateState === 'available' && (
+                {(updateState === 'available' || updateState === 'downloading') && (
                   <button
                     type="button"
+                    disabled={updateState === 'downloading'}
                     onClick={() => void handleInstallUpdate()}
-                    className="border border-[var(--stator-cta-bg)] bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] px-3 py-1.5 text-xs font-medium rounded-sm cursor-pointer hover:opacity-90"
+                    className="border border-[var(--stator-cta-bg)] bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] px-3 py-1.5 text-xs font-medium rounded-sm cursor-pointer hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Install &amp; Restart
                   </button>
