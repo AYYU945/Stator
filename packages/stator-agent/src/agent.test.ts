@@ -5,6 +5,17 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  enforceAgentPolicy,
+  loadAllPresets,
+  PolicyBlockedError,
+} from './config.js';
+import {
+  buildContactSheetFilter,
+  buildTrimCropArgs,
+  findPresetByIdOrName,
+  parseProbeOutput,
+} from './extraTools.js';
+import {
   appendAgentEvent,
   endSessionHeartbeat,
   resolveAgentStateDir,
@@ -334,6 +345,11 @@ describe('stator-agent tools', () => {
           'stator_extract_tokens',
           'stator_scrub_exif',
           'stator_desktop_handoff',
+          'stator_probe_media',
+          'stator_trim_crop',
+          'stator_contact_sheet',
+          'stator_list_presets',
+          'stator_run_preset',
         ])
       );
 
@@ -407,6 +423,117 @@ describe('stator-agent tools', () => {
     } finally {
       if (prevEnv === undefined) delete process.env.STATOR_AGENT_STATE_DIR;
       else process.env.STATOR_AGENT_STATE_DIR = prevEnv;
+    }
+  });
+
+  it('parses ffprobe output, builds trim/crop & contact-sheet filters, reads shared presets, and enforces policy', async () => {
+    const sample = JSON.stringify({
+      streams: [
+        { codec_type: 'video', codec_name: 'vp9', pix_fmt: 'yuva420p', width: 1280, height: 720, avg_frame_rate: '30/1' },
+        { codec_type: 'audio', codec_name: 'opus' },
+      ],
+      format: { duration: '15.25', bit_rate: '2400000', size: '4575000' },
+    });
+    const probe = parseProbeOutput(sample, palettePng, 100, true);
+    expect(probe.width).toBe(1280);
+    expect(probe.height).toBe(720);
+    expect(probe.hasAlpha).toBe(true);
+    expect(probe.audioStreams).toBe(1);
+    expect(probe.hasExif).toBe(true);
+    expect(probe.fps).toBe(30);
+
+    const copyArgs = buildTrimCropArgs(
+      { inputPath: 'in.mp4', outputPath: 'out.mp4', startSec: 1, endSec: 5, streamCopy: true },
+      { width: 1280, height: 720, durationSec: 15, audioStreams: 1 }
+    );
+    expect(copyArgs.streamCopyUsed).toBe(true);
+    expect(copyArgs.args).toContain('copy');
+
+    const croppedArgs = buildTrimCropArgs(
+      { inputPath: 'in.mp4', outputPath: 'out.mp4', startSec: 1, endSec: 5, streamCopy: true, aspect: '1:1', targetMb: 8 },
+      { width: 1280, height: 720, durationSec: 15, audioStreams: 1 },
+      { alwaysScrubExif: true }
+    );
+    expect(croppedArgs.streamCopyUsed).toBe(false);
+    expect(croppedArgs.args).toContain('-map_metadata');
+    expect(croppedArgs.args).toContain('-b:v');
+    expect(croppedArgs.computedBitrateKbps).toBeGreaterThan(120);
+
+    const sheetFilter = buildContactSheetFilter({
+      durationSec: 24,
+      columns: 4,
+      rows: 3,
+      tileWidth: 320,
+      drawTimestamps: true,
+    });
+    expect(sheetFilter).toContain('fps=0.5000');
+    expect(sheetFilter).toContain('scale=320:-1');
+    expect(sheetFilter).toContain('drawtext=');
+    expect(sheetFilter).toContain('tile=4x3');
+
+    // Shared config dir presets + policy enforcement
+    const cfgDir = path.join(tmpDir, 'shared-cfg');
+    await fs.mkdir(cfgDir, { recursive: true });
+    await fs.writeFile(
+      path.join(cfgDir, 'presets.json'),
+      JSON.stringify([
+        { id: 'custom-thumb', name: 'Thumb WebP', description: 'Test', builtIn: false, settings: { targetExt: 'webp', qualityCrf: 24 } },
+      ]),
+      'utf8'
+    );
+    const prevCfg = process.env.STATOR_CONFIG_DIR;
+    process.env.STATOR_CONFIG_DIR = cfgDir;
+    try {
+      const allPresets = loadAllPresets();
+      expect(findPresetByIdOrName('Thumb WebP', allPresets)?.id).toBe('custom-thumb');
+
+      expect(() =>
+        enforceAgentPolicy(
+          'stator_probe_media',
+          { inputPath: palettePng },
+          {
+            schema: 'stator.agent.policy.v1',
+            tools: { stator_probe_media: false },
+            allowedRoots: [],
+            alwaysScrubExif: false,
+            neverOverwriteSource: true,
+            maxOutputMb: null,
+          }
+        )
+      ).toThrow(PolicyBlockedError);
+
+      expect(() =>
+        enforceAgentPolicy(
+          'stator_trim_crop',
+          { inputPath: path.join(tmpDir, '..', 'escape.mp4'), outputPath: path.join(tmpDir, 'out.mp4') },
+          {
+            schema: 'stator.agent.policy.v1',
+            tools: {},
+            allowedRoots: [tmpDir],
+            alwaysScrubExif: false,
+            neverOverwriteSource: true,
+            maxOutputMb: null,
+          }
+        )
+      ).toThrow(PolicyBlockedError);
+
+      expect(() =>
+        enforceAgentPolicy(
+          'stator_trim_crop',
+          { inputPath: palettePng, outputPath: palettePng },
+          {
+            schema: 'stator.agent.policy.v1',
+            tools: {},
+            allowedRoots: [tmpDir],
+            alwaysScrubExif: false,
+            neverOverwriteSource: true,
+            maxOutputMb: null,
+          }
+        )
+      ).toThrow(PolicyBlockedError);
+    } finally {
+      if (prevCfg === undefined) delete process.env.STATOR_CONFIG_DIR;
+      else process.env.STATOR_CONFIG_DIR = prevCfg;
     }
   });
 });

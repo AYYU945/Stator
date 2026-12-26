@@ -42,6 +42,7 @@ import {
   buildOutputPathPreview,
   cancelFfmpegJob,
   checkForDesktopUpdate,
+  copyFileToClipboardNative,
   detectMcpClients,
   expandLocalPaths,
   formatBytesCompact,
@@ -55,16 +56,28 @@ import {
   openLocalPath,
   pickExportDirectory,
   pickMediaFiles,
+  probeMediaFile,
   readLocalDirectory,
+  readSharedConfig,
   revealInFolder,
   runNativeFfmpegPath,
+  runNativeFfmpegTwoPass,
+  runNativeImageTargetSize,
   scrubExifFile,
+  setTaskbarProgress,
   subscribeAgentActivity,
   toLocalAssetUrl,
   writeClipboardTextNative,
+  writeSharedConfig,
 } from '../lib/runtimeAdapter.ts';
 import { useDesktopChrome } from './useDesktopChrome.ts';
-import { AgentsControlPanel } from './AgentsControlPanel.tsx';
+import { AgentsControlPanel, type AgentsSubView } from './AgentsControlPanel.tsx';
+import {
+  createDefaultAgentPolicy,
+  parseAgentPolicy,
+  type AgentPolicy,
+  type CustomMcpClientProfile,
+} from './agentPolicy.ts';
 import { DesktopInspector } from './DesktopInspector.tsx';
 import { DesktopQueueRow } from './DesktopQueueRow.tsx';
 import { LaunchOverlay } from './LaunchOverlay.tsx';
@@ -72,6 +85,9 @@ import { MediaStage, type StageViewMode } from './MediaStage.tsx';
 import { ReleaseNotesView } from './ReleaseNotesView.tsx';
 import {
   ADVANCED_OPEN_STORAGE_KEY,
+  AGENT_POLICY_STORAGE_KEY,
+  BATCH_WORKERS_STORAGE_KEY,
+  CUSTOM_MCP_CLIENTS_STORAGE_KEY,
   CUSTOM_PRESETS_STORAGE_KEY,
   EXPORT_HISTORY_STORAGE_KEY,
   LAST_PRESET_STORAGE_KEY,
@@ -80,15 +96,21 @@ import {
   buildFfmpegArgs,
   buildFfmpegCliPreview,
   computeByteDelta,
+  computeTargetVideoBitrateKbps,
   getBuiltInPresets,
+  isHardwareEncoder,
   parseCustomPresets,
+  pickNextRunnableJobs,
   reorderItems,
+  resolveCropPixels,
   resolveSafeOutputPath,
   restoreRemovedItems,
   serializeCustomPresets,
+  type CropSettings,
   type DesktopPreset,
   type ExportSettings,
   type RemovedJobEntry,
+  type TrimSettings,
 } from './desktopPresets.ts';
 import type { FfmpegRecoveryActionId } from './ffmpegErrorMap.ts';
 import { evictRowThumbnail } from './thumbnailCache.ts';
@@ -140,14 +162,19 @@ interface ActiveJob {
   inputPath: string;
   outputPath: string;
   ext: string;
+  targetExt: string;
   args: string[];
   encoder: string;
+  usesGpuEncoder: boolean;
+  targetSizeBytes?: number | null;
+  twoPassVideoBitrateKbps?: number | null;
+  durationMs?: number | null;
   commandLine: string;
   startedAtMs: number;
   originalBytes: number;
   outputBytes: number | null;
   progress: FfmpegProgressEvent;
-  status: 'running' | 'completed' | 'failed' | 'canceled';
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'canceled';
   error?: string;
   outputPreviewUrl?: string | null;
 }
@@ -244,7 +271,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
   // Core workstation navigation & layout state.
   const [mode, setMode] = useState<WorkstationMode>('library');
   const [editTool, setEditTool] = useState<EditSubTool>('markup');
-  const [agentsSubView, setAgentsSubView] = useState<'activity' | 'connections'>('activity');
+  const [agentsSubView, setAgentsSubView] = useState<AgentsSubView>('activity');
   const [sidebarsVisible, setSidebarsVisible] = useState(true);
   const [explorerWidth, setExplorerWidth] = useState<number>(() =>
     readStoredWidth(EXPLORER_WIDTH_KEY, DEFAULT_EXPLORER_WIDTH, 180, 380)
@@ -302,6 +329,27 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
   const [activeAssetUrl, setActiveAssetUrl] = useState<string | null>(null);
   const [activeOutputUrl, setActiveOutputUrl] = useState<string | null>(null);
   const [activeDimensions, setActiveDimensions] = useState<string>('--');
+  const [activeSourceSize, setActiveSourceSize] = useState<{ width: number; height: number } | null>(null);
+  const [activeDurationSec, setActiveDurationSec] = useState<number | null>(null);
+  const [activeFps, setActiveFps] = useState<number | null>(null);
+  const [trimState, setTrimState] = useState<TrimSettings>({
+    enabled: false,
+    startSec: 0,
+    endSec: null,
+    streamCopy: false,
+  });
+  const [cropState, setCropState] = useState<CropSettings>({
+    enabled: false,
+    preset: 'free',
+    x: 0.1,
+    y: 0.1,
+    w: 0.8,
+    h: 0.8,
+  });
+  const [batchWorkers, setBatchWorkers] = useState<number>(() => {
+    const raw = readStoredJson<number>(BATCH_WORKERS_STORAGE_KEY, 2);
+    return Number.isFinite(raw) ? clamp(Math.floor(raw), 1, 4) : 2;
+  });
   const [stageViewMode, setStageViewMode] = useState<StageViewMode>(previewMode ? 'compare' : 'single');
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -365,8 +413,10 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
         inputPath: 'C:/Projects/Stator/media/studio-demo.mp4',
         outputPath: 'C:/Projects/Stator/media/out/studio-demo.mp4',
         ext: 'mp4',
+        targetExt: 'mp4',
         args: ['-c:v', 'h264_nvenc', '-cq', '22'],
         encoder: 'h264_nvenc',
+        usesGpuEncoder: true,
         commandLine: 'ffmpeg -i studio-demo.mp4 -c:v h264_nvenc -cq 22 out/studio-demo.mp4',
         startedAtMs: now - 5400,
         originalBytes: 24_610_550,
@@ -380,8 +430,10 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
         inputPath: 'C:/Projects/Stator/media/hero-capture.png',
         outputPath: 'C:/Projects/Stator/media/out/hero-capture.avif',
         ext: 'png',
+        targetExt: 'avif',
         args: ['-c:v', 'libaom-av1', '-crf', '30'],
         encoder: 'libaom-av1',
+        usesGpuEncoder: false,
         commandLine: 'ffmpeg -i hero-capture.png -c:v libaom-av1 -crf 30 out/hero-capture.avif',
         startedAtMs: now - 9200,
         originalBytes: 1_842_120,
@@ -396,8 +448,10 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
         inputPath: 'C:/Projects/Stator/media/darkroom-clip.mov',
         outputPath: 'C:/Projects/Stator/media/out/darkroom-clip.mp4',
         ext: 'mov',
+        targetExt: 'mp4',
         args: ['-c:v', 'h264_nvenc', '-cq', '22'],
         encoder: 'h264_nvenc',
+        usesGpuEncoder: true,
         commandLine: 'ffmpeg -i darkroom-clip.mov -c:v h264_nvenc -cq 22 out/darkroom-clip.mp4',
         startedAtMs: now - 14000,
         originalBytes: 18_400_000,
@@ -433,6 +487,21 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>(
     previewMode ? PREVIEW_MCP_CLIENTS : []
   );
+  const [customMcpClients, setCustomMcpClients] = useState<CustomMcpClientProfile[]>(() =>
+    readStoredJson<CustomMcpClientProfile[]>(CUSTOM_MCP_CLIENTS_STORAGE_KEY, [])
+  );
+  const [agentPolicy, setAgentPolicy] = useState<AgentPolicy>(() => {
+    try {
+      return parseAgentPolicy(window.localStorage.getItem(AGENT_POLICY_STORAGE_KEY));
+    } catch {
+      return createDefaultAgentPolicy();
+    }
+  });
+  const [customStageOverride, setCustomStageOverride] = useState<{
+    inputPath: string;
+    outputPath: string;
+  } | null>(null);
+  const lastTaskbarUpdateRef = useRef(0);
 
   // Context menu + toast + manual updater dialog (never auto-checks on startup).
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -545,7 +614,52 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     } catch {
       // ignore storage errors
     }
-  }, [customPresets]);
+    if (!previewMode && isDesktopRuntime()) {
+      void writeSharedConfig('presets.json', serializeCustomPresets(customPresets)).catch(() => {});
+    }
+  }, [customPresets, previewMode]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(BATCH_WORKERS_STORAGE_KEY, String(batchWorkers));
+    } catch {
+      // ignore storage errors
+    }
+  }, [batchWorkers]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CUSTOM_MCP_CLIENTS_STORAGE_KEY, JSON.stringify(customMcpClients));
+    } catch {
+      // ignore storage errors
+    }
+  }, [customMcpClients]);
+
+  useEffect(() => {
+    const serialized = JSON.stringify(agentPolicy, null, 2);
+    try {
+      window.localStorage.setItem(AGENT_POLICY_STORAGE_KEY, serialized);
+    } catch {
+      // ignore storage errors
+    }
+    if (!previewMode && isDesktopRuntime()) {
+      void writeSharedConfig('agent-policy.json', serialized).catch(() => {});
+    }
+  }, [agentPolicy, previewMode]);
+
+  // Hydrate shared presets.json & agent-policy.json on Desktop boot.
+  useEffect(() => {
+    if (previewMode || !isDesktopRuntime()) return;
+    void readSharedConfig('presets.json').then((raw) => {
+      if (raw) {
+        const loaded = parseCustomPresets(raw);
+        if (loaded.length > 0) setCustomPresets(loaded);
+      }
+    }).catch(() => {});
+    void readSharedConfig('agent-policy.json').then((raw) => {
+      if (raw) setAgentPolicy(parseAgentPolicy(raw));
+    }).catch(() => {});
+  }, [previewMode]);
 
   useEffect(() => {
     if (previewMode) return;
@@ -628,10 +742,39 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
   const activeIsImage = IMAGE_EXTS.has(activeExt);
   const activeIsVideo = VIDEO_EXTS.has(activeExt);
 
-  // Reset dimensions only when the active document path changes.
+  // Reset dimensions/trim/crop metadata only when the active document path changes.
   useEffect(() => {
     setActiveDimensions('--');
-  }, [activeTab?.path]);
+    setActiveSourceSize(null);
+    setActiveDurationSec(null);
+    setActiveFps(null);
+    setTrimState({ enabled: false, startSec: 0, endSec: null, streamCopy: false });
+    if (previewMode && activeTab && VIDEO_EXTS.has(activeTab.ext)) {
+      setActiveDimensions('1280x720');
+      setActiveSourceSize({ width: 1280, height: 720 });
+      setActiveDurationSec(24);
+      setActiveFps(30);
+    } else if (previewMode && activeTab && IMAGE_EXTS.has(activeTab.ext)) {
+      setActiveSourceSize({ width: 1280, height: 720 });
+    }
+    if (!previewMode && isDesktopRuntime() && activeTab && !activeTab.path.startsWith('clipboard://')) {
+      let alive = true;
+      void probeMediaFile(activeTab.path)
+        .then((info) => {
+          if (!alive) return;
+          if (info.width > 0 && info.height > 0) {
+            setActiveDimensions(`${info.width}x${info.height}`);
+            setActiveSourceSize({ width: info.width, height: info.height });
+          }
+          if (info.durationSec > 0) setActiveDurationSec(info.durationSec);
+          if (info.fps > 0) setActiveFps(info.fps);
+        })
+        .catch(() => {});
+      return () => {
+        alive = false;
+      };
+    }
+  }, [activeTab?.path, activeTab?.ext, previewMode]);
 
   // Resolve local asset URL whenever active tab or completed outputs change.
   useEffect(() => {
@@ -667,8 +810,13 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     const completedForTab = activeJobs.find(
       (j) => j.inputPath === activeTab.path && j.status === 'completed'
     );
-    if (completedForTab && IMAGE_EXTS.has(fileExtFromPath(completedForTab.outputPath))) {
-      void toLocalAssetUrl(completedForTab.outputPath).then((url) => {
+    const overrideOut =
+      customStageOverride && customStageOverride.inputPath === activeTab.path
+        ? customStageOverride.outputPath
+        : null;
+    const outputCandidate = overrideOut || completedForTab?.outputPath || null;
+    if (outputCandidate && IMAGE_EXTS.has(fileExtFromPath(outputCandidate))) {
+      void toLocalAssetUrl(outputCandidate).then((url) => {
         if (mounted) setActiveOutputUrl(url);
       });
     } else {
@@ -677,7 +825,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     return () => {
       mounted = false;
     };
-  }, [activeIsImage, activeIsVideo, activeJobs, activeTab, previewMode]);
+  }, [activeIsImage, activeIsVideo, activeJobs, activeTab, customStageOverride, previewMode]);
 
   // Close context menu on any outside click.
   useEffect(() => {
@@ -875,6 +1023,22 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     [showToast]
   );
 
+  const copyFileSafe = useCallback(
+    async (filePath: string) => {
+      if (previewMode) {
+        showToast(`Preview: copied file ${fileNameFromPath(filePath)} to clipboard`, 'success');
+        return;
+      }
+      try {
+        await copyFileToClipboardNative(filePath);
+        showToast(`Copied file: ${fileNameFromPath(filePath)}`, 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed copying file to clipboard', 'error');
+      }
+    },
+    [previewMode, showToast]
+  );
+
   const revealSafe = useCallback(
     async (path: string) => {
       if (previewMode) {
@@ -936,12 +1100,218 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
 
   const resolvedOutputPath = safeOutput.outputPath;
 
-  const ffmpegArgs = useMemo(() => buildFfmpegArgs(exportSettings), [exportSettings]);
+  const effectiveExportSettings = useMemo<ExportSettings>(
+    () => ({
+      ...exportSettings,
+      sourceDurationSec: activeDurationSec,
+      sourceWidth: activeSourceSize?.width ?? null,
+      sourceHeight: activeSourceSize?.height ?? null,
+      trim: activeIsVideo ? trimState : undefined,
+      crop: activeIsImage || activeIsVideo ? cropState : undefined,
+    }),
+    [activeDurationSec, activeIsImage, activeIsVideo, activeSourceSize, cropState, exportSettings, trimState]
+  );
+
+  const streamCopyBlockedReason = useMemo(() => {
+    if (!trimState.enabled) return null;
+    if (cropState.enabled) return 'Disabled while crop filter is active';
+    if (exportSettings.scalePct !== 100) return 'Disabled while scale filter is active';
+    if (exportSettings.qualityMode === 'target-size') return 'Disabled in Target Size mode';
+    if (exportSettings.fps) return 'Disabled while FPS override is active';
+    return null;
+  }, [cropState.enabled, exportSettings.fps, exportSettings.qualityMode, exportSettings.scalePct, trimState.enabled]);
+
+  const ffmpegArgs = useMemo(() => buildFfmpegArgs(effectiveExportSettings), [effectiveExportSettings]);
 
   const cliCommandPreview = useMemo(
     () => buildFfmpegCliPreview(activeTab?.path ?? null, resolvedOutputPath, ffmpegArgs),
     [activeTab?.path, ffmpegArgs, resolvedOutputPath]
   );
+
+  // Throttled native taskbar progress indicator during active batch runs.
+  const runningJobsList = useMemo(
+    () => activeJobs.filter((j) => j.status === 'running'),
+    [activeJobs]
+  );
+
+  useEffect(() => {
+    if (previewMode || !isDesktopRuntime()) return;
+    const now = Date.now();
+    if (runningJobsList.length > 0) {
+      if (now - lastTaskbarUpdateRef.current < 220) return;
+      lastTaskbarUpdateRef.current = now;
+      const avgPct =
+        runningJobsList.reduce((acc, j) => acc + (j.progress.percent ?? 5), 0) /
+        runningJobsList.length;
+      void setTaskbarProgress('normal', avgPct);
+      return;
+    }
+    void setTaskbarProgress('none', null);
+  }, [previewMode, runningJobsList]);
+
+  const launchQueuedJob = useCallback(
+    async (job: ActiveJob) => {
+      try {
+        let outputPathFinal = job.outputPath;
+        let outputBytesLen = 0;
+        let elapsedMs = 0;
+        let commandLine = job.commandLine;
+        let stderrTail = '';
+
+        if (job.targetSizeBytes && job.targetSizeBytes > 0 && IMAGE_EXTS.has(job.targetExt)) {
+          const baseArgs: string[] = [];
+          if (exportSettings.stripMetadata) baseArgs.push('-map_metadata', '-1');
+          const cropPx = resolveCropPixels(cropState, activeSourceSize?.width, activeSourceSize?.height);
+          const filters: string[] = [];
+          if (cropPx) filters.push(`crop=${cropPx.width}:${cropPx.height}:${cropPx.x}:${cropPx.y}`);
+          if (exportSettings.scalePct !== 100) {
+            filters.push(`scale=iw*${(exportSettings.scalePct / 100).toFixed(2)}:-1`);
+          }
+          if (filters.length > 0) baseArgs.push('-vf', filters.join(','));
+          const imgRes = await runNativeImageTargetSize({
+            inputPath: job.inputPath,
+            outputPath: job.outputPath,
+            targetExt: job.targetExt,
+            targetBytes: job.targetSizeBytes,
+            baseArgs,
+          });
+          outputPathFinal = imgRes.outputPath;
+          outputBytesLen = imgRes.outputBytesLen;
+          elapsedMs = imgRes.elapsedMs;
+          commandLine = imgRes.commandLine;
+          stderrTail = `Target-size binary search finished at q=${imgRes.finalQuality} (${imgRes.iterations} passes)`;
+        } else if (job.twoPassVideoBitrateKbps && job.twoPassVideoBitrateKbps > 0) {
+          const commonArgs: string[] = ['-c:v', job.encoder];
+          if (trimState.enabled && activeIsVideo) {
+            if (trimState.startSec > 0) commonArgs.push('-ss', trimState.startSec.toFixed(3));
+            if (trimState.endSec !== null && trimState.endSec > trimState.startSec) {
+              commonArgs.push('-to', trimState.endSec.toFixed(3));
+            }
+          }
+          const cropPx = resolveCropPixels(cropState, activeSourceSize?.width, activeSourceSize?.height);
+          const filters: string[] = [];
+          if (cropPx) filters.push(`crop=${cropPx.width}:${cropPx.height}:${cropPx.x}:${cropPx.y}`);
+          if (exportSettings.scalePct !== 100) {
+            filters.push(`scale=iw*${(exportSettings.scalePct / 100).toFixed(2)}:-2`);
+          }
+          if (filters.length > 0) commonArgs.push('-vf', filters.join(','));
+          const audioArgs = exportSettings.stripAudio ? ['-an'] : ['-c:a', 'aac', '-b:a', '128k'];
+          const twoRes = await runNativeFfmpegTwoPass(
+            {
+              jobId: job.jobId,
+              inputPath: job.inputPath,
+              outputPath: job.outputPath,
+              commonArgs,
+              videoBitrateKbps: job.twoPassVideoBitrateKbps,
+              audioArgs,
+              durationMs: job.durationMs ?? undefined,
+            },
+            (evt) => {
+              if (canceledJobIdsRef.current.has(job.jobId)) return;
+              setActiveJobs((prev) =>
+                prev.map((j) => (j.jobId === job.jobId ? { ...j, progress: evt } : j))
+              );
+            }
+          );
+          outputPathFinal = twoRes.outputPath;
+          outputBytesLen = twoRes.outputBytesLen;
+          elapsedMs = twoRes.elapsedMs;
+          commandLine = twoRes.commandLine;
+          stderrTail = twoRes.stderrTail;
+        } else {
+          const res = await runNativeFfmpegPath(
+            {
+              jobId: job.jobId,
+              inputPath: job.inputPath,
+              outputPath: job.outputPath,
+              args: job.args,
+              durationMs: job.durationMs ?? undefined,
+            },
+            (evt) => {
+              if (canceledJobIdsRef.current.has(job.jobId)) return;
+              setActiveJobs((prev) =>
+                prev.map((j) => (j.jobId === job.jobId ? { ...j, progress: evt } : j))
+              );
+            }
+          );
+          outputPathFinal = res.outputPath;
+          outputBytesLen = res.outputBytesLen;
+          elapsedMs = res.elapsedMs;
+          commandLine = res.commandLine;
+          stderrTail = res.stderrTail;
+        }
+
+        if (canceledJobIdsRef.current.has(job.jobId)) return;
+        const previewOutUrl = IMAGE_EXTS.has(fileExtFromPath(outputPathFinal))
+          ? await toLocalAssetUrl(outputPathFinal)
+          : null;
+        setActiveJobs((prev) =>
+          prev.map((j) =>
+            j.jobId === job.jobId
+              ? {
+                  ...j,
+                  status: 'completed',
+                  outputBytes: outputBytesLen,
+                  outputPreviewUrl: previewOutUrl,
+                  progress: { ...j.progress, percent: 100 },
+                }
+              : j
+          )
+        );
+        setConsoleLines((prev) => [
+          ...prev,
+          `done in ${elapsedMs} ms (${formatBytesCompact(outputBytesLen)})`,
+          ...(stderrTail ? [stderrTail] : []),
+        ]);
+        setExportHistory((prev) => [
+          {
+            id: job.jobId,
+            inputPath: job.inputPath,
+            outputPath: outputPathFinal,
+            originalBytes: job.originalBytes,
+            outputBytes: outputBytesLen,
+            elapsedMs,
+            encoder: job.encoder,
+            commandLine,
+            timestamp: new Date().toLocaleTimeString(),
+          },
+          ...prev,
+        ]);
+        showToast(`Exported ${job.label}`, 'success');
+      } catch (err) {
+        if (canceledJobIdsRef.current.has(job.jobId)) {
+          canceledJobIdsRef.current.delete(job.jobId);
+          return;
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        setActiveJobs((prev) =>
+          prev.map((j) => (j.jobId === job.jobId ? { ...j, status: 'failed', error: msg } : j))
+        );
+        setConsoleLines((prev) => [...prev, `error: ${msg}`]);
+        showToast(`Export failed: ${job.label}`, 'error');
+        void setTaskbarProgress('error', 100);
+        window.setTimeout(() => void setTaskbarProgress('none', null), 1800);
+      }
+    },
+    [activeIsVideo, activeSourceSize, cropState, exportSettings.scalePct, exportSettings.stripAudio, exportSettings.stripMetadata, showToast, trimState]
+  );
+
+  // Smart batch concurrency pump: CPU/image jobs up to `batchWorkers`, GPU video strictly serialized.
+  useEffect(() => {
+    if (previewMode || !isDesktopRuntime()) return;
+    const pending = activeJobs.filter((j) => j.status === 'pending');
+    if (pending.length === 0) return;
+    const running = activeJobs.filter((j) => j.status === 'running');
+    const nextBatch = pickNextRunnableJobs(pending, running, batchWorkers);
+    if (nextBatch.length === 0) return;
+    const ids = new Set(nextBatch.map((j) => j.jobId));
+    setActiveJobs((prev) =>
+      prev.map((j) => (ids.has(j.jobId) ? { ...j, status: 'running', startedAtMs: Date.now() } : j))
+    );
+    for (const job of nextBatch) {
+      void launchQueuedJob(job);
+    }
+  }, [activeJobs, batchWorkers, launchQueuedJob, previewMode]);
 
   const executeJob = useCallback(
     async (opts: {
@@ -954,9 +1324,25 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
       originalBytes: number;
     }) => {
       const jobId = `job-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const targetExt = fileExtFromPath(opts.outputPath) || exportSettings.targetExt;
+      const isVidTarget = VIDEO_EXTS.has(targetExt);
       const commandLine = buildFfmpegCliPreview(opts.inputPath, opts.outputPath, opts.args);
       setDrawerOpen(true);
       setDrawerTab('queue');
+
+      const usesGpuEncoder = isVidTarget && isHardwareEncoder(opts.encoder);
+      const targetSizeBytes =
+        exportSettings.qualityMode === 'target-size' && exportSettings.targetSizeMb && exportSettings.targetSizeMb > 0
+          ? Math.round(exportSettings.targetSizeMb * 1024 * 1024)
+          : null;
+      const twoPassVideoBitrateKbps =
+        isVidTarget && exportSettings.qualityMode === 'target-size' && exportSettings.twoPass && exportSettings.targetSizeMb
+          ? computeTargetVideoBitrateKbps(
+              exportSettings.targetSizeMb,
+              activeDurationSec && activeDurationSec > 0 ? activeDurationSec : 10,
+              { stripAudio: exportSettings.stripAudio }
+            ).videoBitrateKbps
+          : null;
 
       if (previewMode) {
         const mockJob: ActiveJob = {
@@ -965,8 +1351,13 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
           inputPath: opts.inputPath,
           outputPath: opts.outputPath,
           ext: opts.ext,
+          targetExt,
           args: opts.args,
           encoder: opts.encoder,
+          usesGpuEncoder,
+          targetSizeBytes,
+          twoPassVideoBitrateKbps,
+          durationMs: activeDurationSec ? Math.round(activeDurationSec * 1000) : null,
           commandLine,
           startedAtMs: Date.now() - 4200,
           originalBytes: opts.originalBytes || 24_610_550,
@@ -991,84 +1382,24 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
         inputPath: opts.inputPath,
         outputPath: opts.outputPath,
         ext: opts.ext,
+        targetExt,
         args: opts.args,
         encoder: opts.encoder,
+        usesGpuEncoder,
+        targetSizeBytes,
+        twoPassVideoBitrateKbps,
+        durationMs: activeDurationSec ? Math.round(activeDurationSec * 1000) : null,
         commandLine,
         startedAtMs: Date.now(),
         originalBytes: opts.originalBytes,
         outputBytes: null,
         progress: { jobId, fps: 0, speed: '0x', outTimeMs: 0, percent: 0 },
-        status: 'running',
+        status: 'pending',
       };
       setActiveJobs((prev) => [newJob, ...prev]);
       setConsoleLines((prev) => [...prev, `$ ${commandLine}`]);
-
-      try {
-        const res = await runNativeFfmpegPath(
-          {
-            jobId,
-            inputPath: opts.inputPath,
-            outputPath: opts.outputPath,
-            args: opts.args,
-          },
-          (evt) => {
-            if (canceledJobIdsRef.current.has(jobId)) return;
-            setActiveJobs((prev) =>
-              prev.map((j) => (j.jobId === jobId ? { ...j, progress: evt } : j))
-            );
-          }
-        );
-        if (canceledJobIdsRef.current.has(jobId)) return;
-        const previewOutUrl = IMAGE_EXTS.has(fileExtFromPath(res.outputPath))
-          ? await toLocalAssetUrl(res.outputPath)
-          : null;
-        setActiveJobs((prev) =>
-          prev.map((j) =>
-            j.jobId === jobId
-              ? {
-                  ...j,
-                  status: 'completed',
-                  outputBytes: res.outputBytesLen,
-                  outputPreviewUrl: previewOutUrl,
-                  progress: { ...j.progress, percent: 100 },
-                }
-              : j
-          )
-        );
-        setConsoleLines((prev) => [
-          ...prev,
-          `done in ${res.elapsedMs} ms (${formatBytesCompact(res.outputBytesLen)})`,
-          ...(res.stderrTail ? [res.stderrTail] : []),
-        ]);
-        setExportHistory((prev) => [
-          {
-            id: jobId,
-            inputPath: opts.inputPath,
-            outputPath: res.outputPath,
-            originalBytes: opts.originalBytes,
-            outputBytes: res.outputBytesLen,
-            elapsedMs: res.elapsedMs,
-            encoder: opts.encoder,
-            commandLine: res.commandLine,
-            timestamp: new Date().toLocaleTimeString(),
-          },
-          ...prev,
-        ]);
-        showToast(`Exported ${opts.label}`, 'success');
-      } catch (err) {
-        if (canceledJobIdsRef.current.has(jobId)) {
-          canceledJobIdsRef.current.delete(jobId);
-          return;
-        }
-        const msg = err instanceof Error ? err.message : String(err);
-        setActiveJobs((prev) =>
-          prev.map((j) => (j.jobId === jobId ? { ...j, status: 'failed', error: msg } : j))
-        );
-        setConsoleLines((prev) => [...prev, `error: ${msg}`]);
-        showToast(`Export failed: ${opts.label}`, 'error');
-      }
     },
-    [previewMode, showToast]
+    [activeDurationSec, exportSettings.qualityMode, exportSettings.stripAudio, exportSettings.targetExt, exportSettings.targetSizeMb, exportSettings.twoPass, previewMode, showToast]
   );
 
   const handleRunExport = useCallback(async () => {
@@ -1176,6 +1507,18 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     }
   }, [commandOpen, contextMenu, updateState, updaterOpen]);
 
+  const handleCopyActiveOutputFile = useCallback(() => {
+    const doneForTab = activeTab
+      ? activeJobs.find((j) => j.inputPath === activeTab.path && j.status === 'completed')
+      : null;
+    const target = doneForTab?.outputPath ?? activeTab?.path ?? null;
+    if (!target) {
+      showToast('No active file to copy.', 'info');
+      return;
+    }
+    void copyFileSafe(target);
+  }, [activeJobs, activeTab, copyFileSafe, showToast]);
+
   useDesktopChrome({
     onOpenCommandPalette: () => {
       setCommandIndex(0);
@@ -1193,6 +1536,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
     onDropLocalPaths: (paths) => void handleDropLocalPaths(paths),
     onDragOverChange: setDragOver,
     onPasteClipboardImage: handlePasteClipboardImage,
+    onCopyActiveFile: handleCopyActiveOutputFile,
     onWindowRevealed: () => setWindowRevealed(true),
   });
 
@@ -1444,6 +1788,28 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
   const handleTriggerCancelJob = useCallback((id: string) => void handleCancelJob(id), [handleCancelJob]);
   const handleTriggerOpenOutput = useCallback((p: string) => void openPathSafe(p), [openPathSafe]);
   const handleTriggerReveal = useCallback((p: string) => void revealSafe(p), [revealSafe]);
+  const handleTriggerCopyFile = useCallback((p: string) => void copyFileSafe(p), [copyFileSafe]);
+  const handleDimensionsDetected = useCallback((dims: string) => {
+    setActiveDimensions(dims);
+    const match = /^(\d+)x(\d+)$/.exec(dims);
+    if (match) {
+      setActiveSourceSize({ width: Number(match[1]), height: Number(match[2]) });
+    }
+  }, []);
+  const handleInspectInStage = useCallback(
+    (inputPath: string, outputPath: string) => {
+      setCustomStageOverride({ inputPath, outputPath });
+      openFileTab({
+        path: inputPath,
+        name: fileNameFromPath(inputPath),
+        ext: fileExtFromPath(inputPath) || 'png',
+      });
+      setStageViewMode('compare');
+      setMode('library');
+      showToast(`Comparing ${fileNameFromPath(inputPath)} vs output`, 'info');
+    },
+    [openFileTab, showToast]
+  );
 
   const quickStartPresets = useMemo(() => {
     const ids = ['webp-ship', 'social-h264', 'lossless-clean'];
@@ -1595,6 +1961,11 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
       },
       { label: 'Toggle Light / Dark Theme', run: handleToggleThemeSmooth },
       {
+        label: 'Copy Output File to Clipboard',
+        shortcut: 'Ctrl+Shift+C',
+        run: handleCopyActiveOutputFile,
+      },
+      {
         label: 'Copy FFmpeg CLI Command',
         run: () => void copyTextSafe(cliCommandPreview, 'FFmpeg CLI command'),
       },
@@ -1694,6 +2065,15 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
           action: () => void handleStripExif(contextMenu.entry.path),
         },
         {
+          label: 'Copy File (Ctrl+Shift+C)',
+          action: () =>
+            void copyFileSafe(
+              contextMenu.job?.status === 'completed'
+                ? contextMenu.job.outputPath
+                : contextMenu.entry.path
+            ),
+        },
+        {
           label: 'Copy Path',
           action: () => void copyTextSafe(contextMenu.entry.path, 'path'),
         },
@@ -1772,7 +2152,11 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                     closeTab(tab.id);
                   }
                 }}
-                onClick={() => setActiveTabId(tab.id)}
+                onClick={() => {
+                  setActiveAssetUrl(null);
+                  setActiveOutputUrl(null);
+                  setActiveTabId(tab.id);
+                }}
                 className={`relative h-full flex items-center gap-1.5 px-2.5 border-r border-[var(--stator-border)] text-[11px] shrink-0 max-w-[190px] cursor-pointer transition-colors ${
                   active
                     ? 'bg-[var(--stator-canvas)] text-[var(--stator-fg)] font-medium'
@@ -2205,32 +2589,30 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                     Agents Control
                   </div>
                   <div className="p-1.5 space-y-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setAgentsSubView('activity')}
-                      className={`w-full text-left px-2.5 py-1.5 text-xs border rounded-sm cursor-pointer flex items-center justify-between transition-colors ${
-                        agentsSubView === 'activity'
-                          ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-[var(--stator-cta-bg)]'
-                          : 'text-[var(--stator-fg-muted)] border-transparent hover:bg-[var(--stator-surface-2)]'
-                      }`}
-                    >
-                      <span>Live Activity</span>
-                      <span className="font-mono text-[10px] tabular-nums">
-                        {agentActivity?.events.length ?? 0}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAgentsSubView('connections')}
-                      className={`w-full text-left px-2.5 py-1.5 text-xs border rounded-sm cursor-pointer flex items-center justify-between transition-colors ${
-                        agentsSubView === 'connections'
-                          ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-[var(--stator-cta-bg)]'
-                          : 'text-[var(--stator-fg-muted)] border-transparent hover:bg-[var(--stator-surface-2)]'
-                      }`}
-                    >
-                      <span>Connections</span>
-                      <span className="font-mono text-[10px] tabular-nums">{mcpClients.length}</span>
-                    </button>
+                    {(
+                      [
+                        ['activity', 'Live Activity', agentActivity?.events.length ?? 0],
+                        ['connections', 'Connections', mcpClients.length + customMcpClients.length],
+                        ['guardrails', 'Guardrails', agentPolicy.allowedRoots.length],
+                        ['playground', 'Playground', null],
+                      ] as const
+                    ).map(([id, label, count]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setAgentsSubView(id)}
+                        className={`w-full text-left px-2.5 py-1.5 text-xs border rounded-sm cursor-pointer flex items-center justify-between transition-colors ${
+                          agentsSubView === id
+                            ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)] border-[var(--stator-cta-bg)]'
+                            : 'text-[var(--stator-fg-muted)] border-transparent hover:bg-[var(--stator-surface-2)]'
+                        }`}
+                      >
+                        <span>{label}</span>
+                        {count !== null && (
+                          <span className="font-mono text-[10px] tabular-nums">{count}</span>
+                        )}
+                      </button>
+                    ))}
                   </div>
                   <div className="mt-auto border-t border-[var(--stator-border)] p-2.5 font-mono text-[10px] text-[var(--stator-fg-subtle)] space-y-1">
                     <div>Sessions: {agentActivity?.sessions.length ?? 0}</div>
@@ -2312,11 +2694,16 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                     onChangeSubView={setAgentsSubView}
                     activity={agentActivity}
                     clients={mcpClients}
+                    customClients={customMcpClients}
+                    onChangeCustomClients={setCustomMcpClients}
+                    policy={agentPolicy}
+                    onChangePolicy={setAgentPolicy}
                     diagnostics={diagnostics}
                     previewMode={previewMode}
                     onRefresh={() => void refreshAgents()}
                     onOpenHandoff={handleOpenHandoff}
                     onReturnHandoff={handleReturnHandoff}
+                    onInspectInStage={handleInspectInStage}
                     onToast={showToast}
                   />
                 </ErrorBoundary>
@@ -2431,6 +2818,13 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                                 </button>
                                 <button
                                   type="button"
+                                  onClick={() => void copyFileSafe(item.outputPath)}
+                                  className="border border-[var(--stator-border)] px-1.5 py-0.5 text-[10px] hover:border-[var(--stator-border-strong)] cursor-pointer rounded-sm"
+                                >
+                                  Copy File
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => void revealSafe(item.outputPath)}
                                   className="border border-[var(--stator-border)] px-1.5 py-0.5 text-[10px] hover:border-[var(--stator-border-strong)] cursor-pointer rounded-sm"
                                 >
@@ -2480,11 +2874,21 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                   scrubbingExif={scrubbingExif}
                   recentFolders={recentFolders}
                   quickPresets={quickStartPresets}
+                  durationSec={activeDurationSec}
+                  fps={activeFps}
+                  sourceWidth={activeSourceSize?.width ?? null}
+                  sourceHeight={activeSourceSize?.height ?? null}
+                  trim={trimState}
+                  crop={cropState}
+                  streamCopyBlockedReason={streamCopyBlockedReason}
+                  onTrimChange={setTrimState}
+                  onCropChange={setCropState}
+                  onVideoDurationDetected={setActiveDurationSec}
                   onZoomChange={setZoom}
                   onPanChange={setPan}
                   onToggleCheckerboard={handleToggleCheckerboard}
                   onChangeCompareMode={setStageViewMode}
-                  onDimensionsDetected={setActiveDimensions}
+                  onDimensionsDetected={handleDimensionsDetected}
                   onOpenFiles={handleTriggerOpenFiles}
                   onOpenFolder={handleTriggerOpenFolder}
                   onPasteImage={handlePasteFromEmptyStage}
@@ -2520,7 +2924,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                 hasActiveTab={Boolean(activeTab)}
                 allPresets={allPresets}
                 activePresetId={activePresetId}
-                exportSettings={exportSettings}
+                exportSettings={effectiveExportSettings}
                 encoderOptions={encoderOptions}
                 hardwareEncoders={diagnostics?.hardwareEncoders ?? []}
                 outputDir={outputDir}
@@ -2528,6 +2932,8 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                 allowOverwrite={allowOverwrite}
                 cliCommandPreview={cliCommandPreview}
                 advancedOpen={advancedOpen}
+                batchWorkers={batchWorkers}
+                onChangeBatchWorkers={setBatchWorkers}
                 onToggleAdvanced={handleToggleAdvanced}
                 onApplyPreset={applyPreset}
                 onSaveCustomPreset={handleSaveCustomPreset}
@@ -2650,7 +3056,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                         outputPath={job.outputPath}
                         ext={job.ext}
                         encoder={job.encoder}
-                        status={job.status}
+                        status={job.status === 'pending' ? 'running' : job.status}
                         originalBytes={job.originalBytes}
                         outputBytes={job.outputBytes}
                         error={job.error}
@@ -2671,6 +3077,7 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
                         onPreview={handlePreviewJobById}
                         onOpenOutput={handleTriggerOpenOutput}
                         onReveal={handleTriggerReveal}
+                        onCopyFile={handleTriggerCopyFile}
                         onRemove={handleRemoveJobWithUndo}
                         onCopyLog={handleCopyRawLog}
                         onContextMenu={handleRowContextMenu}
@@ -2709,6 +3116,14 @@ export const DesktopWorkstation: React.FC<DesktopWorkstationProps> = ({
           <span>{exportSettings.encoder}</span>
           <span className="text-[var(--stator-border-control)]">|</span>
           <span>{diagnostics?.cpuCores ?? 0} Threads</span>
+          {runningJobsList.length > 0 && (
+            <>
+              <span className="text-[var(--stator-border-control)]">|</span>
+              <span className="text-[var(--stator-fg)]">
+                {runningJobsList.length} worker{runningJobsList.length === 1 ? '' : 's'} active
+              </span>
+            </>
+          )}
           <span className="text-[var(--stator-border-control)]">|</span>
           <span>Agents: {agentStatusText}</span>
           <span className="text-[var(--stator-border-control)]">|</span>

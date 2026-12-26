@@ -2,6 +2,14 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { enforceAgentPolicy, PolicyBlockedError } from './config.js';
+import {
+  statorContactSheet,
+  statorListPresets,
+  statorProbeMedia,
+  statorRunPreset,
+  statorTrimCrop,
+} from './extraTools.js';
 import {
   appendAgentEvent,
   buildEventId,
@@ -112,6 +120,9 @@ async function runTrackedTool<T>(
     (typeof args.workspaceDir === 'string' && args.workspaceDir.trim()) ||
     getActiveSessionWorkspaceDir();
   const inputPaths = collectPaths(args, ['beforePath', 'afterPath', 'videoPath', 'inputPath', 'imagePath', 'targetPath']);
+  if (Array.isArray(args.inputPaths)) {
+    for (const v of args.inputPaths) if (typeof v === 'string' && v.trim()) inputPaths.push(v.trim());
+  }
 
   setActiveTool(tool);
   appendAgentEvent({
@@ -131,9 +142,12 @@ async function runTrackedTool<T>(
   });
 
   try {
+    enforceAgentPolicy(tool, args);
     const result = await fn();
     const resObj = (result && typeof result === 'object' ? result : null) as Record<string, unknown> | null;
-    const outputPaths = collectPaths(resObj, ['stripPath', 'contactSheetPath', 'metadataPath', 'outDir', 'handoffPath', 'resultPath']);
+    const outputPaths = collectPaths(resObj, ['stripPath', 'contactSheetPath', 'metadataPath', 'outDir', 'handoffPath', 'resultPath', 'outputPath']);
+    const bytesBefore = typeof resObj?.bytesBefore === 'number' ? resObj.bytesBefore : null;
+    const bytesAfter = typeof resObj?.bytesAfter === 'number' ? resObj.bytesAfter : null;
     appendAgentEvent({
       id,
       timestamp: new Date().toISOString(),
@@ -145,13 +159,16 @@ async function runTrackedTool<T>(
       workspaceDir,
       inputPaths,
       outputPaths,
-      previewPath: pickPreviewPath(result),
+      previewPath: pickPreviewPath(result) ?? (typeof resObj?.outputPath === 'string' ? resObj.outputPath : null),
       metrics: pickMetrics(tool, result),
       args,
+      bytesBefore,
+      bytesAfter,
     });
     return textResult(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const policyBlocked = err instanceof PolicyBlockedError ? message : null;
     appendAgentEvent({
       id,
       timestamp: new Date().toISOString(),
@@ -166,9 +183,10 @@ async function runTrackedTool<T>(
       previewPath: null,
       metrics: null,
       args,
+      policyBlocked,
       error: message,
     });
-    return textResult({ error: message }, true);
+    return textResult({ error: message, ...(policyBlocked ? { policyBlocked: true } : {}) }, true);
   } finally {
     setActiveTool(null);
   }
@@ -177,7 +195,7 @@ async function runTrackedTool<T>(
 export function createStatorMcpServer(): McpServer {
   const server = new McpServer({
     name: 'stator-mcp',
-    version: '2.1.1',
+    version: '2.2.5',
   });
 
   server.server.oninitialized = () => {
@@ -277,6 +295,78 @@ export function createStatorMcpServer(): McpServer {
       },
     },
     async (args) => runTrackedTool('stator_desktop_handoff', args, () => statorDesktopHandoff(args))
+  );
+
+  server.registerTool(
+    'stator_probe_media',
+    {
+      description: 'Inspect local image/video metadata via ffprobe (dimensions, codec, pixFmt, fps, duration, bitrate, alpha, audioStreams, EXIF).',
+      inputSchema: {
+        inputPath: z.string().describe('Path to local media file'),
+      },
+    },
+    async (args) => runTrackedTool('stator_probe_media', args, () => statorProbeMedia(args))
+  );
+
+  server.registerTool(
+    'stator_trim_crop',
+    {
+      description: 'Trim video and/or crop image/video with optional lossless stream copy or target MB budget.',
+      inputSchema: {
+        inputPath: z.string(),
+        outputPath: z.string(),
+        startSec: z.number().min(0).optional(),
+        endSec: z.number().positive().optional(),
+        streamCopy: z.boolean().optional(),
+        aspect: z.enum(['16:9', '9:16', '1:1', '4:5']).optional(),
+        crop: z.object({
+          x: z.number().int().min(0),
+          y: z.number().int().min(0),
+          width: z.number().int().positive(),
+          height: z.number().int().positive(),
+        }).optional(),
+        targetMb: z.number().positive().optional(),
+      },
+    },
+    async (args) => runTrackedTool('stator_trim_crop', args, () => statorTrimCrop(args))
+  );
+
+  server.registerTool(
+    'stator_contact_sheet',
+    {
+      description: 'Generate a timestamped NxM contact sheet PNG/WebP from a local video for single-image multimodal agent inspection.',
+      inputSchema: {
+        videoPath: z.string(),
+        outputPath: z.string(),
+        columns: z.number().int().min(1).max(8).optional(),
+        rows: z.number().int().min(1).max(8).optional(),
+        tileWidth: z.number().int().min(80).max(1280).optional(),
+        drawTimestamps: z.boolean().optional(),
+      },
+    },
+    async (args) => runTrackedTool('stator_contact_sheet', args, () => statorContactSheet(args))
+  );
+
+  server.registerTool(
+    'stator_list_presets',
+    {
+      description: 'List built-in and user-saved Desktop presets from shared local presets.json.',
+      inputSchema: {},
+    },
+    async (args) => runTrackedTool('stator_list_presets', args, () => statorListPresets())
+  );
+
+  server.registerTool(
+    'stator_run_preset',
+    {
+      description: 'Execute a built-in or custom Stator preset by ID or name against a file or array of files.',
+      inputSchema: {
+        preset: z.string().describe('Preset ID or name'),
+        inputPaths: z.union([z.string(), z.array(z.string()).min(1)]),
+        outDir: z.string().optional(),
+      },
+    },
+    async (args) => runTrackedTool('stator_run_preset', args, () => statorRunPreset(args))
   );
 
   return server;

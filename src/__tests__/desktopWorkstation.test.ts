@@ -2,16 +2,26 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildFfmpegArgs,
   buildFfmpegCliPreview,
+  computeAspectCropRect,
   computeByteDelta,
+  computeTargetVideoBitrateKbps,
   formatElapsedShort,
+  formatTimecodeMs,
   getBuiltInPresets,
   getQualityLabel,
   parseCustomPresets,
+  pickNextRunnableJobs,
   reorderItems,
+  resolveCropPixels,
   resolveSafeOutputPath,
   restoreRemovedItems,
   serializeCustomPresets,
 } from '../desktop/desktopPresets.ts';
+import {
+  createDefaultAgentPolicy,
+  evaluatePlaygroundDryRun,
+  isPathWithinAllowedRoots,
+} from '../desktop/agentPolicy.ts';
 import { mapFfmpegError } from '../desktop/ffmpegErrorMap.ts';
 import { createLaunchAutoDismiss } from '../desktop/motionTokens.ts';
 
@@ -307,5 +317,140 @@ describe('safe output path and queue undo helpers', () => {
     expect(getQualityLabel(15)).toBe('High');
     expect(getQualityLabel(23)).toBe('Balanced');
     expect(getQualityLabel(32)).toBe('Smaller');
+  });
+});
+
+describe('v2.2.5 target size, trim/crop, concurrency, and agent policy', () => {
+  it('computes target video bitrate subtracting audio and 5% container margin with floor clamp', () => {
+    const res = computeTargetVideoBitrateKbps(10, 20, { audioBitrateKbps: 128 });
+    // 10 MiB * 0.95 * 8 / 20s ~= 3984 kbps total; minus 128 kbps audio ~= 3856 kbps
+    expect(res.overheadMarginPct).toBe(5);
+    expect(res.audioBitrateKbps).toBe(128);
+    expect(res.videoBitrateKbps).toBeGreaterThan(3800);
+    expect(res.videoBitrateKbps).toBeLessThan(3900);
+    expect(res.clampedToFloor).toBe(false);
+
+    const muted = computeTargetVideoBitrateKbps(10, 20, { stripAudio: true });
+    expect(muted.audioBitrateKbps).toBe(0);
+    expect(muted.videoBitrateKbps).toBe(muted.totalBitrateKbps);
+
+    const floored = computeTargetVideoBitrateKbps(0.5, 600, { audioBitrateKbps: 128, minFloorKbps: 120 });
+    expect(floored.clampedToFloor).toBe(true);
+    expect(floored.videoBitrateKbps).toBe(120);
+  });
+
+  it('wires trim, crop, and target-size flags and disables -c copy when crop is active', () => {
+    const fastCut = buildFfmpegArgs({
+      encoder: 'libx264',
+      targetExt: 'mp4',
+      qualityCrf: 22,
+      scalePct: 100,
+      fps: null,
+      stripAudio: false,
+      stripMetadata: true,
+      extractFrames: false,
+      outputTemplate: '{dir}/out/{name}.{ext}',
+      sourceDurationSec: 30,
+      trim: { enabled: true, startSec: 2.5, endSec: 10.5, streamCopy: true },
+    });
+    expect(fastCut).toEqual(['-ss', '2.500', '-to', '10.500', '-map_metadata', '-1', '-c', 'copy']);
+
+    const cropped = buildFfmpegArgs({
+      encoder: 'libx264',
+      targetExt: 'mp4',
+      qualityCrf: 22,
+      scalePct: 100,
+      fps: null,
+      stripAudio: false,
+      stripMetadata: true,
+      extractFrames: false,
+      outputTemplate: '{dir}/out/{name}.{ext}',
+      sourceWidth: 1920,
+      sourceHeight: 1080,
+      trim: { enabled: true, startSec: 1, endSec: 5, streamCopy: true },
+      crop: { enabled: true, preset: '1:1', x: 0.25, y: 0, w: 0.5, h: 1 },
+    });
+    expect(cropped.join(' ')).not.toContain('-c copy');
+    expect(cropped).toContain('-c:v');
+    expect(cropped).toContain('libx264');
+    expect(cropped).toContain('-vf');
+    expect(cropped).toContain('crop=960:1080:480:0');
+
+    const targetSized = buildFfmpegArgs({
+      encoder: 'libx264',
+      targetExt: 'mp4',
+      qualityCrf: 22,
+      scalePct: 100,
+      fps: null,
+      stripAudio: false,
+      stripMetadata: true,
+      extractFrames: false,
+      outputTemplate: '{dir}/out/{name}.{ext}',
+      qualityMode: 'target-size',
+      targetSizeMb: 10,
+      sourceDurationSec: 20,
+    });
+    expect(targetSized).toContain('-b:v');
+    expect(targetSized).toContain('-maxrate');
+    expect(targetSized).toContain('-bufsize');
+
+    expect(formatTimecodeMs(65.432)).toBe('00:01:05.432');
+    const square = computeAspectCropRect('1:1', 1600, 800);
+    expect(resolveCropPixels({ enabled: true, preset: '1:1', ...square }, 1600, 800)).toEqual({
+      x: 400,
+      y: 0,
+      width: 800,
+      height: 800,
+    });
+  });
+
+  it('schedules parallel CPU image workers while strictly serializing GPU video jobs', () => {
+    const pending = [
+      { jobId: 'gpu-1', usesGpuEncoder: true },
+      { jobId: 'gpu-2', usesGpuEncoder: true },
+      { jobId: 'cpu-1', usesGpuEncoder: false },
+      { jobId: 'cpu-2', usesGpuEncoder: false },
+    ];
+    const picked = pickNextRunnableJobs(pending, [], 2);
+    expect(picked.map((j) => j.jobId)).toEqual(['gpu-1', 'cpu-1']);
+
+    const whileGpuRunning = pickNextRunnableJobs(
+      [{ jobId: 'gpu-2', usesGpuEncoder: true }, { jobId: 'cpu-2', usesGpuEncoder: false }],
+      [{ jobId: 'gpu-1', usesGpuEncoder: true }],
+      2
+    );
+    expect(whileGpuRunning.map((j) => j.jobId)).toEqual(['cpu-2']);
+
+    const cpuOnly = pickNextRunnableJobs(
+      [{ jobId: 'c1', usesGpuEncoder: false }, { jobId: 'c2', usesGpuEncoder: false }, { jobId: 'c3', usesGpuEncoder: false }],
+      [],
+      3
+    );
+    expect(cpuOnly.map((j) => j.jobId)).toEqual(['c1', 'c2', 'c3']);
+  });
+
+  it('enforces allowed workspace roots, rejects traversal, and evaluates playground dry-runs', () => {
+    const roots = ['C:/Projects/Stator/media'];
+    expect(isPathWithinAllowedRoots('C:/Projects/Stator/media/a.png', roots)).toBe(true);
+    expect(isPathWithinAllowedRoots('C:/Projects/Stator/media/../secret.png', roots)).toBe(false);
+    expect(isPathWithinAllowedRoots('D:/Other/a.png', roots)).toBe(false);
+    expect(isPathWithinAllowedRoots('D:/Other/a.png', [])).toBe(true);
+
+    const policy = createDefaultAgentPolicy();
+    policy.tools.stator_trim_crop = false;
+    policy.allowedRoots = roots;
+    policy.maxOutputMb = 10;
+
+    const blocked = evaluatePlaygroundDryRun(
+      'stator_trim_crop',
+      {
+        inputPath: 'C:/Projects/Stator/media/in.mp4',
+        outputPath: 'C:/Outside/out.mp4',
+        targetMb: 25,
+      },
+      policy
+    );
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.reasons.length).toBeGreaterThanOrEqual(3);
   });
 });

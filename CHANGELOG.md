@@ -4,6 +4,17 @@ All notable changes to Stator will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.5] - 2026-12-26 - Target Size, Trim/Crop, Clipboard/Taskbar & Custom Agent Controls
+
+### Added
+* **Target File Size Mode:** Added `Target Size` mode in the Desktop Inspector (`8 MB`, `10 MB`, `25 MB`, plus custom MB). Video mode probes real duration via `ffprobe`, subtracts audio bitrate and a 5% container margin with a safe bitrate floor, updates live FFmpeg flags, and supports an optional 2-Pass encode. Image mode (`webp`, `avif`, `jpg`) runs a bounded 6-iteration binary search to land cleanly under the target byte budget with atomic replacement.
+* **In-Stage Video Trim & Aspect Crop:** Added a lightweight trim bar below video stages with draggable `In` / `Out` handles, tabular `HH:MM:SS.ms` readouts, `,` / `.` frame stepping, and a Lossless Fast Cut (`-c copy`) toggle (automatically disabled when crop/scale/target-size filters are active). Added a toggleable sharp-cornered crop frame inside `MediaStage` supporting `Free`, `16:9`, `9:16`, `1:1`, and `4:5` presets, corner handles, live pixel readout, and reset.
+* **Copy Output File (`Ctrl+Shift+C`) & Native Taskbar Progress:** Added cross-platform `copy_file_to_clipboard` Tauri command (`powershell.exe` STA + `STATOR_CLIP_PATH` env on Windows, `osascript` `on run argv` on macOS, `wl-copy` / `xclip` URI-list on Linux) wired across queue rows, context menu, History rows, and Command Palette. Added throttled `set_taskbar_progress` via Tauri v2 `WebviewWindow::set_progress_bar`.
+* **Smart Batch Concurrency:** Upgraded the Desktop queue runner to run `1` to `4` parallel CPU/image workers (default `2`, persisted locally) while serializing GPU-encoded video jobs (`nvenc`, `qsv`, `amf`, `videotoolbox`) through a single hardware encoder slot and showing active worker count in the Status Bar.
+* **Shared Local Bridge (`presets.json` & `agent-policy.json`):** Both Desktop and `packages/stator-agent` now read/write the OS-standard config dir (`STATOR_CONFIG_DIR` override) with zero daemon so custom presets and guardrails take effect on the next MCP tool call.
+* **5 New MCP Tools in `stator-agent`:** Added `stator_probe_media`, `stator_trim_crop`, `stator_contact_sheet`, `stator_list_presets`, and `stator_run_preset` with policy guardrail enforcement and `bytesBefore`, `bytesAfter`, and `policyBlocked` activity logging.
+* **Agents Control Center Upgrades:** Added custom MCP client profiles (with OpenCode, Cursor, and Windsurf starters and dotted JSON key-path merge previews), `Guardrails` (per-tool toggles for all 11 tools, canonicalized allowed workspace roots, global EXIF/no-overwrite/max-MB defaults), `Playground` (dry-run command preview and prompt copy), and `Inspect in Stage` Split Compare handoff from `Activity`.
+
 ## [2.2.1] - 2026-12-20 - Updater Modal Polish & Safe Release Notes Renderer
 
 ### Added

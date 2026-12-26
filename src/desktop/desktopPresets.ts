@@ -1,3 +1,29 @@
+export interface CropBoxPixels {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface TrimSettings {
+  enabled: boolean;
+  startSec: number;
+  endSec: number | null;
+  streamCopy: boolean;
+}
+
+export type CropPresetId = 'free' | '16:9' | '9:16' | '1:1' | '4:5';
+
+export interface CropSettings {
+  enabled: boolean;
+  preset: CropPresetId;
+  /** Normalized [0..1] crop frame relative to source dimensions. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface ExportSettings {
   encoder: string;
   targetExt: string;
@@ -8,6 +34,142 @@ export interface ExportSettings {
   stripMetadata: boolean;
   extractFrames: boolean;
   outputTemplate: string;
+  qualityMode?: 'crf' | 'target-size';
+  targetSizeMb?: number;
+  twoPass?: boolean;
+  /** Effective duration in seconds (probed from ffprobe or video element) for target bitrate calc. */
+  sourceDurationSec?: number | null;
+  /** Source pixel dimensions for computing exact crop=w:h:x:y filter args. */
+  sourceWidth?: number | null;
+  sourceHeight?: number | null;
+  trim?: TrimSettings;
+  crop?: CropSettings;
+}
+
+export interface TargetBitrateResult {
+  totalBitrateKbps: number;
+  audioBitrateKbps: number;
+  videoBitrateKbps: number;
+  overheadMarginPct: number;
+  clampedToFloor: boolean;
+}
+
+export const HARDWARE_ENCODER_SET = new Set([
+  'h264_nvenc',
+  'h264_qsv',
+  'h264_amf',
+  'h264_videotoolbox',
+  'hevc_nvenc',
+  'hevc_qsv',
+  'hevc_amf',
+  'hevc_videotoolbox',
+]);
+
+export function isHardwareEncoder(encoder: string): boolean {
+  return HARDWARE_ENCODER_SET.has(encoder.trim().toLowerCase());
+}
+
+/**
+ * Calculates target video bitrate (kbps) from a MB budget, duration, and audio bitrate,
+ * subtracting audio + 5% container overhead and clamping to a safe floor.
+ */
+export function computeTargetVideoBitrateKbps(
+  targetMb: number,
+  durationSec: number,
+  options?: { audioBitrateKbps?: number; stripAudio?: boolean; minFloorKbps?: number }
+): TargetBitrateResult {
+  const safeMb = Math.max(0.2, Number.isFinite(targetMb) ? targetMb : 10);
+  const safeDur = Math.max(0.5, Number.isFinite(durationSec) ? durationSec : 1);
+  const overheadMarginPct = 5;
+  const usableBits = safeMb * 1024 * 1024 * 8 * (1 - overheadMarginPct / 100);
+  const totalBitrateKbps = Math.max(1, Math.floor(usableBits / safeDur / 1000));
+  const audioBitrateKbps = options?.stripAudio ? 0 : Math.max(0, options?.audioBitrateKbps ?? 128);
+  const floor = options?.minFloorKbps ?? 120;
+  const rawVideo = totalBitrateKbps - audioBitrateKbps;
+  const clampedToFloor = rawVideo < floor;
+  const videoBitrateKbps = Math.max(floor, rawVideo);
+  return {
+    totalBitrateKbps,
+    audioBitrateKbps,
+    videoBitrateKbps,
+    overheadMarginPct,
+    clampedToFloor,
+  };
+}
+
+/** Computes even pixel crop rectangle from normalized [0..1] crop frame and source dimensions. */
+export function resolveCropPixels(
+  crop: CropSettings | undefined,
+  sourceWidth?: number | null,
+  sourceHeight?: number | null
+): CropBoxPixels | null {
+  if (!crop || !crop.enabled) return null;
+  const sw = Math.max(2, Math.round(sourceWidth ?? 0));
+  const sh = Math.max(2, Math.round(sourceHeight ?? 0));
+  if (sw < 2 || sh < 2) return null;
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+  const nx = clamp01(crop.x);
+  const ny = clamp01(crop.y);
+  const nw = clamp01(crop.w);
+  const nh = clamp01(crop.h);
+  let width = Math.max(2, Math.floor((sw * nw) / 2) * 2);
+  let height = Math.max(2, Math.floor((sh * nh) / 2) * 2);
+  let x = Math.max(0, Math.floor((sw * nx) / 2) * 2);
+  let y = Math.max(0, Math.floor((sh * ny) / 2) * 2);
+  if (x + width > sw) width = Math.max(2, Math.floor((sw - x) / 2) * 2);
+  if (y + height > sh) height = Math.max(2, Math.floor((sh - y) / 2) * 2);
+  return { x, y, width, height };
+}
+
+export function formatTimecodeMs(sec: number): string {
+  const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const totalMs = Math.round(safe * 1000);
+  const hh = Math.floor(totalMs / 3600000);
+  const mm = Math.floor((totalMs % 3600000) / 60000);
+  const ss = Math.floor((totalMs % 60000) / 1000);
+  const ms = totalMs % 1000;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
+export interface AspectPresetDef {
+  id: CropPresetId;
+  label: string;
+  ratio: number | null;
+}
+
+export const CROP_ASPECT_PRESETS: AspectPresetDef[] = [
+  { id: 'free', label: 'Free', ratio: null },
+  { id: '16:9', label: '16:9', ratio: 16 / 9 },
+  { id: '9:16', label: '9:16', ratio: 9 / 16 },
+  { id: '1:1', label: '1:1', ratio: 1 },
+  { id: '4:5', label: '4:5', ratio: 4 / 5 },
+];
+
+export function computeAspectCropRect(
+  preset: CropPresetId,
+  sourceWidth: number,
+  sourceHeight: number
+): { x: number; y: number; w: number; h: number } {
+  const def = CROP_ASPECT_PRESETS.find((p) => p.id === preset);
+  if (!def || def.ratio === null || sourceWidth <= 0 || sourceHeight <= 0) {
+    return { x: 0.05, y: 0.05, w: 0.9, h: 0.9 };
+  }
+  const srcRatio = sourceWidth / sourceHeight;
+  let w = 1;
+  let h = 1;
+  if (srcRatio > def.ratio) {
+    w = def.ratio / srcRatio;
+    h = 1;
+  } else {
+    w = 1;
+    h = srcRatio / def.ratio;
+  }
+  return {
+    x: Number(((1 - w) / 2).toFixed(4)),
+    y: Number(((1 - h) / 2).toFixed(4)),
+    w: Number(w.toFixed(4)),
+    h: Number(h.toFixed(4)),
+  };
 }
 
 export interface DesktopPreset {
@@ -25,6 +187,9 @@ export const RECENT_FOLDERS_STORAGE_KEY = 'stator-desktop-recent-folders-v1';
 export const LAST_PRESET_STORAGE_KEY = 'stator-desktop-last-preset-v1';
 export const OUTPUT_TEMPLATE_STORAGE_KEY = 'stator-desktop-output-template-v1';
 export const ADVANCED_OPEN_STORAGE_KEY = 'stator-desktop-advanced-open-v1';
+export const BATCH_WORKERS_STORAGE_KEY = 'stator-desktop-batch-workers-v1';
+export const CUSTOM_MCP_CLIENTS_STORAGE_KEY = 'stator-desktop-custom-mcp-clients-v1';
+export const AGENT_POLICY_STORAGE_KEY = 'stator-desktop-agent-policy-v1';
 
 const VIDEO_EXTS = new Set(['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v']);
 
@@ -143,12 +308,32 @@ export function buildFfmpegArgs(settings: ExportSettings): string[] {
   const isVideo = VIDEO_EXTS.has(ext) && !settings.extractFrames;
   const scaleFactor = (Math.max(25, Math.min(100, settings.scalePct)) / 100).toFixed(2);
 
+  const trim = settings.trim;
+  const hasTrim = Boolean(
+    isVideo && trim?.enabled && (trim.startSec > 0 || (trim.endSec !== null && trim.endSec > trim.startSec))
+  );
+  if (hasTrim && trim) {
+    if (trim.startSec > 0) {
+      args.push('-ss', trim.startSec.toFixed(3));
+    }
+    if (trim.endSec !== null && trim.endSec > trim.startSec) {
+      args.push('-to', trim.endSec.toFixed(3));
+    }
+  }
+
+  const cropPx = resolveCropPixels(settings.crop, settings.sourceWidth, settings.sourceHeight);
+  const hasCrop = Boolean(cropPx);
+  // Lossless stream copy is incompatible with any video filter such as crop or scale.
+  const canStreamCopy = Boolean(hasTrim && trim?.streamCopy && !hasCrop && settings.scalePct === 100 && !settings.fps && settings.qualityMode !== 'target-size');
+
   if (settings.stripMetadata) {
     args.push('-map_metadata', '-1');
   }
 
   if (settings.extractFrames) {
-    const filters: string[] = [`fps=${settings.fps && settings.fps > 0 ? settings.fps : 1}`];
+    const filters: string[] = [];
+    if (cropPx) filters.push(`crop=${cropPx.width}:${cropPx.height}:${cropPx.x}:${cropPx.y}`);
+    filters.push(`fps=${settings.fps && settings.fps > 0 ? settings.fps : 1}`);
     if (settings.scalePct !== 100) {
       filters.push(`scale=iw*${scaleFactor}:-1`);
     }
@@ -157,8 +342,25 @@ export function buildFfmpegArgs(settings: ExportSettings): string[] {
   }
 
   if (isVideo) {
+    if (canStreamCopy) {
+      args.push('-c', 'copy');
+      if (settings.stripAudio) args.push('-an');
+      return args;
+    }
+
     args.push('-c:v', settings.encoder);
-    if (settings.encoder === 'h264_nvenc') {
+    if (settings.qualityMode === 'target-size' && settings.targetSizeMb && settings.targetSizeMb > 0) {
+      const effectiveDur =
+        hasTrim && trim?.endSec !== null && trim && trim.endSec > trim.startSec
+          ? trim.endSec - trim.startSec
+          : settings.sourceDurationSec && settings.sourceDurationSec > 0
+          ? settings.sourceDurationSec
+          : 10;
+      const calc = computeTargetVideoBitrateKbps(settings.targetSizeMb, effectiveDur, {
+        stripAudio: settings.stripAudio,
+      });
+      args.push('-b:v', `${calc.videoBitrateKbps}k`, '-maxrate', `${Math.round(calc.videoBitrateKbps * 1.15)}k`, '-bufsize', `${calc.videoBitrateKbps * 2}k`);
+    } else if (settings.encoder === 'h264_nvenc') {
       args.push('-cq', String(settings.qualityCrf));
     } else if (settings.encoder === 'h264_qsv') {
       args.push('-global_quality', String(settings.qualityCrf));
@@ -171,18 +373,30 @@ export function buildFfmpegArgs(settings: ExportSettings): string[] {
     } else {
       args.push('-crf', String(settings.qualityCrf));
     }
-    if (settings.scalePct !== 100) {
-      args.push('-vf', `scale=iw*${scaleFactor}:-2`);
-    }
+
+    const vFilters: string[] = [];
+    if (cropPx) vFilters.push(`crop=${cropPx.width}:${cropPx.height}:${cropPx.x}:${cropPx.y}`);
+    if (settings.scalePct !== 100) vFilters.push(`scale=iw*${scaleFactor}:-2`);
+    if (vFilters.length > 0) args.push('-vf', vFilters.join(','));
+
     if (settings.fps && settings.fps > 0) {
       args.push('-r', String(settings.fps));
     }
-    args.push(settings.stripAudio ? '-an' : '-c:a', ...(settings.stripAudio ? [] : ['copy']));
+    if (settings.stripAudio) {
+      args.push('-an');
+    } else if (settings.qualityMode === 'target-size') {
+      args.push('-c:a', 'aac', '-b:a', '128k');
+    } else {
+      args.push('-c:a', 'copy');
+    }
     return args;
   }
 
-  if (settings.scalePct !== 100) {
-    args.push('-vf', `scale=iw*${scaleFactor}:-1`);
+  const iFilters: string[] = [];
+  if (cropPx) iFilters.push(`crop=${cropPx.width}:${cropPx.height}:${cropPx.x}:${cropPx.y}`);
+  if (settings.scalePct !== 100) iFilters.push(`scale=iw*${scaleFactor}:-1`);
+  if (iFilters.length > 0) {
+    args.push('-vf', iFilters.join(','));
   }
   if (ext === 'webp') {
     const q = Math.max(10, Math.min(100, Math.round(110 - settings.qualityCrf * 1.6)));
@@ -197,6 +411,37 @@ export function buildFfmpegArgs(settings: ExportSettings): string[] {
     args.push('-an');
   }
   return args;
+}
+
+/**
+ * Pure concurrency scheduler: allows up to `maxCpuWorkers` (1..4) concurrent CPU/image jobs,
+ * while strictly serializing GPU-encoded video jobs through a single hardware-encoder slot.
+ */
+export interface SchedulableJob {
+  jobId: string;
+  usesGpuEncoder: boolean;
+}
+
+export function pickNextRunnableJobs<T extends SchedulableJob>(
+  pending: T[],
+  running: T[],
+  maxCpuWorkers: number
+): T[] {
+  const limit = Math.max(1, Math.min(4, Math.floor(maxCpuWorkers || 2)));
+  let activeGpu = running.some((j) => j.usesGpuEncoder);
+  let slots = Math.max(0, limit - running.length);
+  const picked: T[] = [];
+
+  for (const job of pending) {
+    if (slots <= 0) break;
+    if (job.usesGpuEncoder) {
+      if (activeGpu) continue;
+      activeGpu = true;
+    }
+    picked.push(job);
+    slots--;
+  }
+  return picked;
 }
 
 export function buildFfmpegCliPreview(

@@ -53,6 +53,7 @@ export interface DesktopQueueRowProps {
   onPreview: (jobId: string) => void;
   onOpenOutput: (outputPath: string) => void;
   onReveal: (path: string) => void;
+  onCopyFile?: (path: string) => void;
   onRemove: (jobId: string) => void;
   onCopyLog: (log: string) => void;
   onContextMenu: (e: React.MouseEvent, jobId: string) => void;
@@ -84,6 +85,7 @@ const DesktopQueueRowImpl: React.FC<DesktopQueueRowProps> = ({
   onPreview,
   onOpenOutput,
   onReveal,
+  onCopyFile,
   onRemove,
   onCopyLog,
   onContextMenu,
@@ -273,6 +275,17 @@ const DesktopQueueRowImpl: React.FC<DesktopQueueRowProps> = ({
               className="p-1 border border-[var(--stator-border)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
             >
               <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            </button>
+          )}
+          {status === 'completed' && onCopyFile && (
+            <button
+              type="button"
+              title="Copy output file (Ctrl+Shift+C)"
+              aria-label={`Copy output file for ${label}`}
+              onClick={() => onCopyFile(outputPath)}
+              className="p-1 border border-[var(--stator-border)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)] cursor-pointer"
+            >
+              <Copy className="w-3 h-3" aria-hidden="true" />
             </button>
           )}
           <button

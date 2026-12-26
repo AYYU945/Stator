@@ -26,6 +26,9 @@ export interface AgentTelemetryEvent {
   previewPath: string | null;
   metrics: Record<string, unknown> | null;
   args: Record<string, unknown> | null;
+  bytesBefore?: number | null;
+  bytesAfter?: number | null;
+  policyBlocked?: string | null;
   error?: string;
 }
 

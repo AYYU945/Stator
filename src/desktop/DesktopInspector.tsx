@@ -13,11 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  computeTargetVideoBitrateKbps,
   getQualityLabel,
   type DesktopPreset,
   type ExportSettings,
   type SafeOutputResult,
 } from './desktopPresets.ts';
+
+const VIDEO_EXTS = new Set(['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v']);
 
 export interface DesktopInspectorProps {
   activeExt: string | null;
@@ -32,6 +35,8 @@ export interface DesktopInspectorProps {
   allowOverwrite: boolean;
   cliCommandPreview: string;
   advancedOpen: boolean;
+  batchWorkers?: number;
+  onChangeBatchWorkers?: (next: number) => void;
   onToggleAdvanced: () => void;
   onApplyPreset: (preset: DesktopPreset) => void;
   onSaveCustomPreset: (name: string) => boolean;
@@ -60,6 +65,8 @@ const DesktopInspectorImpl: React.FC<DesktopInspectorProps> = ({
   allowOverwrite,
   cliCommandPreview,
   advancedOpen,
+  batchWorkers = 2,
+  onChangeBatchWorkers,
   onToggleAdvanced,
   onApplyPreset,
   onSaveCustomPreset,
@@ -218,40 +225,146 @@ const DesktopInspectorImpl: React.FC<DesktopInspectorProps> = ({
             </select>
           </div>
 
-          {/* Quality Slider with clear labels */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span
-                onPointerDown={makeScrubHandler(exportSettings.qualityCrf, 10, 40, (v) =>
-                  onChangeSettings({ qualityCrf: v })
+          {/* Quality Mode: CRF vs Target File Size */}
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 border border-[var(--stator-border)] bg-[var(--stator-canvas)] p-0.5">
+              {(
+                [
+                  ['crf', 'Quality (CRF)'],
+                  ['target-size', 'Target Size'],
+                ] as const
+              ).map(([mId, mLabel]) => {
+                const active = (exportSettings.qualityMode ?? 'crf') === mId;
+                return (
+                  <button
+                    key={mId}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      onChangeSettings({
+                        qualityMode: mId,
+                        targetSizeMb: exportSettings.targetSizeMb ?? 10,
+                      })
+                    }
+                    className={`py-1 text-[10px] font-medium cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)]'
+                        : 'text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
+                    }`}
+                  >
+                    {mLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            {(exportSettings.qualityMode ?? 'crf') === 'crf' ? (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span
+                    onPointerDown={makeScrubHandler(exportSettings.qualityCrf, 10, 40, (v) =>
+                      onChangeSettings({ qualityCrf: v })
+                    )}
+                    className="text-[var(--stator-fg-muted)] cursor-ew-resize underline decoration-dotted underline-offset-2"
+                    title="Drag horizontally or slide to balance file size and clarity. Lower CRF means higher quality."
+                  >
+                    Quality
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-[var(--stator-fg)]">
+                    {qualityTier} (CRF {exportSettings.qualityCrf})
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={40}
+                  value={exportSettings.qualityCrf}
+                  onChange={(e) => onChangeSettings({ qualityCrf: Number(e.target.value) })}
+                  aria-label="Output quality"
+                  title="Lower CRF increases clarity and file size; higher CRF makes smaller files."
+                  className="w-full stator-slider"
+                  style={
+                    { '--slider-pct': `${((exportSettings.qualityCrf - 10) / 30) * 100}%` } as React.CSSProperties
+                  }
+                />
+                <div className="flex items-center justify-between font-mono text-[9px] text-[var(--stator-fg-subtle)]">
+                  <span>High</span>
+                  <span>Balanced</span>
+                  <span>Smaller</span>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2 border border-[var(--stator-border)] bg-[var(--stator-canvas)] p-2">
+                <div className="grid grid-cols-3 gap-1">
+                  {[8, 10, 25].map((mb) => {
+                    const selected = (exportSettings.targetSizeMb ?? 10) === mb;
+                    return (
+                      <button
+                        key={mb}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => onChangeSettings({ targetSizeMb: mb })}
+                        className={`border py-1 font-mono text-[10px] tabular-nums cursor-pointer ${
+                          selected
+                            ? 'border-[var(--stator-cta-bg)] bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)]'
+                            : 'border-[var(--stator-border)] bg-[var(--stator-surface)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
+                        }`}
+                      >
+                        {mb} MB
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="desktop-target-mb" className="text-[10px] text-[var(--stator-fg-muted)] shrink-0">
+                    Custom MB
+                  </label>
+                  <input
+                    id="desktop-target-mb"
+                    type="number"
+                    min={0.5}
+                    max={4096}
+                    step={0.5}
+                    value={exportSettings.targetSizeMb ?? 10}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v) && v > 0) onChangeSettings({ targetSizeMb: v });
+                    }}
+                    className="flex-1 min-w-0 border border-[var(--stator-border-control)] bg-[var(--stator-surface)] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[var(--stator-fg)]"
+                  />
+                </div>
+                {VIDEO_EXTS.has(exportSettings.targetExt.toLowerCase()) ? (
+                  <div className="space-y-1.5 pt-1 border-t border-[var(--stator-border)]">
+                    <label className="flex items-center gap-1.5 text-[10px] text-[var(--stator-fg-muted)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(exportSettings.twoPass)}
+                        onChange={(e) => onChangeSettings({ twoPass: e.target.checked })}
+                        className="accent-[var(--stator-fg)]"
+                      />
+                      2-Pass encode (tight size accuracy)
+                    </label>
+                    <div className="font-mono text-[9.5px] tabular-nums text-[var(--stator-fg-subtle)]">
+                      {(() => {
+                        const dur = exportSettings.sourceDurationSec && exportSettings.sourceDurationSec > 0
+                          ? exportSettings.sourceDurationSec
+                          : 10;
+                        const calc = computeTargetVideoBitrateKbps(
+                          exportSettings.targetSizeMb ?? 10,
+                          dur,
+                          { stripAudio: exportSettings.stripAudio }
+                        );
+                        return `Est. video: ${calc.videoBitrateKbps} kbps (${dur.toFixed(1)}s, -5% margin${calc.clampedToFloor ? ', floor' : ''})`;
+                      })()}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="font-mono text-[9.5px] text-[var(--stator-fg-subtle)]">
+                    Bounded binary search (max 6 passes) for WebP, AVIF, and JPEG.
+                  </div>
                 )}
-                className="text-[var(--stator-fg-muted)] cursor-ew-resize underline decoration-dotted underline-offset-2"
-                title="Drag horizontally or slide to balance file size and clarity. Lower CRF means higher quality."
-              >
-                Quality
-              </span>
-              <span className="font-mono text-[10px] tabular-nums text-[var(--stator-fg)]">
-                {qualityTier} (CRF {exportSettings.qualityCrf})
-              </span>
-            </div>
-            <input
-              type="range"
-              min={10}
-              max={40}
-              value={exportSettings.qualityCrf}
-              onChange={(e) => onChangeSettings({ qualityCrf: Number(e.target.value) })}
-              aria-label="Output quality"
-              title="Lower CRF increases clarity and file size; higher CRF makes smaller files."
-              className="w-full stator-slider"
-              style={
-                { '--slider-pct': `${((exportSettings.qualityCrf - 10) / 30) * 100}%` } as React.CSSProperties
-              }
-            />
-            <div className="flex items-center justify-between font-mono text-[9px] text-[var(--stator-fg-subtle)]">
-              <span>High</span>
-              <span>Balanced</span>
-              <span>Smaller</span>
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Output Folder */}
@@ -431,6 +544,32 @@ const DesktopInspectorImpl: React.FC<DesktopInspectorProps> = ({
                   />
                   Allow overwriting existing output files
                 </label>
+
+                {/* Batch Worker Concurrency */}
+                {onChangeBatchWorkers && (
+                  <div className="flex items-center justify-between gap-2 border-t border-[var(--stator-border)] pt-2">
+                    <span className="text-[10px] text-[var(--stator-fg-muted)]">
+                      CPU Image Workers
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4].map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          aria-pressed={batchWorkers === w}
+                          onClick={() => onChangeBatchWorkers(w)}
+                          className={`w-6 h-5 border font-mono text-[10px] tabular-nums cursor-pointer ${
+                            batchWorkers === w
+                              ? 'border-[var(--stator-cta-bg)] bg-[var(--stator-cta-bg)] text-[var(--stator-cta-fg)]'
+                              : 'border-[var(--stator-border)] bg-[var(--stator-canvas)] text-[var(--stator-fg-muted)] hover:text-[var(--stator-fg)]'
+                          }`}
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Live FFmpeg Command Drawer */}
                 <div className="border border-[var(--stator-border)] bg-[var(--stator-canvas)]">

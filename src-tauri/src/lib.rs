@@ -220,6 +220,66 @@ pub struct ConnectMcpClientResponse {
     pub status: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectCustomMcpClientRequest {
+    pub name: String,
+    pub config_path: String,
+    pub key_path: String,
+    pub mcp_script_path: String,
+    pub node_binary: Option<String>,
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaProbeInfo {
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub codec: String,
+    pub pix_fmt: String,
+    pub fps: f64,
+    pub duration_sec: f64,
+    pub bitrate_bps: u64,
+    pub audio_bitrate_bps: u64,
+    pub has_audio: bool,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageTargetSizeRequest {
+    pub input_path: String,
+    pub output_path: String,
+    pub target_ext: String,
+    pub target_bytes: u64,
+    pub base_args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageTargetSizeResult {
+    pub output_path: String,
+    pub output_bytes_len: u64,
+    pub final_quality: i32,
+    pub iterations: u32,
+    pub elapsed_ms: u64,
+    pub command_line: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TwoPassFfmpegRequest {
+    pub job_id: String,
+    pub input_path: String,
+    pub output_path: String,
+    pub common_args: Vec<String>,
+    pub video_bitrate_kbps: u32,
+    pub audio_args: Vec<String>,
+    pub duration_ms: Option<u64>,
+}
+
 fn configure_hidden_command(cmd: &mut Command) {
     #[cfg(windows)]
     {
@@ -330,27 +390,28 @@ pub fn validate_ffmpeg_args(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn find_native_ffmpeg() -> (Option<String>, Option<String>) {
+fn find_native_binary(name: &str) -> (Option<String>, Option<String>) {
+    let bin_name = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
     let candidates: Vec<PathBuf> = {
-        let mut list = vec![PathBuf::from("ffmpeg")];
+        let mut list = vec![PathBuf::from(name)];
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
-                list.push(dir.join(if cfg!(windows) {
-                    "ffmpeg.exe"
-                } else {
-                    "ffmpeg"
-                }));
+                list.push(dir.join(&bin_name));
             }
         }
         #[cfg(target_os = "macos")]
         {
-            list.push(PathBuf::from("/opt/homebrew/bin/ffmpeg"));
-            list.push(PathBuf::from("/usr/local/bin/ffmpeg"));
+            list.push(PathBuf::from(format!("/opt/homebrew/bin/{name}")));
+            list.push(PathBuf::from(format!("/usr/local/bin/{name}")));
         }
         #[cfg(target_os = "linux")]
         {
-            list.push(PathBuf::from("/usr/bin/ffmpeg"));
-            list.push(PathBuf::from("/usr/local/bin/ffmpeg"));
+            list.push(PathBuf::from(format!("/usr/bin/{name}")));
+            list.push(PathBuf::from(format!("/usr/local/bin/{name}")));
         }
         list
     };
@@ -369,6 +430,214 @@ fn find_native_ffmpeg() -> (Option<String>, Option<String>) {
         }
     }
     (None, None)
+}
+
+fn find_native_ffmpeg() -> (Option<String>, Option<String>) {
+    find_native_binary("ffmpeg")
+}
+
+fn find_native_ffprobe() -> Option<String> {
+    find_native_binary("ffprobe").0
+}
+
+fn parse_ffprobe_rate(raw: &str) -> f64 {
+    let trimmed = raw.trim();
+    if let Some((num, den)) = trimmed.split_once('/') {
+        let n = num.parse::<f64>().unwrap_or(0.0);
+        let d = den.parse::<f64>().unwrap_or(0.0);
+        if d > 0.0 && n.is_finite() && d.is_finite() {
+            return ((n / d) * 1000.0).round() / 1000.0;
+        }
+        return 0.0;
+    }
+    trimmed.parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0)
+}
+
+/// Parses `ffprobe -print_format json -show_format -show_streams` stdout into MediaProbeInfo.
+pub fn parse_ffprobe_json(json_str: &str, path: &str, fallback_size_bytes: u64) -> Result<MediaProbeInfo, String> {
+    let val: serde_json::Value = serde_json::from_str(json_str)
+        .map_err(|e| format!("Failed parsing ffprobe output: {e}"))?;
+    let streams = val.get("streams").and_then(|s| s.as_array());
+    let video = streams.and_then(|arr| {
+        arr.iter().find(|s| s.get("codec_type").and_then(|v| v.as_str()) == Some("video"))
+    });
+    let audio = streams.and_then(|arr| {
+        arr.iter().find(|s| s.get("codec_type").and_then(|v| v.as_str()) == Some("audio"))
+    });
+    let fmt = val.get("format");
+
+    let parse_u64 = |v: Option<&serde_json::Value>| -> u64 {
+        match v {
+            Some(serde_json::Value::Number(n)) => n.as_u64().unwrap_or(0),
+            Some(serde_json::Value::String(s)) => s.trim().parse::<u64>().unwrap_or(0),
+            _ => 0,
+        }
+    };
+    let parse_f64 = |v: Option<&serde_json::Value>| -> f64 {
+        match v {
+            Some(serde_json::Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+            Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().unwrap_or(0.0),
+            _ => 0.0,
+        }
+    };
+
+    let width = parse_u64(video.and_then(|v| v.get("width"))) as u32;
+    let height = parse_u64(video.and_then(|v| v.get("height"))) as u32;
+    let codec = video
+        .and_then(|v| v.get("codec_name"))
+        .and_then(|c| c.as_str())
+        .or_else(|| audio.and_then(|a| a.get("codec_name")).and_then(|c| c.as_str()))
+        .unwrap_or("")
+        .to_string();
+    let pix_fmt = video
+        .and_then(|v| v.get("pix_fmt"))
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .to_string();
+    let fps = video
+        .and_then(|v| v.get("avg_frame_rate").or_else(|| v.get("r_frame_rate")))
+        .and_then(|r| r.as_str())
+        .map(parse_ffprobe_rate)
+        .unwrap_or(0.0);
+    let duration_sec = {
+        let d = parse_f64(fmt.and_then(|f| f.get("duration")));
+        if d > 0.0 {
+            d
+        } else {
+            parse_f64(video.and_then(|v| v.get("duration")))
+        }
+    };
+    let bitrate_bps = parse_u64(fmt.and_then(|f| f.get("bit_rate")));
+    let audio_bitrate_bps = parse_u64(audio.and_then(|a| a.get("bit_rate")));
+    let size_bytes = {
+        let s = parse_u64(fmt.and_then(|f| f.get("size")));
+        if s > 0 { s } else { fallback_size_bytes }
+    };
+
+    Ok(MediaProbeInfo {
+        path: path.to_string(),
+        width,
+        height,
+        codec,
+        pix_fmt,
+        fps,
+        duration_sec,
+        bitrate_bps,
+        audio_bitrate_bps,
+        has_audio: audio.is_some(),
+        size_bytes,
+    })
+}
+
+/// Percent-encodes a filesystem path for Linux `text/uri-list` (`file://...`).
+pub fn percent_encode_file_uri(path: &str) -> String {
+    let mut out = String::from("file://");
+    for byte in path.bytes() {
+        let safe = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~');
+        if safe {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out.push_str("\r\n");
+    out
+}
+
+/// Resolves the shared local Stator config directory readable by Desktop and stator-agent.
+pub fn resolve_config_dir() -> PathBuf {
+    if let Ok(override_dir) = std::env::var("STATOR_CONFIG_DIR") {
+        if !override_dir.trim().is_empty() {
+            return PathBuf::from(override_dir.trim());
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            return PathBuf::from(appdata).join("Stator");
+        }
+        if let Some(home) = resolve_home_dir() {
+            return home.join("AppData").join("Roaming").join("Stator");
+        }
+        return std::env::temp_dir().join("Stator");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = resolve_home_dir() {
+            return home
+                .join("Library")
+                .join("Application Support")
+                .join("Stator");
+        }
+        return std::env::temp_dir().join("Stator");
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+            let s = xdg.to_string_lossy();
+            if !s.trim().is_empty() {
+                return PathBuf::from(s.trim()).join("stator");
+            }
+        }
+        if let Some(home) = resolve_home_dir() {
+            return home.join(".config").join("stator");
+        }
+        std::env::temp_dir().join("stator")
+    }
+}
+
+pub fn validate_shared_config_name(name: &str) -> Result<&'static str, String> {
+    match name.trim() {
+        "presets.json" => Ok("presets.json"),
+        "agent-policy.json" => Ok("agent-policy.json"),
+        other => Err(format!("Unsupported shared config file: {other}")),
+    }
+}
+
+/// Merges `stator` into a JSON MCP config at a dotted object path (e.g. `mcpServers` or `mcp.servers`).
+pub fn merge_json_mcp_config_at_key(
+    existing: Option<&str>,
+    key_path: &str,
+    node_bin: &str,
+    script_path: &str,
+) -> Result<String, String> {
+    let segments: Vec<&str> = key_path
+        .split('.')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segments.is_empty() {
+        return Err("MCP JSON key path cannot be empty.".to_string());
+    }
+    let mut root: serde_json::Value = match existing {
+        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(raw)
+            .map_err(|e| format!("Existing JSON config is invalid: {e}"))?,
+        _ => serde_json::json!({}),
+    };
+    let mut cursor = &mut root;
+    for seg in segments {
+        let obj = cursor
+            .as_object_mut()
+            .ok_or_else(|| format!("Expected JSON object while traversing `{seg}`."))?;
+        cursor = obj
+            .entry(seg.to_string())
+            .or_insert_with(|| serde_json::json!({}));
+    }
+    let servers_obj = cursor
+        .as_object_mut()
+        .ok_or_else(|| format!("`{key_path}` in config must be an object."))?;
+    servers_obj.insert(
+        "stator".to_string(),
+        serde_json::json!({
+            "command": node_bin,
+            "args": [script_path]
+        }),
+    );
+    let mut formatted = serde_json::to_string_pretty(&root)
+        .map_err(|e| format!("Failed serializing merged JSON config: {e}"))?;
+    formatted.push('\n');
+    Ok(formatted)
 }
 
 fn probe_hardware_encoders(ffmpeg_path: &str) -> Vec<String> {
@@ -1651,6 +1920,551 @@ mod commands {
     }
 
     #[tauri::command]
+    pub(crate) fn get_config_dir() -> String {
+        resolve_config_dir().to_string_lossy().to_string()
+    }
+
+    #[tauri::command]
+    pub(crate) fn read_shared_config(name: String) -> Result<Option<String>, String> {
+        let safe_name = validate_shared_config_name(&name)?;
+        let path = resolve_config_dir().join(safe_name);
+        if !path.is_file() {
+            return Ok(None);
+        }
+        fs::read_to_string(&path)
+            .map(Some)
+            .map_err(|e| format!("Failed reading shared config {safe_name}: {e}"))
+    }
+
+    #[tauri::command]
+    pub(crate) fn write_shared_config(name: String, content: String) -> Result<String, String> {
+        let safe_name = validate_shared_config_name(&name)?;
+        let _: serde_json::Value = serde_json::from_str(&content)
+            .map_err(|e| format!("Invalid JSON for {safe_name}: {e}"))?;
+        let dir = resolve_config_dir();
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("Failed creating config dir {}: {e}", dir.display()))?;
+        let dest = dir.join(safe_name);
+        let tmp = dir.join(format!(".{safe_name}.{}.tmp", std::process::id()));
+        fs::write(&tmp, &content)
+            .map_err(|e| format!("Failed writing temp config {}: {e}", tmp.display()))?;
+        if let Err(err) = fs::rename(&tmp, &dest) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Failed atomically saving {safe_name}: {err}"));
+        }
+        Ok(dest.to_string_lossy().to_string())
+    }
+
+    #[tauri::command]
+    pub(crate) fn probe_media_file(path: String) -> Result<MediaProbeInfo, String> {
+        let target = validate_local_media_path(&path, "path")?;
+        if !target.is_file() {
+            return Err(format!("File does not exist: {}", target.display()));
+        }
+        let ffprobe = find_native_ffprobe()
+            .ok_or_else(|| "ffprobe executable not found on PATH.".to_string())?;
+        let fallback_size = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+        let mut cmd = Command::new(&ffprobe);
+        cmd.args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
+        .arg(&target);
+        configure_hidden_command(&mut cmd);
+        let output = cmd
+            .output()
+            .map_err(|e| format!("Failed invoking ffprobe: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("ffprobe failed: {}", stderr.trim()));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_ffprobe_json(&stdout, &target.to_string_lossy(), fallback_size)
+    }
+
+    #[tauri::command]
+    pub(crate) fn copy_file_to_clipboard(path: String) -> Result<(), String> {
+        let target = validate_local_media_path(&path, "path")?;
+        if !target.is_file() {
+            return Err(format!("File does not exist: {}", target.display()));
+        }
+        let abs = fs::canonicalize(&target).unwrap_or(target);
+        let abs_str = abs.to_string_lossy().to_string();
+
+        #[cfg(windows)]
+        {
+            let clean_path = abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str);
+            let mut cmd = Command::new("powershell.exe");
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-STA",
+                "-Command",
+                "Add-Type -AssemblyName System.Windows.Forms; $sc = New-Object System.Collections.Specialized.StringCollection; [void]$sc.Add($env:STATOR_CLIP_PATH); [System.Windows.Forms.Clipboard]::SetFileDropList($sc)",
+            ])
+            .env("STATOR_CLIP_PATH", clean_path);
+            configure_hidden_command(&mut cmd);
+            let output = cmd
+                .output()
+                .map_err(|e| format!("Failed spawning powershell.exe: {e}"))?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("Clipboard copy failed: {}", stderr.trim()));
+            }
+            return Ok(());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let output = Command::new("osascript")
+                .args([
+                    "-e",
+                    "on run argv",
+                    "-e",
+                    "set the clipboard to (POSIX file (item 1 of argv))",
+                    "-e",
+                    "end run",
+                    "--",
+                    &abs_str,
+                ])
+                .output()
+                .map_err(|e| format!("Failed spawning osascript: {e}"))?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("Clipboard copy failed: {}", stderr.trim()));
+            }
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::io::Write;
+            let uri = percent_encode_file_uri(&abs_str);
+            let candidates: [(&str, &[&str]); 2] = [
+                ("wl-copy", &["--type", "text/uri-list"]),
+                ("xclip", &["-selection", "clipboard", "-t", "text/uri-list"]),
+            ];
+            for (bin, args) in candidates {
+                let spawned = Command::new(bin)
+                    .args(args)
+                    .stdin(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn();
+                if let Ok(mut child) = spawned {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(uri.as_bytes());
+                    }
+                    if let Ok(out) = child.wait_with_output() {
+                        if out.status.success() {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+            return Err("Could not copy file to clipboard: install `wl-copy` (Wayland) or `xclip` (X11).".to_string());
+        }
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+        {
+            let _ = abs_str;
+            Err("File clipboard copy is not supported on this platform.".to_string())
+        }
+    }
+
+    #[tauri::command]
+    pub(crate) fn set_taskbar_progress(
+        window: tauri::WebviewWindow,
+        status: String,
+        percent: Option<f64>,
+    ) -> Result<(), String> {
+        #[cfg(desktop)]
+        {
+            use tauri::window::{ProgressBarState, ProgressBarStatus};
+            let parsed = match status.trim().to_ascii_lowercase().as_str() {
+                "none" | "" => ProgressBarStatus::None,
+                "normal" => ProgressBarStatus::Normal,
+                "indeterminate" => ProgressBarStatus::Indeterminate,
+                "paused" => ProgressBarStatus::Paused,
+                "error" => ProgressBarStatus::Error,
+                other => return Err(format!("Unsupported progress status: {other}")),
+            };
+            let progress = if matches!(parsed, ProgressBarStatus::None) {
+                None
+            } else {
+                percent.map(|p| p.clamp(0.0, 100.0).round() as u64)
+            };
+            window
+                .set_progress_bar(ProgressBarState {
+                    status: Some(parsed),
+                    progress,
+                })
+                .map_err(|e| format!("Failed updating taskbar progress: {e}"))?;
+        }
+        #[cfg(not(desktop))]
+        {
+            let _ = (window, status, percent);
+        }
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub(crate) async fn run_native_image_target_size(
+        request: ImageTargetSizeRequest,
+    ) -> Result<ImageTargetSizeResult, String> {
+        let input_path = validate_local_media_path(&request.input_path, "inputPath")?;
+        let output_path = validate_local_media_path(&request.output_path, "outputPath")?;
+        if !input_path.is_file() {
+            return Err(format!("Input file does not exist: {}", input_path.display()));
+        }
+        validate_ffmpeg_args(&request.base_args)?;
+        let ext = validate_safe_extension(&request.target_ext)?;
+        if request.target_bytes == 0 {
+            return Err("Target byte budget must be greater than zero.".to_string());
+        }
+        let (ffmpeg_path_opt, _) = find_native_ffmpeg();
+        let ffmpeg_path = ffmpeg_path_opt
+            .ok_or_else(|| "Native ffmpeg executable not found on PATH.".to_string())?;
+        if let Some(parent) = output_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed creating output directory: {e}"))?;
+            }
+        }
+
+        tauri::async_runtime::spawn_blocking(move || {
+            let start = Instant::now();
+            let tmp_dir = unique_temp_dir();
+            fs::create_dir_all(&tmp_dir)
+                .map_err(|e| format!("Failed creating temp directory: {e}"))?;
+
+            let res = (|| -> Result<ImageTargetSizeResult, String> {
+                // Bounded binary search (max 6 iterations) for WebP, AVIF, and JPEG.
+                let (mut lo, mut hi, higher_is_smaller) = match ext.as_str() {
+                    "webp" => (10i32, 95i32, false),
+                    "avif" => (12i32, 60i32, true),
+                    "jpg" | "jpeg" => (2i32, 31i32, true),
+                    other => {
+                        return Err(format!(
+                            "Target-size image search supports webp, avif, and jpg (got .{other})."
+                        ))
+                    }
+                };
+                let mut best_path: Option<PathBuf> = None;
+                let mut best_size: u64 = 0;
+                let mut best_q: i32 = lo;
+                let mut smallest_path: Option<PathBuf> = None;
+                let mut smallest_size: u64 = u64::MAX;
+                let mut smallest_q: i32 = lo;
+                let mut last_cmd = String::new();
+                let mut iterations: u32 = 0;
+
+                for iter in 0..6 {
+                    iterations = iter + 1;
+                    let mid = (lo + hi) / 2;
+                    let candidate = tmp_dir.join(format!("try_{iter}.{ext}"));
+                    let mut args = vec!["-y".to_string(), "-hide_banner".to_string(), "-i".to_string()];
+                    args.push(input_path.to_string_lossy().to_string());
+                    args.extend(request.base_args.iter().cloned());
+                    match ext.as_str() {
+                        "webp" => {
+                            args.push("-quality".to_string());
+                            args.push(mid.to_string());
+                        }
+                        "avif" => {
+                            args.push("-c:v".to_string());
+                            args.push("libaom-av1".to_string());
+                            args.push("-crf".to_string());
+                            args.push(mid.to_string());
+                            args.push("-still-picture".to_string());
+                            args.push("1".to_string());
+                        }
+                        _ => {
+                            args.push("-q:v".to_string());
+                            args.push(mid.to_string());
+                        }
+                    }
+                    args.push(candidate.to_string_lossy().to_string());
+                    last_cmd = format!("{} {}", ffmpeg_path, args.join(" "));
+
+                    let mut cmd = Command::new(&ffmpeg_path);
+                    cmd.args(&args);
+                    configure_hidden_command(&mut cmd);
+                    let out = cmd
+                        .output()
+                        .map_err(|e| format!("Failed invoking ffmpeg: {e}"))?;
+                    if !out.status.success() {
+                        let stderr = String::from_utf8_lossy(&out.stderr);
+                        return Err(format!("ffmpeg failed during target-size search: {}", stderr.trim()));
+                    }
+                    let size = fs::metadata(&candidate).map(|m| m.len()).unwrap_or(0);
+                    if size < smallest_size {
+                        smallest_size = size;
+                        smallest_q = mid;
+                        smallest_path = Some(candidate.clone());
+                    }
+                    if size <= request.target_bytes {
+                        if best_path.is_none() || size >= best_size {
+                            best_size = size;
+                            best_q = mid;
+                            best_path = Some(candidate);
+                        }
+                        if higher_is_smaller {
+                            hi = mid - 1;
+                        } else {
+                            lo = mid + 1;
+                        }
+                    } else if higher_is_smaller {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid - 1;
+                    }
+                    if lo > hi {
+                        break;
+                    }
+                }
+
+                let (winner, final_size, final_q) = if let Some(p) = best_path {
+                    (p, best_size, best_q)
+                } else if let Some(p) = smallest_path {
+                    (p, smallest_size, smallest_q)
+                } else {
+                    return Err("Target-size search did not produce an output file.".to_string());
+                };
+
+                let staged_out = output_path.with_file_name(format!(
+                    ".{}.stator_ts.tmp",
+                    output_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("output")
+                ));
+                fs::copy(&winner, &staged_out)
+                    .map_err(|e| format!("Failed staging final image: {e}"))?;
+                if let Err(err) = fs::rename(&staged_out, &output_path) {
+                    let _ = fs::remove_file(&staged_out);
+                    return Err(format!("Failed moving final image into place: {err}"));
+                }
+
+                Ok(ImageTargetSizeResult {
+                    output_path: output_path.to_string_lossy().to_string(),
+                    output_bytes_len: final_size,
+                    final_quality: final_q,
+                    iterations,
+                    elapsed_ms: start.elapsed().as_millis() as u64,
+                    command_line: last_cmd,
+                })
+            })();
+
+            let _ = fs::remove_dir_all(&tmp_dir);
+            res
+        })
+        .await
+        .map_err(|e| format!("Image target-size task join error: {e}"))?
+    }
+
+    #[tauri::command]
+    pub(crate) async fn run_native_ffmpeg_two_pass(
+        request: TwoPassFfmpegRequest,
+        on_progress: Channel<FfmpegProgressEvent>,
+        state: State<'_, FfmpegJobState>,
+    ) -> Result<NativeFfmpegPathResult, String> {
+        let input_path = validate_local_media_path(&request.input_path, "inputPath")?;
+        let output_path = validate_local_media_path(&request.output_path, "outputPath")?;
+        if !input_path.is_file() {
+            return Err(format!("Input file does not exist: {}", input_path.display()));
+        }
+        validate_ffmpeg_args(&request.common_args)?;
+        validate_ffmpeg_args(&request.audio_args)?;
+        let (ffmpeg_path_opt, _) = find_native_ffmpeg();
+        let ffmpeg_path = ffmpeg_path_opt
+            .ok_or_else(|| "Native ffmpeg executable not found on PATH.".to_string())?;
+        if let Some(parent) = output_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed creating output directory: {e}"))?;
+            }
+        }
+        let jobs = state.0.clone();
+        let job_id = request.job_id.clone();
+        let duration_ms = request.duration_ms;
+
+        tauri::async_runtime::spawn_blocking(move || {
+            let start = Instant::now();
+            let log_dir = unique_temp_dir();
+            fs::create_dir_all(&log_dir)
+                .map_err(|e| format!("Failed creating passlog dir: {e}"))?;
+            let passlog = log_dir.join("passlog");
+            let passlog_str = passlog.to_string_lossy().to_string();
+            let input_str = input_path.to_string_lossy().to_string();
+            let output_str = output_path.to_string_lossy().to_string();
+            let bitrate_str = format!("{}k", request.video_bitrate_kbps.max(64));
+            let null_sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+            let result = (|| -> Result<NativeFfmpegPathResult, String> {
+                // Pass 1
+                let mut p1_args = vec![
+                    "-y".to_string(),
+                    "-hide_banner".to_string(),
+                    "-i".to_string(),
+                    input_str.clone(),
+                ];
+                p1_args.extend(request.common_args.iter().cloned());
+                p1_args.extend([
+                    "-b:v".to_string(),
+                    bitrate_str.clone(),
+                    "-pass".to_string(),
+                    "1".to_string(),
+                    "-passlogfile".to_string(),
+                    passlog_str.clone(),
+                    "-an".to_string(),
+                    "-f".to_string(),
+                    "null".to_string(),
+                    null_sink.to_string(),
+                ]);
+                let mut cmd1 = Command::new(&ffmpeg_path);
+                cmd1.args(&p1_args).stdout(Stdio::null()).stderr(Stdio::piped());
+                configure_hidden_command(&mut cmd1);
+                let child1 = cmd1.spawn().map_err(|e| format!("Failed spawning pass 1: {e}"))?;
+                if let Ok(mut map) = jobs.lock() {
+                    map.insert(job_id.clone(), child1.id());
+                }
+                let out1 = child1.wait_with_output().map_err(|e| format!("Pass 1 wait error: {e}"))?;
+                if let Ok(mut map) = jobs.lock() {
+                    map.remove(&job_id);
+                }
+                if !out1.status.success() {
+                    let stderr = String::from_utf8_lossy(&out1.stderr);
+                    return Err(format!("FFmpeg pass 1 failed: {}", stderr.trim()));
+                }
+
+                // Pass 2 with progress streaming
+                let mut p2_args = vec![
+                    "-y".to_string(),
+                    "-hide_banner".to_string(),
+                    "-nostats".to_string(),
+                    "-progress".to_string(),
+                    "pipe:1".to_string(),
+                    "-i".to_string(),
+                    input_str.clone(),
+                ];
+                p2_args.extend(request.common_args.iter().cloned());
+                p2_args.extend([
+                    "-b:v".to_string(),
+                    bitrate_str,
+                    "-pass".to_string(),
+                    "2".to_string(),
+                    "-passlogfile".to_string(),
+                    passlog_str,
+                ]);
+                p2_args.extend(request.audio_args.iter().cloned());
+                p2_args.push(output_str.clone());
+
+                let command_line = format!("{} {}", ffmpeg_path, p2_args.join(" "));
+                let mut cmd2 = Command::new(&ffmpeg_path);
+                cmd2.args(&p2_args).stdout(Stdio::piped()).stderr(Stdio::piped());
+                configure_hidden_command(&mut cmd2);
+                let mut child2 = cmd2.spawn().map_err(|e| format!("Failed spawning pass 2: {e}"))?;
+                if let Ok(mut map) = jobs.lock() {
+                    map.insert(job_id.clone(), child2.id());
+                }
+                let stderr_handle = child2.stderr.take().map(|stderr| {
+                    thread::spawn(move || {
+                        let mut buf = String::new();
+                        let _ = BufReader::new(stderr).read_to_string(&mut buf);
+                        buf
+                    })
+                });
+                if let Some(stdout) = child2.stdout.take() {
+                    let reader = BufReader::new(stdout);
+                    let mut acc = ProgressAccumulator::default();
+                    let mut last_emit: Option<Instant> = None;
+                    for line in reader.lines().map_while(Result::ok) {
+                        let is_end = line.trim() == "progress=end";
+                        if let Some(evt) = parse_ffmpeg_progress_line(&line, &job_id, duration_ms, &mut acc) {
+                            let now = Instant::now();
+                            if should_emit_progress(last_emit, now, is_end, PROGRESS_THROTTLE) {
+                                last_emit = Some(now);
+                                let _ = on_progress.send(evt);
+                            }
+                        }
+                    }
+                }
+                let exit2 = child2.wait().map_err(|e| format!("Pass 2 wait error: {e}"));
+                if let Ok(mut map) = jobs.lock() {
+                    map.remove(&job_id);
+                }
+                let stderr_raw = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+                let stderr_lines: Vec<&str> = stderr_raw.lines().collect();
+                let stderr_tail = stderr_lines[stderr_lines.len().saturating_sub(24)..].join("\n");
+                if !exit2?.success() {
+                    return Err(format!("FFmpeg pass 2 failed: {stderr_tail}"));
+                }
+                let output_bytes_len = fs::metadata(&output_path)
+                    .map(|m| m.len())
+                    .map_err(|e| format!("Failed reading output metadata: {e}"))?;
+                Ok(NativeFfmpegPathResult {
+                    output_path: output_str,
+                    output_bytes_len,
+                    elapsed_ms: start.elapsed().as_millis() as u64,
+                    command_line,
+                    stderr_tail,
+                })
+            })();
+
+            let _ = fs::remove_dir_all(&log_dir);
+            result
+        })
+        .await
+        .map_err(|e| format!("Two-pass FFmpeg join error: {e}"))?
+    }
+
+    #[tauri::command]
+    pub(crate) fn connect_custom_mcp_client(
+        request: ConnectCustomMcpClientRequest,
+    ) -> Result<ConnectMcpClientResponse, String> {
+        let script_path = validate_local_media_path(&request.mcp_script_path, "mcpScriptPath")?;
+        if !script_path.is_file() {
+            return Err(format!(
+                "MCP script path does not exist: {}",
+                script_path.display()
+            ));
+        }
+        let config_path = validate_local_media_path(&request.config_path, "configPath")?;
+        let node_bin = request
+            .node_binary
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("node");
+        let will_create_file = !config_path.exists();
+        let existing = fs::read_to_string(&config_path).ok();
+        let merged = merge_json_mcp_config_at_key(
+            existing.as_deref(),
+            &request.key_path,
+            node_bin,
+            &script_path.to_string_lossy(),
+        )?;
+        let preview_diff = build_line_diff(existing.as_deref().unwrap_or(""), &merged);
+        if request.dry_run {
+            return Ok(ConnectMcpClientResponse {
+                config_path: config_path.to_string_lossy().to_string(),
+                backup_path: None,
+                preview_diff,
+                will_create_file,
+                status: "preview".to_string(),
+            });
+        }
+        let backup_path = write_config_with_backup(&config_path, &merged)?;
+        Ok(ConnectMcpClientResponse {
+            config_path: config_path.to_string_lossy().to_string(),
+            backup_path,
+            preview_diff,
+            will_create_file,
+            status: "connected".to_string(),
+        })
+    }
+
+    #[tauri::command]
     pub(crate) fn get_agent_state_dir() -> String {
         resolve_agent_state_dir().to_string_lossy().to_string()
     }
@@ -1940,6 +2754,15 @@ pub fn run() {
             commands::open_external_url,
             commands::scrub_exif_file,
             commands::reveal_in_folder,
+            commands::get_config_dir,
+            commands::read_shared_config,
+            commands::write_shared_config,
+            commands::probe_media_file,
+            commands::copy_file_to_clipboard,
+            commands::set_taskbar_progress,
+            commands::run_native_image_target_size,
+            commands::run_native_ffmpeg_two_pass,
+            commands::connect_custom_mcp_client,
             commands::get_agent_state_dir,
             commands::get_agent_activity,
             commands::start_agent_watcher,
@@ -2166,5 +2989,42 @@ model = "o4-mini"
         assert_eq!(clean_webp[20] & 0x08, 0);
         let new_riff_size = u32::from_le_bytes(clean_webp[4..8].try_into().unwrap()) as usize;
         assert_eq!(new_riff_size, clean_webp.len() - 8);
+    }
+
+    #[test]
+    fn parses_ffprobe_json_and_percent_encodes_file_uris() {
+        let sample = r#"{
+            "streams": [
+                { "codec_type": "video", "codec_name": "h264", "pix_fmt": "yuv420p", "width": 1920, "height": 1080, "avg_frame_rate": "60000/1001" },
+                { "codec_type": "audio", "codec_name": "aac", "bit_rate": "128000" }
+            ],
+            "format": { "duration": "12.5", "bit_rate": "4500000", "size": "7031250" }
+        }"#;
+        let info = parse_ffprobe_json(sample, "/tmp/demo clip.mp4", 0).unwrap();
+        assert_eq!(info.width, 1920);
+        assert_eq!(info.height, 1080);
+        assert_eq!(info.codec, "h264");
+        assert!(info.has_audio);
+        assert_eq!(info.audio_bitrate_bps, 128000);
+        assert!((info.fps - 59.94).abs() < 0.01);
+        assert_eq!(percent_encode_file_uri("/tmp/my file#1.png"), "file:///tmp/my%20file%231.png\r\n");
+    }
+
+    #[test]
+    fn validates_shared_config_names_and_nested_mcp_key_paths() {
+        assert_eq!(validate_shared_config_name("presets.json").unwrap(), "presets.json");
+        assert_eq!(validate_shared_config_name("agent-policy.json").unwrap(), "agent-policy.json");
+        assert!(validate_shared_config_name("../secret.json").is_err());
+
+        let merged = merge_json_mcp_config_at_key(
+            Some(r#"{"mcp":{"other":{"command":"npx"}}}"#),
+            "mcp.servers",
+            "node",
+            "/repo/dist/mcp.js",
+        )
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(parsed["mcp"]["other"]["command"], "npx");
+        assert_eq!(parsed["mcp"]["servers"]["stator"]["command"], "node");
     }
 }

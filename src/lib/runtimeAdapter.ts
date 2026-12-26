@@ -130,6 +130,40 @@ export interface ConnectMcpClientResponse {
   status: string;
 }
 
+export interface MediaProbeInfo {
+  path: string;
+  width: number;
+  height: number;
+  codec: string;
+  pixFmt: string;
+  fps: number;
+  durationSec: number;
+  bitrateBps: number;
+  audioBitrateBps: number;
+  hasAudio: boolean;
+  sizeBytes: number;
+}
+
+export interface ImageTargetSizeResult {
+  outputPath: string;
+  outputBytesLen: number;
+  finalQuality: number;
+  iterations: number;
+  elapsedMs: number;
+  commandLine: string;
+}
+
+export interface ConnectCustomMcpClientRequest {
+  name: string;
+  configPath: string;
+  keyPath: string;
+  mcpScriptPath: string;
+  nodeBinary?: string;
+  dryRun: boolean;
+}
+
+export type TaskbarProgressStatus = 'none' | 'normal' | 'indeterminate' | 'paused' | 'error';
+
 export interface DesktopWindowControls {
   minimize: () => Promise<void>;
   toggleMaximize: () => Promise<boolean>;
@@ -419,6 +453,113 @@ export async function revealInFolder(path: string): Promise<void> {
     const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
     await revealItemInDir(path);
   }
+}
+
+export async function getConfigDir(): Promise<string | null> {
+  if (!isDesktopRuntime()) return null;
+  try {
+    return await invokeDesktop<string>('get_config_dir');
+  } catch {
+    return null;
+  }
+}
+
+export async function readSharedConfig(name: 'presets.json' | 'agent-policy.json'): Promise<string | null> {
+  if (!isDesktopRuntime()) return null;
+  return invokeDesktop<string | null>('read_shared_config', { name });
+}
+
+export async function writeSharedConfig(
+  name: 'presets.json' | 'agent-policy.json',
+  content: string
+): Promise<string | null> {
+  if (!isDesktopRuntime()) return null;
+  return invokeDesktop<string>('write_shared_config', { name, content });
+}
+
+export async function probeMediaFile(path: string): Promise<MediaProbeInfo> {
+  return invokeDesktop<MediaProbeInfo>('probe_media_file', { path });
+}
+
+export async function copyFileToClipboardNative(path: string): Promise<void> {
+  if (!isDesktopRuntime()) {
+    throw new Error('Copying local files to OS clipboard requires Stator Desktop.');
+  }
+  await invokeDesktop<void>('copy_file_to_clipboard', { path });
+}
+
+export async function setTaskbarProgress(
+  status: TaskbarProgressStatus,
+  percent?: number | null
+): Promise<void> {
+  if (!isDesktopRuntime()) return;
+  try {
+    await invokeDesktop<void>('set_taskbar_progress', {
+      status,
+      percent: percent ?? null,
+    });
+  } catch {
+    // Non-fatal on unsupported Linux desktop environments
+  }
+}
+
+export async function runNativeImageTargetSize(request: {
+  inputPath: string;
+  outputPath: string;
+  targetExt: string;
+  targetBytes: number;
+  baseArgs: string[];
+}): Promise<ImageTargetSizeResult> {
+  return invokeDesktop<ImageTargetSizeResult>('run_native_image_target_size', { request });
+}
+
+export async function runNativeFfmpegTwoPass(
+  request: {
+    jobId: string;
+    inputPath: string;
+    outputPath: string;
+    commonArgs: string[];
+    videoBitrateKbps: number;
+    audioArgs: string[];
+    durationMs?: number;
+  },
+  onProgress?: (event: FfmpegProgressEvent) => void
+): Promise<NativeFfmpegPathResult> {
+  if (!isDesktopRuntime()) {
+    throw new Error('Two-pass native FFmpeg requires Stator Desktop.');
+  }
+  const { Channel, invoke } = await import('@tauri-apps/api/core');
+  const channel = new Channel<FfmpegProgressEvent>();
+  if (onProgress) {
+    channel.onmessage = onProgress;
+  }
+  return invoke<NativeFfmpegPathResult>('run_native_ffmpeg_two_pass', {
+    request: {
+      jobId: request.jobId,
+      inputPath: request.inputPath,
+      outputPath: request.outputPath,
+      commonArgs: request.commonArgs,
+      videoBitrateKbps: request.videoBitrateKbps,
+      audioArgs: request.audioArgs,
+      durationMs: request.durationMs ?? null,
+    },
+    onProgress: channel,
+  });
+}
+
+export async function connectCustomMcpClient(
+  request: ConnectCustomMcpClientRequest
+): Promise<ConnectMcpClientResponse> {
+  return invokeDesktop<ConnectMcpClientResponse>('connect_custom_mcp_client', {
+    request: {
+      name: request.name,
+      configPath: request.configPath,
+      keyPath: request.keyPath,
+      mcpScriptPath: request.mcpScriptPath,
+      nodeBinary: request.nodeBinary ?? null,
+      dryRun: request.dryRun,
+    },
+  });
 }
 
 export async function getAgentActivity(): Promise<AgentActivityPayload | null> {

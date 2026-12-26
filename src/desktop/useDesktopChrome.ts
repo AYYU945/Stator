@@ -20,6 +20,7 @@ export interface UseDesktopChromeOptions {
   onDragOverChange: (dragging: boolean) => void;
   onPasteClipboardImage: (file: File) => void;
   onCopyActiveImage?: () => void;
+  onCopyActiveFile?: () => void;
   onWindowRevealed?: () => void;
 }
 
@@ -125,6 +126,12 @@ export function useDesktopChrome(options: UseDesktopChromeOptions): void {
             if (file) opts.onPasteClipboardImage(file);
           });
         }
+        return;
+      }
+
+      if (mod && e.shiftKey && key === 'c' && !editable && opts.onCopyActiveFile) {
+        e.preventDefault();
+        opts.onCopyActiveFile();
         return;
       }
 
